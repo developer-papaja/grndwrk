@@ -13,6 +13,11 @@ const HELP = `Usage:
   grndwrk check       read every file in .grndwrk/ as the map does and say
                          what does not read, what to quote, and questions the
                          map will not show; run it after writing map files
+  grndwrk why <file | route>
+                         the decisions and guiding principles in the map that
+                         touch that part of the product, with why; agents run
+                         it before changing how something works; --comments
+                         lists fixed comments that may hold a decision
   grndwrk import-feedback <file>
                          add comments a tester shared as a file
   grndwrk screenshots [screen...]
@@ -62,6 +67,7 @@ async function main() {
       name: { type: 'string' },
       token: { type: 'string' },
       'allow-deletes': { type: 'boolean', default: false },
+      comments: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -121,6 +127,26 @@ async function main() {
     const notes = [rulesNotice(await outdatedRules(root)), npmNotice(await knownLatest())].filter(Boolean)
     if (notes.length) console.log(`\n${notes.map((n) => `Update: ${n}`).join('\n')}\nTell the person; run grndwrk init only if they say so.`)
     return void process.exit(findings.length ? 1 : 0)
+  }
+
+  if (command === 'why') {
+    const root = findProjectRoot(process.cwd())
+    if (!root) {
+      console.error(noMapMessage(process.cwd()))
+      process.exit(1)
+    }
+    const targets = positionals.slice(1)
+    if (values.comments) {
+      const { commentsToAsk, formatCommentsToAsk } = await import('./why.js')
+      return void console.log(formatCommentsToAsk(await commentsToAsk(root)))
+    }
+    if (!targets.length) {
+      console.error('Usage: grndwrk why <file | route>...  (a file in the project, or a route such as /booking)')
+      process.exit(1)
+    }
+    const { why, formatWhy } = await import('./why.js')
+    for (const [i, t] of targets.entries()) console.log(`${i ? '\n' : ''}${formatWhy(await why(root, t))}`)
+    return
   }
 
   if (command === 'import-feedback') {

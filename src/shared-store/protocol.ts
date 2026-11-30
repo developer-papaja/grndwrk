@@ -100,6 +100,13 @@ export interface Hello {
   names?: boolean
   /** The staging site comments come from (an https origin): a comment's page address is kept only on it. */
   site?: string
+  /**
+   * The team map this project reads (n_f4z880): its address on the same store
+   * (over HTTP), or its id beside this project's. Only segments, principles
+   * and what belongs to this project's product are fetched from it, into
+   * `.grndwrk/shared/`, never sent back.
+   */
+  shared?: string
 }
 
 export interface Read {

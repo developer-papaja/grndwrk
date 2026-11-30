@@ -158,6 +158,30 @@ describe('adapters', () => {
     await expect(store.changes({ since: 'c_99' })).rejects.toBeInstanceOf(CursorGone)
   })
 
+  it('gives the adapter its settings from store.json, and its own installed packages before the project\'s', async () => {
+    await mkdir(join(root, '.grndwrk'), { recursive: true })
+    await mkdir(join(root, 'tools', 'own', 'node_modules', 'ownpkg'), { recursive: true })
+    await writeFile(join(root, 'tools', 'own', 'node_modules', 'ownpkg', 'package.json'), '{"name":"ownpkg","type":"module","main":"index.js"}')
+    await writeFile(join(root, 'tools', 'own', 'node_modules', 'ownpkg', 'index.js'), 'export const from = "the adapter\'s own folder"\n')
+    await writeFile(join(root, 'tools', 'own', 'adapter.mjs'), "import { from } from 'ownpkg'\nexport default async ({ project, settings }) => { const s = globalThis.__testStore(project); globalThis.__seen = { from, settings }; return s }\n")
+    await writeFile(join(root, '.grndwrk', 'store.json'), JSON.stringify({ adapter: 'tools/own/adapter.mjs', settings: { projectId: 'vet-clinic-4f2a', map: 'clinic' } }))
+    await allowAdapter(root, 'tools/own/adapter.mjs')
+    await loadAdapter(root, 'tools/own/adapter.mjs', 'Clinic')
+    expect((globalThis as Record<string, unknown>).__seen).toEqual({ from: "the adapter's own folder", settings: { projectId: 'vet-clinic-4f2a', map: 'clinic' } })
+    // Allowing covers the settings too: a pull request that points the adapter at another project or map asks again (security audit run-5).
+    await writeFile(join(root, '.grndwrk', 'store.json'), JSON.stringify({ adapter: 'tools/own/adapter.mjs', settings: { projectId: 'someone-elses-project', map: 'clinic' } }))
+    expect(await adapterState(root, 'tools/own/adapter.mjs')).toBe('changed')
+    await expect(loadAdapter(root, 'tools/own/adapter.mjs', 'Clinic')).rejects.toThrow(/or its settings in \.grndwrk\/store\.json, changed/)
+    await allowAdapter(root, 'tools/own/adapter.mjs')
+    await loadAdapter(root, 'tools/own/adapter.mjs', 'Clinic')
+    expect(((globalThis as Record<string, unknown>).__seen as { settings: unknown }).settings).toEqual({ projectId: 'someone-elses-project', map: 'clinic' })
+    // Settings are short plain values: anything else makes store.json unreadable.
+    const { readStoreConfig } = await import('../src/shared-store/config.js')
+    await writeFile(join(root, '.grndwrk', 'store.json'), JSON.stringify({ adapter: 'tools/own/adapter.mjs', settings: { projectId: { nested: true } } }))
+    await expect(readStoreConfig(join(root, '.grndwrk'))).rejects.toThrow(/short plain value/)
+    await rm(join(root, '.grndwrk'), { recursive: true, force: true })
+  })
+
   it('refuses an adapter outside the project, a link, or anything but .mjs', async () => {
     await expect(allowAdapter(root, '../elsewhere.mjs')).rejects.toThrow(/inside the project/)
     await expect(allowAdapter(root, 'tools/store.js')).rejects.toThrow(/\.mjs/)

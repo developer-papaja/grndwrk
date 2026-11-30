@@ -16,7 +16,7 @@
  * The token lives in this tab's sessionStorage, per project, and only goes
  * to the store's own address in the Authorization header.
  */
-import type { GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Screen, Segment, ServerEvent } from '../../src/shared/types'
+import type { GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Screen, Segment, ServerEvent, Shared } from '../../src/shared/types'
 import { HttpStore } from '../../src/shared-store/http'
 import { CursorGone, isMapPath, isPicture, typeOf } from '../../src/shared-store/protocol'
 import { NodeStore } from '../../src/store/nodes'
@@ -742,6 +742,20 @@ export interface RelayInfo {
 }
 export const fetchAuthors = async () => ({ me: session.name, first: {} as Record<string, string> })
 export const fetchRelay = async () => ({ connected: false }) as RelayInfo
+// The team map is read by grndwrk on a Mac (into .grndwrk/shared/); the page shows the project's own map only, for now.
+export const fetchShared = async (): Promise<Shared> => ({ team: null, product: '', productSaid: false, principles: [], segments: [], except: [], sync: null })
+export const setSharedExcept = async (_id: string, _on: boolean): Promise<Shared> => {
+  throw new Error(ON_MAC)
+}
+export const segmentSameAs = async (_id: string, _segment: string): Promise<{ personas: number }> => {
+  throw new Error(ON_MAC)
+}
+export const segmentOnlyHere = async (_id: string, _on: boolean): Promise<Segment> => {
+  throw new Error(ON_MAC)
+}
+export const saveProduct = async (_product: string): Promise<Record<string, unknown>> => {
+  throw new Error(ON_MAC)
+}
 const macOnly = async (): Promise<never> => {
   throw new Error(ON_MAC)
 }

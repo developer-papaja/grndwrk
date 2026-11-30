@@ -322,6 +322,12 @@ export interface Segment {
   /** Notes, and the thread. */
   body: string
   error?: string
+  /** From the team map (`.grndwrk/shared/`): read only here. */
+  shared?: boolean
+  /** The project's own, kept apart from the team map's on purpose (Keep only here): a kind of customer only this product has. */
+  only_here?: boolean
+  /** On a shared one: why its words read like orders to an agent (`suspiciousSigns`). */
+  suspicious?: string[]
 }
 
 export const SEGMENT_TYPES = ['single site', 'multi site', 'franchise', 'partner', 'other'] as const
@@ -405,4 +411,29 @@ export interface Story {
   later?: string
   /** Set when the file is broken or misses something required. */
   error?: string
+}
+
+/** A guiding principle from the team map (n_f4z880), read only in this project. */
+export interface SharedPrinciple extends GNode {
+  shared: true
+  /** The products it holds for; empty: every product. */
+  products: string[]
+  /** This project said it does not fit it (`shared_except` in project.md). */
+  excepted: boolean
+  suspicious?: string[]
+}
+
+/** What this project reads of the team map, from `.grndwrk/shared/`. */
+export interface Shared {
+  /** The team map: its name and products. Null when this project reads none. */
+  team: { name: string; products: string[] } | null
+  /** The product this project is a platform of: `product:` in project.md, or its own name. */
+  product: string
+  /** Whether project.md names the product itself, or it is the project's own name. */
+  productSaid: boolean
+  principles: SharedPrinciple[]
+  segments: Segment[]
+  except: string[]
+  /** How the sync is doing, on a Mac with a store: its last failure, and files in shared/ it did not fetch. */
+  sync?: { error: string | null; strays: string[] } | null
 }

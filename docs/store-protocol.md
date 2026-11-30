@@ -44,6 +44,8 @@ Errors are JSON, `{ "error": "Plain words" }`.
 
 For read and write tokens, `hello` may also say `"names": true`, meaning the store sets `from` on every comment itself (the name it knows, or none), and `"site": "https://staging.clinic.example"`, the staging site it takes comments from. grndwrk believes a comment's `from` only with `names: true` (otherwise the comment is filed under its commenter id, which the path proves), and keeps a comment's page address only when it is on that site, as through the relay. It files at most fifty comments from one commenter in a round; the rest wait in the inbox.
 
+**A team map.** For read and write tokens, `hello` may also name the team map this project reads, `"shared": "team"`: another map on the same store that holds what every project of the team shares. Its id beside this project's address (`https://maps.example.com/team/` for a project at `https://maps.example.com/clinic/`), or a full address on the store's own origin; through an adapter, its id, which grndwrk passes to the same adapter as `{ project: "team", shared: true }`. grndwrk reaches it with this project's token, so the store must let a read or write member of a project read the team map that project names (read only is enough). It fetches the team map's `project.md`, its segments, and its guiding principles for every product or for this project's product (`product:` on the principle, a list) into `.grndwrk/shared/`, and sends nothing back. A comment token never learns it.
+
 ### `GET v1/changes?since=<cursor>&wait=<seconds>`
 
 What changed since the cursor, each path once, with its latest state:

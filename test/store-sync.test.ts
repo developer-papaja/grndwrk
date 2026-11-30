@@ -8,7 +8,8 @@ import type { AddressInfo } from 'node:net'
 import { storeHandler } from '../src/shared-store/http.js'
 import { MemoryStore } from '../src/shared-store/memory.js'
 import type { StoreClient } from '../src/shared-store/protocol.js'
-import { StoreSync } from '../src/shared-store/sync.js'
+import { connectStore, StoreSync } from '../src/shared-store/sync.js'
+import { allowAdapter } from '../src/shared-store/config.js'
 import { NodeStore } from '../src/store/nodes.js'
 
 let tmp: string
@@ -45,6 +46,34 @@ async function machine(name: string, store: StoreClient = shared, opts: { identi
 }
 
 const card = (id: string, title: string) => `---\nid: ${id}\ntype: idea\ntitle: ${title}\nstatus: open\n---\n`
+
+describe('leaving the store while grndwrk runs', () => {
+  it('stops sending and saving once store.json is gone or names another store', async () => {
+    // Security audit run-5: store leave only removed files; the running sync kept pushing and wrote store-sync.json back.
+    const root = join(tmp, 'clinic')
+    const gw = join(root, '.grndwrk')
+    await mkdir(join(gw, 'nodes'), { recursive: true })
+    await mkdir(join(root, 'tools'), { recursive: true })
+    ;(globalThis as Record<string, unknown>).__leaveStore = shared
+    await writeFile(join(root, 'tools', 'store.mjs'), 'export default async () => globalThis.__leaveStore\n')
+    await writeFile(join(gw, 'store.json'), JSON.stringify({ adapter: 'tools/store.mjs' }))
+    await allowAdapter(root, 'tools/store.mjs')
+    const nodes = new NodeStore(gw)
+    const said: string[] = []
+    const sync = await connectStore(gw, { gwDir: gw, store: nodes, nodes: new NodeSync(() => nodes.list()), project: 'Clinic', uiUrl: '' }, 'Clinic', (l) => said.push(l))
+    expect(sync).toBeDefined()
+    await writeFile(join(gw, 'nodes', 'n_before.md'), card('n_before', 'Before the leave'))
+    expect(await sync!.pushLocal()).toMatchObject({ pushed: 1 })
+    // What store leave does.
+    await rm(join(gw, 'store.json'))
+    await rm(join(gw, 'store-sync.json'))
+    await writeFile(join(gw, 'nodes', 'n_after1.md'), card('n_after1', 'After the leave'))
+    expect(await sync!.pushLocal()).toMatchObject({ pushed: 0 })
+    expect(await shared.read('nodes/n_after1.md')).toBeNull()
+    await expect(readFile(join(gw, 'store-sync.json'))).rejects.toThrow()
+    expect(said.join('\n')).toMatch(/left the store/)
+  })
+})
 
 describe('two machines through one store', () => {
   it('a card made on one appears on the other, with its picture', async () => {

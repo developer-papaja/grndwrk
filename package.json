@@ -30,7 +30,19 @@
     "relay/wrangler.toml",
     "relay/package.json",
     "relay/package-lock.json",
-    "relay/README.md"
+    "relay/README.md",
+    "stores/firebase/adapter.mjs",
+    "stores/firebase/functions.mjs",
+    "stores/firebase/index.mjs",
+    "stores/firebase/members.mjs",
+    "stores/firebase/local.mjs",
+    "stores/firebase/firebase.json",
+    "stores/firebase/firestore.rules",
+    "stores/firebase/storage.rules",
+    "stores/firebase/package.json",
+    "stores/firebase/package-lock.json",
+    "stores/firebase/README.md",
+    "stores/firebase/.gitignore"
   ],
   "engines": {
     "node": ">=20.16"

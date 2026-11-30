@@ -8,7 +8,9 @@ import { markAnswered, readReadiness, setFocusLater } from '../store/readiness.j
 import { createStory, listStories, readDraft, readOutput, updateStory } from '../store/stories.js'
 import { listScreens, placeShot, updateScreen, type ScreenEdit } from '../store/screens.js'
 import { createPersona, deletePersona, listPersonas, settleAudienceName, updatePersona } from '../store/personas.js'
-import { createSegment, deleteSegment, listSegments, updateSegment } from '../store/segments.js'
+import { createSegment, deleteSegment, listSegments, setOnlyHere, updateSegment } from '../store/segments.js'
+import { readShared, sameAsShared, segmentsWithShared } from '../store/shared.js'
+import type { SharedSync } from '../shared-store/shared.js'
 import { createView, deleteView, listViews, updateView, ViewProblem } from '../store/views.js'
 import { listReleases } from '../store/releases.js'
 import { listShots, readShot } from '../store/shots.js'
@@ -39,6 +41,8 @@ interface Ctx {
   sites?: Sites
   /** This project's mailbox at the team's relay, when it has one. */
   relay?: RelaySync
+  /** The team map's sync, when the project is on a store. */
+  shared?: SharedSync
 }
 
 /** Handles /api/*. Returns false when the request is not an API route. */
@@ -339,7 +343,37 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       return true
     }
     if (url.pathname === '/api/segments' && method === 'GET') {
-      return send(res, 200, await listSegments(ctx.gwDir))
+      // The team map's segments with the project's own, marked shared (read only here).
+      return send(res, 200, await segmentsWithShared(ctx.gwDir))
+    }
+    // The team map (n_f4z880): what this project reads of it, and how the sync is doing.
+    if (url.pathname === '/api/shared' && method === 'GET') {
+      const shared = await readShared(ctx.gwDir)
+      const sync = ctx.shared ? { error: ctx.shared.error ?? null, strays: await ctx.shared.strays().catch(() => []) } : null
+      return send(res, 200, { ...shared, sync })
+    }
+    // A team principle that does not fit this project: shown dimmed as "Not for this project" (`shared_except`).
+    if (url.pathname === '/api/shared/except' && method === 'POST') {
+      const b = (await readBody(req)) as { id?: unknown; on?: unknown }
+      if (typeof b.id !== 'string' || !/^n_[A-Za-z0-9_-]{1,60}$/.test(b.id) || typeof b.on !== 'boolean') throw new BadInput('Send { id, on }')
+      const { except } = await readShared(ctx.gwDir)
+      const next = b.on ? [...new Set([...except, b.id])] : except.filter((x) => x !== b.id)
+      await writeFields(ctx.gwDir, { shared_except: next.length ? next : '' })
+      return send(res, 200, await readShared(ctx.gwDir))
+    }
+    const segmentAct = url.pathname.match(/^\/api\/segments\/(sg_[A-Za-z0-9_-]{1,60})\/(same-as|only-here)$/)
+    if (segmentAct && method === 'POST') {
+      const b = (await readBody(req)) as { segment?: unknown; on?: unknown }
+      if (segmentAct[2] === 'same-as') {
+        if (typeof b.segment !== 'string') throw new BadInput('Name the team map\'s segment: { segment }')
+        const done = await sameAsShared(ctx.gwDir, segmentAct[1], b.segment)
+        if (!done) throw new NotFound(segmentAct[1])
+        return send(res, 200, done)
+      }
+      if (typeof b.on !== 'boolean') throw new BadInput('Send { on }')
+      const segment = await setOnlyHere(ctx.gwDir, segmentAct[1], b.on)
+      if (!segment) throw new NotFound(segmentAct[1])
+      return send(res, 200, segment)
     }
     if (url.pathname === '/api/segments' && method === 'POST') {
       const b = (await readBody(req)) as { name?: unknown }
@@ -418,8 +452,12 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       return send(res, 200, { ...data, body, pages, folder: basename(dirname(ctx.gwDir)), updates })
     }
     if (url.pathname === '/api/project' && method === 'PATCH') {
-      const input = (await readBody(req)) as { pages?: unknown; kickoff?: unknown; start?: unknown; purpose?: unknown; name?: unknown; initials?: unknown; color?: unknown }
-      if (input.name !== undefined || input.initials !== undefined || input.color !== undefined) {
+      const input = (await readBody(req)) as { pages?: unknown; kickoff?: unknown; start?: unknown; purpose?: unknown; name?: unknown; initials?: unknown; color?: unknown; product?: unknown }
+      if (input.product !== undefined) {
+        // Which product of the team map this project is a platform of; empty: its own name.
+        if (typeof input.product !== 'string') throw new BadInput('product must be text')
+        await writeFields(ctx.gwDir, { product: input.product.replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80) })
+      } else if (input.name !== undefined || input.initials !== undefined || input.color !== undefined) {
         // The project's badge on the rail: its name, up to three letters, and a color. Empty goes back to the default.
         const fields: Record<string, string> = {}
         const plain = (v: unknown, what: string, max: number) => {

@@ -168,6 +168,7 @@ const handlers = {
     void state.loadAuthors()
     void state.loadViews()
     void state.loadReleases()
+    void state.loadShared()
     void state.loadWaiting()
     void state.loadShots()
     void state.loadRuntime()
@@ -209,9 +210,13 @@ const handlers = {
     else if (event.type === 'file:change' && event.path.startsWith('waiting/')) void state.loadWaiting()
     else if (event.type === 'file:change' && event.path.startsWith('views/')) void state.loadViews()
     else if (event.type === 'file:change' && event.path.startsWith('releases/')) void state.loadReleases()
+    // The team map's files, fetched into .grndwrk/shared/: principles, segments.
+    else if (event.type === 'file:change' && event.path.startsWith('shared/')) state.sharedSoon()
     else if (event.type === 'file:change' && event.path === 'project.md') {
       void fetchProject().then((p) => (state.project = p))
       void state.loadRuntime()
+      // project.md names the product this project is a platform of.
+      state.sharedSoon()
       void state.loadWaiting()
     } else if (event.type === 'file:change' && event.path.startsWith('readiness/')) {
       void state.loadReadiness()

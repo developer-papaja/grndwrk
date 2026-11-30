@@ -16,7 +16,7 @@
  * A 401 or 403 on those calls carries it too, so the page can say why.
  */
 import { createHash } from 'node:crypto'
-import { bytesProblem, COMMENTER, CursorGone, INBOX, INBOX_LIMITS, MAX_INBOX, pathProblem, storeOver, typeOf } from './adapter.mjs'
+import { bytesProblem, COMMENTER, CursorGone, INBOX, INBOX_LIMITS, MAP_ID, MAX_INBOX, pathProblem, storeOver, typeOf } from './adapter.mjs'
 
 /**
  * @typedef {import('./adapter.mjs').Backend} Backend
@@ -80,6 +80,38 @@ export function storeFunction({ backend, verify, page, baseUrl: base, limits: ow
   }
 
   /**
+   * A team map (n_f4z880) is read by the members of every map that names it
+   * (`projects/{map}.shared`): with the same token, read only. A store key says
+   * its map, so only that one is looked at; an ID token, every map there is.
+   * @param {string} map the team map asked for
+   * @param {string} bearer
+   */
+  const readerVia = async (map, bearer) => {
+    /** @type {string[]} */
+    let from = []
+    let uid = ''
+    if (bearer.startsWith('gk_')) {
+      const own = /^gk_([A-Za-z0-9][A-Za-z0-9_-]{0,62})\./.exec(bearer)?.[1]
+      if (!own || own === map) return null
+      const k = await backend.get(`projects/${own}/keys/${keyHash(bearer)}`)
+      if (typeof k?.uid !== 'string') return null
+      uid = k.uid
+      from = [own]
+    } else {
+      const u = await verify(bearer).catch(() => null)
+      if (!u || !backend.maps) return null
+      uid = u.uid
+      from = (await backend.maps()).filter((id) => MAP_ID.test(id)).slice(0, 500)
+    }
+    for (const own of from) {
+      if (own === map || (await backend.get(`projects/${own}`))?.shared !== map) continue
+      const m = await backend.get(`projects/${own}/members/${uid}`)
+      if (m?.role === 'read' || m?.role === 'write') return { uid }
+    }
+    return null
+  }
+
+  /**
    * The map's staging site when this request comes from it, or ''.
    * @param {string} map
    * @param {Request} request
@@ -115,10 +147,15 @@ export function storeFunction({ backend, verify, page, baseUrl: base, limits: ow
     const bearer = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1] ?? ''
     if (!bearer) return json(401, { error: 'A valid token is required' })
     try {
-      const user = await userOf(map, bearer)
-      const member = user ? await backend.get(`projects/${map}/members/${user.uid}`) : null
+      let user = await userOf(map, bearer)
+      let member = user ? await backend.get(`projects/${map}/members/${user.uid}`) : null
       /** @type {'read' | 'write' | 'comment' | null} */
-      const may = member && ['read', 'write', 'comment'].includes(member.role) ? member.role : null
+      let may = member && ['read', 'write', 'comment'].includes(member.role) ? member.role : null
+      // Not a member here: a member of a map that reads this one as its team map may read it.
+      if (!may) {
+        const via = await readerVia(map, bearer)
+        if (via) [user, member, may] = [via, { role: 'read' }, 'read']
+      }
       if (!user || !may) return json(401, { error: 'A valid token of a member of this map is required' })
       seen.role = may
       const commenter = may !== 'comment' ? '' : typeof member?.commenter === 'string' ? member.commenter : user.uid
@@ -126,7 +163,11 @@ export function storeFunction({ backend, verify, page, baseUrl: base, limits: ow
       const method = request.method
 
       if (route === 'hello' && method === 'GET') {
-        if (may === 'comment') return withSite(json(200, { ...(await store.hello()), writable: false, role: may, commenter }), await siteOf(map, request))
+        if (may === 'comment') {
+          // A commenter learns nothing of the map, the team map it reads included.
+          const { shared: _shared, ...hello } = await store.hello()
+          return withSite(json(200, { ...hello, writable: false, role: may, commenter }), await siteOf(map, request))
+        }
         // Teammates learn that this store vouches for `from` on every comment, and the staging site comments come from.
         const site = (await backend.get(`projects/${map}`))?.site
         return json(200, { ...(await store.hello()), writable: may === 'write', role: may, names: true, ...(typeof site === 'string' && isHttpsOrigin(site) ? { site } : {}) })

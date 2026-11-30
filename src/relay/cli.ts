@@ -41,7 +41,7 @@ export async function relayCommand(args: string[], gwDir: string | undefined, na
   if (sub === 'join') return join_(gwDir, arg)
   if (sub === 'leave') {
     await saveProjectRelay(gwDir, null)
-    return void console.log('This project no longer uses the relay on this Mac. Its mailbox stays for your teammates; grndwrk relay join brings it back.')
+    return void console.log('This project no longer uses the relay on this Mac. Its mailbox stays for your teammates; grndwrk relay join brings it back. A grndwrk running now stops using it at its next round.')
   }
   if (sub === 'status') return status(gwDir)
   if (sub === 'site') return site(gwDir, arg)

@@ -21,7 +21,22 @@ import { stateDir } from '../root.js'
 import { HttpStore } from './http.js'
 import { checkChanges, CursorGone, type StoreClient, StoreBroke } from './protocol.js'
 
-export type StoreConfig = { url: string } | { adapter: string }
+/** `settings`: plain values the adapter is given (a project id, a bucket), so they need not be set in the shell. Never secrets: store.json is committed. */
+export type StoreConfig = { url: string } | { adapter: string; settings?: Record<string, string> }
+
+/** Settings for an adapter: at most 20 short plain values, names of letters and digits. */
+function readSettings(v: unknown): Record<string, string> | undefined {
+  if (v === undefined) return undefined
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new StoreBroke('store.json: "settings" is an object of names and short values')
+  const out: Record<string, string> = {}
+  const entries = Object.entries(v as Record<string, unknown>)
+  if (entries.length > 20) throw new StoreBroke('store.json: at most 20 settings')
+  for (const [k, val] of entries) {
+    if (!/^[A-Za-z][A-Za-z0-9]{0,40}$/.test(k) || typeof val !== 'string' || val.length > 200 || /[\p{Cc}]/u.test(val)) throw new StoreBroke(`store.json: the setting ${k.slice(0, 40)} is not a short plain value`)
+    out[k] = val
+  }
+  return out
+}
 
 /** grndwrk's per-user folder for the store: tokens, allowed adapters, conflicts kept. */
 export const storeStateDir = () => process.env.GRNDWRK_STORE_DIR || stateDir()
@@ -61,7 +76,10 @@ export async function readStoreConfig(gwDir: string): Promise<StoreConfig | null
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))) throw new StoreBroke('store.json: a store is reached over https')
     return { url: u.toString() }
   }
-  if (typeof v.adapter === 'string' && !v.url) return { adapter: v.adapter }
+  if (typeof v.adapter === 'string' && !v.url) {
+    const settings = readSettings(v.settings)
+    return settings ? { adapter: v.adapter, settings } : { adapter: v.adapter }
+  }
   throw new StoreBroke('store.json holds either "url" or "adapter"')
 }
 
@@ -181,12 +199,30 @@ export function adapterImportProblem(source: string): string {
 }
 
 /** Allow the adapter as it is now on this machine. Returns its hash. */
+/** The settings store.json gives this adapter, or none. */
+export async function adapterSettings(projectRoot: string, adapter: string): Promise<Record<string, string>> {
+  const config = await readStoreConfig(join(projectRoot, '.grndwrk')).catch(() => null)
+  return config && 'adapter' in config && config.adapter === adapter ? (config.settings ?? {}) : {}
+}
+
+/**
+ * What allowing covers: the adapter's bytes and the settings store.json hands
+ * it (which project, bucket and map it reaches with the person's
+ * credentials), so a pull request that changes either asks again (security
+ * audit run-5). Without settings it is the file's hash, as before.
+ */
+function allowHash(bytes: Buffer, settings: Record<string, string>): string {
+  const keys = Object.keys(settings).sort()
+  if (!keys.length) return hashOf(bytes)
+  return createHash('sha256').update(bytes).update('\0grndwrk settings\0').update(JSON.stringify(keys.map((k) => [k, settings[k]]))).digest('hex')
+}
+
 export async function allowAdapter(projectRoot: string, adapter: string): Promise<string> {
   const full = await adapterPath(projectRoot, adapter)
   const bytes = await readPlain(full)
   const problem = adapterImportProblem(bytes.toString('utf8')) || (await packagesInMap(projectRoot))
   if (problem) throw new StoreBroke(`${adapter} cannot be allowed: ${problem}`)
-  const hash = hashOf(bytes)
+  const hash = allowHash(bytes, await adapterSettings(projectRoot, adapter))
   const file = join(dir(), 'store-allowed.json')
   const all = await readJson<Record<string, string>>(file, {})
   all[full] = hash
@@ -199,7 +235,7 @@ export async function adapterState(projectRoot: string, adapter: string): Promis
   const full = await adapterPath(projectRoot, adapter)
   const allowed = (await readJson<Record<string, string>>(join(dir(), 'store-allowed.json'), {}))[full]
   if (!allowed) return 'never'
-  return hashOf(await readPlain(full)) === allowed ? 'allowed' : 'changed'
+  return allowHash(await readPlain(full), await adapterSettings(projectRoot, adapter)) === allowed ? 'allowed' : 'changed'
 }
 
 export class AdapterNotAllowed extends Error {}
@@ -247,13 +283,15 @@ async function packagesInMap(projectRoot: string): Promise<string> {
  * or the file changed since: grndwrk never runs code from the repository the
  * person has not seen and allowed.
  */
-export async function loadAdapter(projectRoot: string, adapter: string, project: string): Promise<StoreClient> {
+export async function loadAdapter(projectRoot: string, adapter: string, project: string, options: { shared?: boolean } = {}): Promise<StoreClient> {
   const full = await adapterPath(projectRoot, adapter)
   const bytes = await readPlain(full)
   const allowed = (await readJson<Record<string, string>>(join(dir(), 'store-allowed.json'), {}))[full]
   if (!allowed) throw new AdapterNotAllowed(`The store adapter ${adapter} is not allowed on this machine yet. Read it, then run: grndwrk store allow`)
+  // Read once: the same settings are checked here and handed to the adapter below.
+  const settings = await adapterSettings(projectRoot, adapter)
+  if (allowHash(bytes, settings) !== allowed) throw new AdapterNotAllowed(`The store adapter ${adapter}, or its settings in .grndwrk/store.json, changed since it was allowed. Read what changed (git diff), then run: grndwrk store allow`)
   const hash = hashOf(bytes)
-  if (hash !== allowed) throw new AdapterNotAllowed(`The store adapter ${adapter} changed since it was allowed. Read what changed (git diff), then run: grndwrk store allow`)
   const problem = adapterImportProblem(bytes.toString('utf8')) || (await packagesInMap(projectRoot))
   if (problem) throw new AdapterNotAllowed(`${adapter} is not loaded: ${problem}`)
   // Run exactly the bytes that were hashed, never the file read again a moment later, from a folder
@@ -265,12 +303,18 @@ export async function loadAdapter(projectRoot: string, adapter: string, project:
   const copyDir = await adapterFolder()
   const copy = join(copyDir, `adapter-${hash.slice(0, 16)}.mjs`)
   await writePlain(join(copyDir, 'package.json'), '{"type":"module"}\n', { mode: 0o600, flag: 'wx' })
-  const installed = join(projectRoot, 'node_modules')
+  // The packages next to the adapter when it has its own (a store copied into tools/ and installed there), else the project's.
+  const own = join(dirname(full), 'node_modules')
+  // Never from inside .grndwrk/, which a commit to the map alone could change.
+  const ownThere = !relative(projectRoot, full).split(sep).includes('.grndwrk') && (await lstat(own).then((st) => st.isDirectory() && !st.isSymbolicLink(), () => false))
+  const installed = ownThere ? own : join(projectRoot, 'node_modules')
   if (await lstat(installed).then(() => true, () => false)) await symlink(installed, join(copyDir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
   await writePlain(copy, bytes, { mode: 0o600, flag: 'wx' })
   const mod = (await import(pathToFileURL(copy).href)) as { default?: unknown }
   if (typeof mod.default !== 'function') throw new StoreBroke(`${adapter}: the default export is a function that returns the store`)
-  const store = (await (mod.default as (o: { project: string; root: string }) => Promise<StoreClient>)({ project, root: projectRoot })) as StoreClient
+  // shared: the team map this project's store names (n_f4z880); `project` is then that map's id, as the store gave it.
+  // The settings checked above (a project id, a bucket), so nothing has to be set in the shell.
+  const store = (await (mod.default as (o: { project: string; root: string; shared?: boolean; settings: Record<string, string> }) => Promise<StoreClient>)({ project, root: projectRoot, settings, ...(options.shared ? { shared: true } : {}) })) as StoreClient
   for (const call of ['hello', 'changes', 'read', 'write', 'remove'] as const) {
     if (typeof store?.[call] !== 'function') throw new StoreBroke(`${adapter}: the store has no ${call}()`)
   }

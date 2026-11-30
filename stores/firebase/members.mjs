@@ -9,6 +9,7 @@
  *   node members.mjs clinic remove vet@example.com   the member and its keys
  *   node members.mjs clinic list
  *   node members.mjs clinic site https://staging.vetclinic.example   (or off)
+ *   node members.mjs clinic shared team   the team map clinic reads (or off); its members may then read team
  *
  * A member is a Firebase Auth user (given by email or uid) or any id you
  * choose for a device that has no account, which then reaches the store
@@ -26,8 +27,8 @@ const flag = (/** @type {string} */ name) => {
   const i = process.argv.indexOf(`--${name}`)
   return i > 0 ? process.argv[i + 1] : undefined
 }
-if (!map || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(map) || !['add', 'key', 'remove', 'list', 'site'].includes(action ?? '')) {
-  console.error('Usage: node members.mjs <map> add|key|remove|list|site [email, id or site] [write|read|comment] [--name "..."] [--commenter id]')
+if (!map || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(map) || !['add', 'key', 'remove', 'list', 'site', 'shared'].includes(action ?? '')) {
+  console.error('Usage: node members.mjs <map> add|key|remove|list|site|shared [email, id, site or team map] [write|read|comment] [--name "..."] [--commenter id]')
   process.exit(1)
 }
 
@@ -46,7 +47,16 @@ const uidOf = async (w, verified = true) => {
   return user.uid
 }
 
-if (action === 'site') {
+if (action === 'shared') {
+  // The team map this map reads: its segments, principles and its product's things (n_f4z880).
+  // Every read or write member of this map may then read the team map with the same token, never change it.
+  if (who !== 'off' && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(who ?? '')) throw new Error('Name the team map by its id, like team, or off')
+  if (who === map) throw new Error('A map cannot be its own team map')
+  const exists = async (/** @type {string} */ id) => (await db.doc(`projects/${id}`).get()).exists || !(await db.collection(`projects/${id}/members`).limit(1).get()).empty
+  if (who !== 'off' && !(await exists(who))) throw new Error(`There is no map ${who} yet: give it a member first (members.mjs ${who} add ...)`)
+  await db.doc(`projects/${map}`).set({ shared: who === 'off' ? null : who }, { merge: true })
+  console.log(who === 'off' ? `${map} reads no team map` : `${map} reads the team map ${who}; its members may read ${who}`)
+} else if (action === 'site') {
   // The one staging site whose Comment button may call the store from the browser.
   if (who !== 'off' && !isHttpsOrigin(who ?? '')) throw new Error('The site is an https origin, like https://staging.vetclinic.example, or off')
   await db.doc(`projects/${map}`).set({ site: who === 'off' ? null : who }, { merge: true })

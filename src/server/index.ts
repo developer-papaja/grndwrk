@@ -54,6 +54,9 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
   // Loaded only then: a project without a store runs none of it.
   const storeSync: StoreSync | undefined = (await readStoreConfig(gwDir).catch(() => ({}))) ? await (await import('../shared-store/sync.js')).connectStore(gwDir, comments, project) : undefined
   if (storeSync) await nodes.sync()
+  // The team map the store names for this project (n_f4z880): its segments and principles into .grndwrk/shared/.
+  // Never holds up the map: the first round gets a few seconds, then it goes on in the background.
+  const shared = storeSync ? await startShared(gwDir, storeSync.client) : undefined
 
   // With --lan: the pairing code to type once, the phones paired so far, and phones asking the person here to allow them.
   const lanCode = lan ? await pairingCode(gwDir) : undefined
@@ -91,7 +94,7 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
       if (await handleComments(req, res, comments)) return
       // The Comment button for a product page that loads it itself, on the product's own address.
       if (await handleOverlay(req, res, overlay)) return
-      if (await handleApi(req, res, { gwDir, store, nodes, pairings, runtime, sites, relay })) return
+      if (await handleApi(req, res, { gwDir, store, nodes, pairings, runtime, sites, relay, shared })) return
       if (await handleFiles(req, res, gwDir)) return
       ui(req, res, () => res.writeHead(404).end())
     } catch (err) {
@@ -126,8 +129,13 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
 
   const actualPort = await listen(server, port)
   comments.uiUrl = `http://localhost:${actualPort}`
-  watchgrndwrk(gwDir, nodes, storeSync ? (rel) => storeSync.changed(rel) : undefined)
+  watchgrndwrk(gwDir, nodes, storeSync ? (rel) => {
+        storeSync.changed(rel)
+        // project.md says which product this project is a platform of: what it reads of the team map may change.
+        if (rel === 'project.md') shared?.poke()
+      } : undefined)
   storeSync?.start()
+  shared?.start()
   let appUrl: string | undefined
   if (app) {
     // Remembered, so the map can open screens and `grndwrk screenshots` knows where the product runs.
@@ -192,4 +200,21 @@ export function answers(port: number): Promise<boolean> {
     socket.once('connect', () => done(true))
     socket.once('error', () => done(false))
   })
+}
+
+/** The team map's sync for a project on a store: one round tried for a few seconds, then running on its own. */
+async function startShared(gwDir: string, client: import('../shared-store/protocol.js').StoreClient) {
+  const { SharedSync, storeOpener } = await import('../shared-store/shared.js')
+  const sync = new SharedSync(gwDir, client, storeOpener(gwDir))
+  const first = sync.round().then(
+    (c) => {
+      if (sync.team) console.log(`Reading the team map ${sync.team.name}: ${c.fetched ? `${c.fetched} files fetched into .grndwrk/shared` : 'nothing new'}.`)
+    },
+    (err) => {
+      sync.error = err instanceof Error ? err.message : String(err)
+      console.log(`The team map: ${sync.error}. The map shows what was fetched before; grndwrk keeps trying.`)
+    },
+  )
+  await Promise.race([first, new Promise((r) => setTimeout(r, 5000).unref())])
+  return sync
 }

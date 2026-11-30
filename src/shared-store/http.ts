@@ -52,7 +52,9 @@ export class HttpStore implements StoreClient {
     // names and site are passed on as they are: StoreSync decides what they are worth (an https origin only).
     const names = b.names === true ? { names: true } : {}
     const site = typeof b.site === 'string' && b.site.length <= 300 ? { site: b.site } : {}
-    return { protocol: PROTOCOL, project: typeof b.project === 'string' ? b.project.slice(0, 200) : '', writable: b.writable === true, role, ...commenter, ...name, ...names, ...site }
+    // The team map, as the store names it: the shared sync decides whether it is believed (same store only).
+    const shared = typeof b.shared === 'string' && b.shared.length <= 300 ? { shared: b.shared } : {}
+    return { protocol: PROTOCOL, project: typeof b.project === 'string' ? b.project.slice(0, 200) : '', writable: b.writable === true, role, ...commenter, ...name, ...names, ...site, ...shared }
   }
 
   async changes({ since, wait = 0 }: { since?: string; wait?: number } = {}) {

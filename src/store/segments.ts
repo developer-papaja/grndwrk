@@ -76,6 +76,7 @@ export function parseSegment(id: string, raw: string): Segment {
     source: text(data.source),
     created: data.created instanceof Date ? data.created.toISOString().slice(0, 10) : text(data.created),
     body: content,
+    ...(data.only_here === true ? { only_here: true } : {}),
   }
 }
 
@@ -169,4 +170,23 @@ function text(v: unknown): string {
 function list(v: unknown): string[] {
   if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean)
   return typeof v === 'string' && v.trim() ? v.split(',').map((x) => x.trim()).filter(Boolean) : []
+}
+
+/** Keep a segment only here, apart from the team map's (`only_here: true`), or take that back. */
+export async function setOnlyHere(gwDir: string, id: string, on: boolean): Promise<Segment | null> {
+  if (!ID.test(id)) return null
+  const path = join(gwDir, 'segments', `${id}.md`)
+  let raw: string
+  try {
+    raw = await readFile(path, 'utf8')
+  } catch {
+    return null
+  }
+  const m = /^---[^\n]*\n([\s\S]*?)\n---[^\n]*\n?/.exec(raw.replace(/\r\n?/g, '\n'))
+  if (!m) throw new Error(`segments/${id}.md has no frontmatter`)
+  const front = setField(`${m[1]}\n`, 'only_here', on ? 'true' : null)
+  const next = `---\n${front.replace(/\n$/, '')}\n---\n${raw.replace(/\r\n?/g, '\n').slice(m[0].length)}`
+  if (next !== raw) await writeFile(path, next)
+  const s = parseSegment(id, next)
+  return { ...s, body: withEntries(s.body, await readEntryFiles(gwDir, id)) }
 }

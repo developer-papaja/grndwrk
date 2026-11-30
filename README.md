@@ -41,7 +41,7 @@ grndwrk init    # asks whether the project is new or already exists, creates .gr
 grndwrk         # starts the map and opens it in the browser
 ```
 
-`grndwrk -v` says which version you run. Run `grndwrk init` again after updating grndwrk: it updates the commands you have not changed yourself. `grndwrk check` reads every file in `.grndwrk/` as the map does and says what does not read and where; your agent runs it after writing to the map.
+`grndwrk -v` says which version you run. Run `grndwrk init` again after updating grndwrk: it updates the commands you have not changed yourself. `grndwrk check` reads every file in `.grndwrk/` as the map does and says what does not read and where; your agent runs it after writing to the map. `grndwrk why <file>` lists what the map decided about that part of the product, why, and where it was argued; your agent runs it before changing how something works, and stops to ask you when its change would undo a decision.
 
 The map shows what to do next. For a new idea: write the purpose, add thoughts, run `/readiness`, answer what is missing, run `/brief`. For an existing project: run `/survey` and `/sitemap` first.
 

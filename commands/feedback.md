@@ -71,7 +71,7 @@ To test:
 3. A tap at the far right of the button books too. [agent: checked in the Simulator]
 ```
 
-End a step with `[automated: <test>]` when an automated test covering it ran and passed after the change, `[agent: <how>]` when you tried it yourself in the Simulator, emulator or a browser and saw it work, and `[outdated: <why>]` on a step from an earlier round that no longer fits. A step you did not check has no mark; it is the person's. Never mark a test that did not run or did not pass.
+Go through the steps yourself first, each as written and to its end, in the real product through grndwrk (not a stand-in page), and say which you could not try. End a step with `[automated: <test>]` when an automated test covering it ran and passed after the change, `[agent: <how>]` when you tried it yourself in the Simulator, emulator or a browser and saw it work, and `[outdated: <why>]` on a step from an earlier round that no longer fits. A step you did not check has no mark; it is the person's. Never mark a test that did not run or did not pass.
 
 To mark steps of a fix you already wrote, after testing it, do not write the steps again (that starts a new round): add an entry with a `Checked:` line, then one line per step, its number and the mark (`1. [automated: BookingUITests.bookButtonFillsCard]`).
 

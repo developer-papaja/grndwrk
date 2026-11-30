@@ -100,6 +100,10 @@ export class StoreSync {
   private log: (line: string) => void
   /** A token that may only read: the folder takes the store's changes, its own stay here. */
   readOnly = false
+  /** The store, for the team map's sync (`SharedSync`), which asks it which team map this project reads. */
+  get client(): StoreClient {
+    return this.store
+  }
   /** The last failure, kept so it is said once, not every round. */
   error?: string
 
@@ -265,6 +269,8 @@ export class StoreSync {
   /** What changed in the folder since the last sync, sent to the store: the given paths, or a scan of all. */
   async pushLocal(paths?: string[]): Promise<SyncCounts> {
     await this.ready()
+    // A leave (or another store) since start ends this sync before anything is sent or saved (security audit run-5).
+    if (this.left || (await this.checkStill())) return zero()
     return this.run(async () => {
       try {
         await this.scan(paths)
@@ -632,16 +638,24 @@ export class StoreSync {
     clearTimeout(this.debounce)
   }
 
+  /** Set once the store is no longer this project's (left, another store, or the adapter no longer allowed): nothing more is sent or saved. */
+  private left = false
+
+  /** Says why syncing stops, and stops it, when the project no longer uses this store as it was started. */
+  private async checkStill(): Promise<boolean> {
+    const stop = await this.options.stillAllowed?.()
+    if (!stop) return false
+    if (!this.left) this.log(`${stop}\nSyncing with the store stopped. The map is served from .grndwrk as it is.`)
+    this.left = true
+    this.stop()
+    return true
+  }
+
   private async loop() {
     let pause = 0
     while (this.running) {
       try {
-        const stop = await this.options.stillAllowed?.()
-        if (stop) {
-          this.log(`${stop}\nSyncing with the store stopped. The map is served from .grndwrk as it is.`)
-          this.stop()
-          return
-        }
+        if (await this.checkStill()) return
         const c = await this.pull(25)
         if (c.pulled || c.deletedHere || c.comments || c.results) this.log(`From the store: ${describe(c)}.`)
         if (this.error) this.log('The store answers again.')
@@ -710,13 +724,16 @@ export async function connectStore(gwDir: string, ctx: CommentsCtx, project: str
     log,
     identity: 'url' in config ? config.url : `adapter:${config.adapter}`,
     // A pull may change the adapter: it is not run again until allowed again.
-    stillAllowed: adapter
-      ? async () => {
-          const state = await adapterState(root, adapter).catch(() => 'never' as const)
-          if (state === 'allowed') return null
-          return state === 'changed' ? `The store adapter ${adapter} changed since it was allowed. Read what changed (git diff), then run: grndwrk store allow` : `The store adapter ${adapter} is not allowed on this machine. Read it, then run: grndwrk store allow`
-        }
-      : undefined,
+    // Checked before each round and each push: a leave, or store.json naming another store, ends this sync (security audit run-5).
+    stillAllowed: async () => {
+      const now = await readStoreConfig(gwDir).catch(() => null)
+      if (!now) return 'This project left the store (.grndwrk/store.json is gone).'
+      if (JSON.stringify(now) !== JSON.stringify(config)) return '.grndwrk/store.json names another store now. Restart grndwrk to sync with it.'
+      if (!adapter) return null
+      const state = await adapterState(root, adapter).catch(() => 'never' as const)
+      if (state === 'allowed') return null
+      return state === 'changed' ? `The store adapter ${adapter}, or its settings in .grndwrk/store.json, changed since it was allowed. Read what changed (git diff), then run: grndwrk store allow` : `The store adapter ${adapter} is not allowed on this machine. Read it, then run: grndwrk store allow`
+    },
   })
   try {
     const c = await sync.fullPass()
@@ -726,7 +743,10 @@ export async function connectStore(gwDir: string, ctx: CommentsCtx, project: str
       log(`${err.message}\n${without}`)
       return undefined
     }
-    log(`Could not sync with the store at ${where}: ${err instanceof Error ? err.message : String(err)}\nThe map is served from .grndwrk as it is; grndwrk keeps trying.`)
+    const { adviceFor } = await import('./firebase-setup.js')
+    const advice = adviceFor(config, err)
+    const why = advice ? `${advice.say}${advice.fix ? `\nRun: ${advice.fix.join(' ')}` : ''}` : err instanceof Error ? err.message : String(err)
+    log(`Could not sync with the store at ${where}: ${why}\nThe map is served from .grndwrk as it is; grndwrk keeps trying.`)
   }
   return sync
 }

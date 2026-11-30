@@ -176,6 +176,35 @@ describe('the Cloud Function', () => {
     expect((await as('gk_frontdesk').hello()).project).toBe('Clinic')
   })
 
+  it('lets a project\'s members read the team map it names, read only, and nobody else', async () => {
+    const { fb, fetcher, url, as } = setup()
+    const teamUrl = url.replace('/clinic/', '/team/')
+    const team = (token: string) => new HttpStore(teamUrl, token, fetcher)
+    fb.docs.set('projects/team', { name: 'Clinic group' })
+    await storeOver(fb, 'team').write('segments/sg_chain1.md', text('---\nname: Clinic chains\n---\n'), { type: 'text/markdown', create: true })
+    fb.docs.set(`projects/clinic/keys/${keyHash('gk_clinic.desk')}`, { uid: 'uid_writer01' })
+    fb.docs.set(`projects/clinic/keys/${keyHash('gk_clinic.phone')}`, { uid: 'uid_phone001' })
+    // Not named yet: the clinic's key reaches nothing there.
+    await expect(team('gk_clinic.desk').hello()).rejects.toThrow(/401/)
+    expect((await as('gk_clinic.desk').hello()).shared).toBeUndefined()
+    fb.docs.set('projects/clinic', { name: 'Clinic', site: 'https://staging.vetclinic.example', shared: 'team' })
+    expect((await as('gk_clinic.desk').hello()).shared).toBe('team')
+    // A commenter never learns it, and never reads the team map.
+    expect((await as('idtoken-uid_phone001').hello()).shared).toBeUndefined()
+    await expect(team('gk_clinic.phone').hello()).rejects.toThrow(/401/)
+    // A writer of the clinic reads the team map with the same key, never changes it.
+    expect(await team('gk_clinic.desk').hello()).toMatchObject({ project: 'Clinic group', writable: false, role: 'read' })
+    expect(new TextDecoder().decode((await team('gk_clinic.desk').read('segments/sg_chain1.md'))!.bytes)).toContain('Clinic chains')
+    expect((await team('gk_clinic.desk').write('nodes/n_x00001.md', text('x'), { type: 'text/markdown', create: true }).catch((e) => String(e)))).toMatch(/403/)
+    // With an ID token too, as a member of a map that names it.
+    expect((await team('idtoken-uid_reader01').hello()).role).toBe('read')
+    // A key whose map names another team map gets nothing.
+    fb.docs.set('projects/kennel', { name: 'Kennel', shared: 'other' })
+    fb.docs.set('projects/kennel/members/uid_writer01', { role: 'write' })
+    fb.docs.set(`projects/kennel/keys/${keyHash('gk_kennel.desk')}`, { uid: 'uid_writer01' })
+    await expect(team('gk_kennel.desk').hello()).rejects.toThrow(/401/)
+  })
+
   it('lists the maps a member may read at the store\'s root, read only', async () => {
     const { fb, fetcher, url } = setup()
     fb.docs.set('projects/clinic-admin/members/uid_writer01', { role: 'read' })

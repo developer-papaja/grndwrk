@@ -147,6 +147,9 @@ export class CursorGone extends Error {
 /** @param {string} path */
 const keyOf = (path) => encodeURIComponent(path)
 
+/** A map's id: the document under projects/. */
+export const MAP_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/
+
 /**
  * The store's calls (the StoreClient of docs/store-protocol.md) over one map in Firestore.
  * @param {Backend} backend
@@ -154,7 +157,7 @@ const keyOf = (path) => encodeURIComponent(path)
  * @param {{ name?: string }} [options]
  */
 export function storeOver(backend, map, options = {}) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(map)) throw new Error(`Not a map id: ${map}`)
+  if (!MAP_ID.test(map)) throw new Error(`Not a map id: ${map}`)
   const root = `projects/${map}`
   const fileDoc = (/** @type {string} */ path) => `${root}/files/${keyOf(path)}`
   const changeDoc = (/** @type {string} */ path) => `${root}/changes/${keyOf(path)}`
@@ -163,7 +166,9 @@ export function storeOver(backend, map, options = {}) {
   return {
     async hello() {
       const p = await backend.get(root)
-      return { protocol: PROTOCOL, project: typeof p?.name === 'string' ? p.name : (options.name ?? map), writable: true, role: /** @type {const} */ ('write') }
+      // The team map this map reads (`node members.mjs <map> shared <team map>`): its id beside this one.
+      const shared = typeof p?.shared === 'string' && MAP_ID.test(p.shared) && p.shared !== map ? { shared: p.shared } : {}
+      return { protocol: PROTOCOL, project: typeof p?.name === 'string' ? p.name : (options.name ?? map), writable: true, role: /** @type {const} */ ('write'), ...shared }
     },
 
     /** @param {{ since?: string, wait?: number }} [o] `wait` is ignored: answering at once is always allowed. */
@@ -327,9 +332,15 @@ export const mapId = (name) =>
  * .grndwrk/: GOOGLE_APPLICATION_CREDENTIALS (or `gcloud auth
  * application-default login`), GRNDWRK_FIREBASE_BUCKET for Storage, and
  * GRNDWRK_FIREBASE_MAP when the map's id is not the project's name in lower case.
- * @param {{ project: string, root: string }} options
+ * With `shared`, grndwrk asks for the team map this map names: `project` is then that map's id, as it is.
+ * @param {{ project: string, root: string, shared?: boolean }} options
  */
-export default async function store({ project }) {
+/**
+ * @param {{ project: string, shared?: boolean, settings?: Record<string, string> }} o
+ * `settings` comes from .grndwrk/store.json (`projectId`, `bucket`, `map`), which grndwrk init writes;
+ * they come before the environment variables, which a shell may have set for another project.
+ */
+export default async function store({ project, shared, settings = {} }) {
   // Named in full, never in a variable, so grndwrk can see this file imports packages only (an allowed adapter is one file).
   // firebase-admin is installed only where the store runs, not in grndwrk's repository, whose checks read this file too.
   // @ts-expect-error: not installed in grndwrk's own repository
@@ -341,10 +352,10 @@ export default async function store({ project }) {
   // An app of its own name, so a project that uses firebase-admin elsewhere keeps its default app.
   const app =
     getApps().find((/** @type {any} */ a) => a.name === 'grndwrk') ??
-    initializeApp({ credential: applicationDefault(), projectId: process.env.GRNDWRK_FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT, storageBucket: process.env.GRNDWRK_FIREBASE_BUCKET }, 'grndwrk')
+    initializeApp({ credential: applicationDefault(), projectId: settings.projectId || process.env.GRNDWRK_FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT, storageBucket: settings.bucket || process.env.GRNDWRK_FIREBASE_BUCKET }, 'grndwrk')
   return storeOver(
     firebaseBackend(getFirestore(app), () => getStorage(app).bucket()),
-    process.env.GRNDWRK_FIREBASE_MAP || mapId(project),
+    shared ? project : settings.map || process.env.GRNDWRK_FIREBASE_MAP || mapId(project),
     { name: project },
   )
 }

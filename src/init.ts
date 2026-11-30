@@ -6,6 +6,8 @@ import { mkdir, readdir, readFile, writeFile } from './store/fs.js'
 import { keepOutOfGit } from './store/gitignore.js'
 import { basename, dirname, join, relative } from 'node:path'
 import { createInterface } from 'node:readline/promises'
+import { checkAgentTools, toolsReport } from './agent-tools.js'
+import type { StoreConfig } from './shared-store/config.js'
 import { GW_DIR, OLD_GW_DIR, PACKAGE_ROOT } from './root.js'
 import { scalar } from './store/frontmatter.js'
 import { readProject, writeFields } from './store/project.js'
@@ -53,6 +55,9 @@ export async function init(projectRoot: string, options: { ask?: (question: stri
   // Which grndwrk installed them, so a later grndwrk can say they are older than it (src/updates.ts).
   installed[VERSION_KEY] = packageVersion()
   await writeFile(manifestPath, JSON.stringify(installed, null, 2) + '\n')
+  // Whether the agent can try the product, so the rule above can be followed (n_1da3ew). Says, never installs.
+  const tools = toolsReport(await checkAgentTools(projectRoot).catch(() => []))
+  if (tools) console.log(`\n${tools}`)
 
   console.log(`\n${nextSteps(start)}\n\nAfter updating grndwrk, run \`grndwrk init\` again to update the commands and skills.`)
 }
@@ -120,6 +125,9 @@ const ROOT_END = '<!-- /grndwrk -->'
  * file in `.grndwrk/`: in an ordinary chat about the code it never would, and
  * never learn the map is there. This puts the map in front of it in every chat.
  */
+const SELF_TEST = 'Go through the steps yourself first'
+const SELF_TEST_LINE = `- Mark what you build or fix as built, with steps to test. ${SELF_TEST}, as written and to the end, in the real product through grndwrk, and end each step you checked in \`[automated: <test>]\` or \`[agent: <how>]\`. Never settle it yourself.`
+
 export function rootRules(rulesFile: string): string {
   return [
     ROOT_START,
@@ -127,7 +135,8 @@ export function rootRules(rulesFile: string): string {
     '',
     `This project has a grndwrk map in \`.grndwrk/\`: thoughts, screens, stories, and comments people made in the running product. Read \`.grndwrk/${rulesFile}\` before you change anything in the project, and follow it whatever you were asked:`,
     '',
-    '- Mark what you build or fix as built, with steps to test, and end each step you checked yourself in `[automated: <test>]` or `[agent: <how>]`. Never settle it yourself.',
+    SELF_TEST_LINE,
+    '- Before you change how something works or looks, run `npx grndwrk why <file>`. When your change goes against something settled in the map, stop and tell the person what was decided, when and why, with its id, and change it only once they confirm.',
     '- Put every question you ask the person into the map, as a question in a thread, never only in the chat, and end your reply with a short list of them, each with its id.',
     '- Tick the stories you build against, and cite their ids in commit messages.',
     '- Before you start on a screen or a feature, say the first item in `.grndwrk/readiness/focus/` that is not set aside.',
@@ -165,6 +174,8 @@ async function addRootRules(projectRoot: string, installed: Record<string, strin
         say('updated', path)
       }
       if (block === shipped || hash(block) === installed[`root:${f.name}`]) installed[`root:${f.name}`] = hash(shipped)
+      // The person's own block stays, but one without the self-testing rule is said, since that rule is the point (n_1da3ew).
+      else if (block && !block.includes(SELF_TEST)) console.log(`\n  ${f.name} has the map's block in your own words, without this line. Add it so your agent tries its work before handing it to you:\n\n    ${SELF_TEST_LINE}\n`)
       continue
     }
     missing.push({ ...f, text })
@@ -173,11 +184,15 @@ async function addRootRules(projectRoot: string, installed: Record<string, strin
   const names = missing.map((f) => f.name).join(' and ')
   const prompt = ask ?? (process.stdin.isTTY ? askInTerminal : undefined)
   let yes = false
-  if (prompt && installed['root:answer'] !== 'no') {
-    const answer = (await prompt(`Add the map's rules to ${names} at the root of the project, so your agent follows them in every chat, not only when it opens .grndwrk/? [Y/n] `)).trim().toLowerCase()
+  // A no lasts until grndwrk is updated: then it is asked again, since the rules are what makes the agent test its own work (n_1da3ew).
+  const version = packageVersion()
+  const askedBy = installed['root:asked'] ?? installed[VERSION_KEY]
+  if (prompt && (installed['root:answer'] !== 'no' || askedBy !== version)) {
+    const answer = (await prompt(`Add the map's rules to ${names} at the root of the project, so your agent follows them in every chat: it tries its own work before handing it to you, and puts its questions in the map? [Y/n] `)).trim().toLowerCase()
     console.log('')
     yes = answer === '' || answer.startsWith('y')
     installed['root:answer'] = yes ? 'yes' : 'no'
+    installed['root:asked'] = version
   }
   if (!yes) {
     console.log(`\n  Your agent sees the map's rules only when it opens a file in .grndwrk/. To have them in every chat, add this to ${names} at the root:\n`)
@@ -281,10 +296,28 @@ async function decideStore(projectRoot: string, gw: string, ask?: (question: str
   const where = (await prompt("Where is the map kept? In this repository (1), or in your team's store (2)? [1] ")).trim().toLowerCase()
   console.log('')
   if (!(where === '2' || where.startsWith('s') || where.startsWith('t'))) return
-  const target = (await prompt("The store's address (https://...), or its adapter file in this repository (.mjs): ")).trim()
-  if (!target) return void console.log('  No store given, so the map is kept in this repository. Later: grndwrk store use <url | adapter.mjs>\n')
+  const kind = (await prompt('Which store?\n    1  An address someone gave you (https://...)\n    2  Set one up on Firebase\n    3  An adapter file already in this repository (.mjs)\n  [1] ')).trim()
+  console.log('')
+  let target = ''
+  let chosen: StoreConfig | null = null
+  if (kind === '2') {
+    const { setupFirebase } = await import('./shared-store/firebase-setup.js')
+    chosen = await setupFirebase(projectRoot, prompt)
+    if (!chosen) return
+    console.log('')
+  } else {
+    const adapter = kind === '3'
+    for (let tries = 0; tries < 3 && !target; tries++) {
+      const given = (await prompt(adapter ? 'The adapter file, from the root of this repository (.mjs): ' : "The store's address (https://...): ")).trim()
+      if (!given) break
+      const problem = adapter ? await adapterProblem(projectRoot, given) : addressProblem(given)
+      if (problem) console.log(`  ${problem}\n`)
+      else target = given
+    }
+    if (!target) return void console.log('  No store given, so the map is kept in this repository. Later: grndwrk store use <url | adapter.mjs>, or grndwrk store firebase\n')
+  }
   const { useStore, syncOnce } = await import('./shared-store/cli.js')
-  if (!(await useStore(projectRoot, target))) return
+  if (!(await useStore(projectRoot, chosen ?? target))) return
   if ((await prompt('Leave the map out of git, so the store is where it is kept? store.json and the agent rules stay in the repository. [y/N] ')).trim().toLowerCase().startsWith('y')) {
     for (const entry of [...SYNCED_FILES, ...SYNCED_FOLDERS.map((f) => `${f}/`)]) await keepOutOfGit(gw, `/${entry}`)
     console.log('  The map is in .grndwrk/.gitignore now. Files git already tracks stay tracked until: git rm -r --cached <them>')
@@ -292,6 +325,23 @@ async function decideStore(projectRoot: string, gw: string, ask?: (question: str
   // The team's map comes in first, so what init writes next does not stand in its way.
   await syncOnce(projectRoot, gw)
   console.log('')
+}
+
+function addressProblem(address: string): string | null {
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return `That is not an address. It starts with https://, like https://europe-west1-<project>.cloudfunctions.net/store/${'<map>'}/`
+  }
+  const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+  return url.protocol === 'https:' || (local && url.protocol === 'http:') ? null : 'The address must start with https:// (http only on this machine).'
+}
+
+async function adapterProblem(projectRoot: string, path: string): Promise<string | null> {
+  if (!/\.mjs$/.test(path)) return 'An adapter is a .mjs file in this repository.'
+  if (!(await exists(join(projectRoot, path)))) return `There is no ${path} in this repository. To set up Firebase, pick 2 instead.`
+  return null
 }
 
 async function askInTerminal(question: string): Promise<string> {

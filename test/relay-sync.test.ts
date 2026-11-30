@@ -62,6 +62,7 @@ afterEach(async () => {
 async function project(): Promise<ProjectRelay> {
   const r = { url, mailbox: randomId(), team: randomKey() }
   await RelayClient.owner(url, r.mailbox, owner).json('PUT', '', { team: teamAuthKey(r.team) })
+  await saveProjectRelay(gw, r)
   return r
 }
 
@@ -102,6 +103,26 @@ async function phone(link: string) {
 const ctx = () => ({ gwDir: gw, store, nodes: new NodeSync(() => store.list()), project: 'Rooms', uiUrl: 'http://localhost:1' })
 
 describe('relay and grndwrk', () => {
+  it('stops taking comments once the project left the relay, while grndwrk runs', async () => {
+    // Security audit run-5: relay leave only rewrote the per-user file; a running grndwrk kept draining the mailbox.
+    const r = await project()
+    const sync = new RelaySync(r, ctx())
+    const { link } = await sync.invite('Anna')
+    const p = await phone(link)
+    await sync.tick()
+    await sync.answerJoin((await sync.summary()).waiting[0].invite, true)
+    await saveProjectRelay(gw, null)
+    expect((await p.send('/api/feedback', { text: 'Sent after the leave', key: 'k'.repeat(20) })).status).toBe(202)
+    const said = console.log
+    console.log = () => {}
+    try {
+      await sync.tick()
+    } finally {
+      console.log = said
+    }
+    expect(await store.list()).toEqual([])
+  })
+
   it('tries a comment again when it failed for a passing reason, instead of dropping it as seen', async () => {
     if (process.platform === 'win32' || process.getuid?.() === 0) return
     const { chmod } = await import('node:fs/promises')

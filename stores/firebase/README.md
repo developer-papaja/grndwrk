@@ -80,6 +80,32 @@ node members.mjs clinic site off
 
 The function then answers CORS for that origin, and only for what a comment token does (`hello`, `PUT inbox/...`, `GET status/...`, and their preflight), a `401` or `403` on those calls included, so the page can ask the person to log in again. Never `*`, never for what read or write tokens do.
 
+## A team map
+
+A team map is a map like any other (say `team`) that holds what every project of the team shares: the customers' segments, the team's guiding principles, and principles for one product (`product: [Clinic app]` on the principle). Name it for each project that reads it:
+
+```
+node members.mjs clinic-ios shared team
+node members.mjs clinic-admin shared team
+node members.mjs clinic-ios shared off        # reads none any more
+```
+
+`hello` then says `"shared": "team"` to the project's read and write members (never to a commenter), and those members may read `team` with the same token, read only. grndwrk fetches what the project reads of it into `.grndwrk/shared/` (git ignored) and sends nothing back. Who may change the team map is its own members: add them to `team` as to any map. Through the adapter, grndwrk asks for the team map with `{ project: 'team', shared: true }`, so `GRNDWRK_FIREBASE_MAP` does not apply to it.
+
+## On this machine, with the emulator
+
+To try the store without a Firebase project: the Firestore emulator (Java, from the [Firebase CLI](https://firebase.google.com/docs/emulator-suite) or its jar) and `local.mjs`, which runs the function on 127.0.0.1 with store keys only and no Storage.
+
+```
+npm ci
+java -jar ~/.cache/firebase/emulators/cloud-firestore-emulator-*.jar --host=127.0.0.1 --port=8181
+export FIRESTORE_EMULATOR_HOST=127.0.0.1:8181 GCLOUD_PROJECT=demo-grndwrk
+node local.mjs 8190                              # maps at http://127.0.0.1:8190/<map>/
+node members.mjs clinic add dev_you00001 write   # members.mjs works the same against the emulator
+node members.mjs clinic key dev_you00001
+grndwrk store use http://127.0.0.1:8190/clinic/ --token gk_clinic....
+```
+
 ## Deploy
 
 In your own Firebase project, with Firestore and Storage set up and the [Firebase CLI](https://firebase.google.com/docs/cli):
@@ -131,9 +157,11 @@ The folder is deployed with the function, which serves it (`index.mjs` reads it,
 
 ## The adapter
 
+The quick way: `grndwrk init` (the team's store, then Set one up on Firebase) or, later, `grndwrk store firebase`. It asks for the Firebase project's id, copies this folder into `tools/grndwrk-firebase`, installs it there, logs you in with Google when needed, turns on Firestore's API and makes its database after a yes, and keeps the project id, bucket and map in `.grndwrk/store.json` as `settings`, so nothing has to be set in the shell. A sync that fails says why in plain words and offers the gcloud command that fixes it. By hand:
+
 For people who have access to the Firebase project itself. grndwrk loads `adapter.mjs` and reaches Firestore and Storage with firebase-admin, as the function does.
 
-1. `npm ci` in the folder, so `firebase-admin` is next to the adapter.
+1. `npm ci` in the folder, so `firebase-admin` is next to the adapter. grndwrk loads an adapter's packages from its own folder's `node_modules` when it has one (never inside `.grndwrk/`), otherwise from the project's.
 2. Credentials from the environment, never from `.grndwrk/`: `gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` naming a service account's key file kept outside the repository. `GOOGLE_CLOUD_PROJECT` (or `GRNDWRK_FIREBASE_PROJECT_ID`) names the Firebase project, `GRNDWRK_FIREBASE_BUCKET` the Storage bucket (like `<your project>.firebasestorage.app`), and `GRNDWRK_FIREBASE_MAP` the map's id when it is not the project's name in lower case with dashes.
 3. In `.grndwrk/store.json`:
 

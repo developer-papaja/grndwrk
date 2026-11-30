@@ -29,7 +29,7 @@ export function watchgrndwrk(gwDir: string, nodes: NodeSync, onFile?: (rel: stri
     if (event === 'addDir' || event === 'unlinkDir') return
     const rel = relative(gwDir, path).split(sep).join('/')
     // The store's sync state changes on every round; nothing in the map shows it.
-    if (rel === 'store-sync.json') return
+    if (rel === 'store-sync.json' || rel === 'shared-sync.json') return
     onFile?.(rel)
     if (rel.startsWith('nodes/') && rel.endsWith('.md')) scheduleSync()
     // A thread entry in a file of its own: its card, or its screen, changed.

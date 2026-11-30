@@ -936,23 +936,45 @@
   }
 
   const ours = (e) => e.composedPath().includes(host)
-  // While picking, the page underneath gets no clicks: the click picks.
+  const OFF = ':disabled, [aria-disabled="true"]'
+  /** What is under the pointer. A disabled control often takes no pointer events
+   *  (`disabled:pointer-events-none`), so the event lands on what holds it: look inside that for one. */
+  function hit(e) {
+    const t = e.target
+    if (!(t instanceof Element)) return document.body
+    let best = null
+    for (const el of t.querySelectorAll(OFF)) {
+      const r = el.getBoundingClientRect()
+      if (r.width < 2 || r.height < 2 || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) continue
+      if (!best || best.contains(el)) best = el
+    }
+    return best || t
+  }
+  // While picking, the page underneath gets no clicks: the click picks. A disabled control
+  // gets no click, mousedown or mouseup at all, only pointer events, so there pointerup picks.
+  let pickedUp = 0
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     window.addEventListener(
       type,
       (e) => {
+        if (type === 'click' && !ours(e) && Date.now() - pickedUp < 600) return (e.preventDefault(), e.stopImmediatePropagation())
         if (!picking || ours(e)) return
         e.preventDefault()
         e.stopImmediatePropagation()
-        if (type === 'click') openCard(meaningful(e.target))
+        if (type === 'click') openCard(meaningful(hit(e)))
+        else if (type === 'pointerup' && e.target instanceof Element && e.target.closest(':disabled')) {
+          pickedUp = Date.now()
+          openCard(meaningful(hit(e)))
+        }
       },
       true,
     )
   }
+  // pointermove, not mousemove: browsers send no mouse events over a disabled control.
   window.addEventListener(
-    'mousemove',
+    'pointermove',
     (e) => {
-      if (picking && !ours(e)) place(meaningful(e.target))
+      if (picking && !ours(e)) place(meaningful(hit(e)))
     },
     true,
   )

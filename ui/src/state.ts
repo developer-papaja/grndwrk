@@ -1,6 +1,6 @@
 import Alpine from '@alpinejs/csp'
 import { cached } from './reactivity'
-import type { DesignCheck, FocusItem, Foundation, Gap, GNode, NodeInput, NodeType, PairRequest, Persona, PersonaList, Readiness, Screen, Segment, Status, Story } from '../../src/shared/types'
+import type { DesignCheck, FocusItem, Foundation, Gap, GNode, NodeInput, NodeType, PairRequest, Persona, PersonaList, Readiness, Screen, Segment, Shared, SharedPrinciple, Status, Story } from '../../src/shared/types'
 import { NODE_TYPES, PERSONA_CHOICES, PERSONA_DEVICES, PERSONA_EMPLOYERS, PERSONA_TIERS, SEGMENT_HOW, SEGMENT_TYPES, SIZE_BANDS, STATUSES } from '../../src/shared/types'
 import { answerPairRequest, answerSiteRequest, fetchSites, removeSite, type AllowedSite, createNode, deleteNode, fetchPairRequests, fetchRuntime, fetchShots, placeShot, type Shot, fetchDraft, fetchOutput, fetchReadiness, setFocusLater, fetchScreens, fetchPersonas, createPersona, updatePersona, deletePersona, settleName, fetchSegments, createSegment, updateSegment as saveSegment, deleteSegment, type PersonaInput, type SegmentInput, fetchStories, fetchDocs, fetchDoc, openDocInEditor, type Doc, createStory, updateStory as saveStory, markGapAnswered, saveKickoff, savePages, saveProjectFields, updateNode, updateScreen, uploadImage, markTested, fetchRelay, inviteColleague, inviteLinkAgain, removeFromRelay, answerJoin, type RelayInfo, fetchAuthors } from './api'
 import { BOX, BOX_SHOTS, commentsForScreen, hiddenScreenIds, layoutSitemap, screenPartIds, screenParts, needsExample, openPath, screenTree, shotsForScreen, storiesForScreen } from '../../src/shared/screens'
@@ -17,6 +17,7 @@ import { markSeen as postSeen } from './api'
 import { isPrinciple, PROGRESS, PROGRESS_WORDS, progressOfNode, progressOfStory, showsProgress, type Progress, type ProgressFilter } from '../../src/shared/progress'
 import { parseCapture, sameTitle } from './capture'
 import { fetchProject, fetchWaiting, saveWaiting, savePersonalInfo, type WaitingState } from './api'
+import { fetchShared, saveProduct, segmentOnlyHere, segmentSameAs, setSharedExcept } from './api'
 import { PAGE, session, signIn, signOut, acceptHanded, declineHanded, fetchReleases, fetchViews, createView, updateView, deleteView, teamProjects, readTeamProject, signInToProject, openProjectPage, SignInThere, type TeamProject, type TeamProjectRead } from './api'
 import { searchThoughts } from '../../src/shared/overview'
 import { releaseLabel, releasesOf, type Release } from '../../src/shared/releases'
@@ -777,6 +778,148 @@ export const state = Alpine.reactive({
   setTopicsOpen(open: boolean) {
     this.topicsOpen = open
     store('grndwrk.topicsOpen', open)
+  },
+  // The team map (n_f4z880): segments and principles this project reads from .grndwrk/shared/, read only here.
+  shared: null as Shared | null,
+  sharedTimer: 0,
+  async loadShared() {
+    try {
+      this.shared = await fetchShared()
+    } catch {
+      // Offline: the next reconnect loads it.
+    }
+  },
+  /** Again shortly, once a burst of fetched files has landed: the principles, and the segments with the personas. */
+  sharedSoon() {
+    clearTimeout(this.sharedTimer)
+    this.sharedTimer = window.setTimeout(() => {
+      void this.loadShared()
+      void this.loadPersonas()
+    }, 200)
+  },
+  /** Whether this project reads a team map. */
+  get hasTeamMap(): boolean {
+    return !!this.shared?.team
+  },
+  /** The team's principles for this project: for every product, then this product's. */
+  get teamPrinciples(): SharedPrinciple[] {
+    const list = this.shared?.principles ?? []
+    return [...list.filter((p) => !p.products.length), ...list.filter((p) => p.products.length)]
+  },
+  /** How many principles the left panel lists: the team's and the project's own. */
+  get principleCount(): number {
+    return this.teamPrinciples.length + this.principles.length
+  },
+  /** "Shared" or "Shared · Clinic app": whom a team principle holds for. */
+  sharedTag(p: SharedPrinciple): string {
+    return p.products.length ? `Shared · ${p.products.join(', ')}` : 'Shared'
+  },
+  sharedPrincipleId: '',
+  get sharedPrinciple(): SharedPrinciple | null {
+    if (!this.sharedPrincipleId) return null
+    return this.teamPrinciples.find((p) => p.id === this.sharedPrincipleId) ?? null
+  },
+  /** A team principle in the panel: read only, changed in the team map itself. */
+  openSharedPrinciple(id: string) {
+    this.select(null)
+    this.reportOpen = false
+    this.sharedPrincipleId = id
+    this.detailsFrom = this.view
+    this.setDetailsMinimized(false)
+  },
+  sharedRowClass(p: SharedPrinciple): string {
+    if (this.sharedPrincipleId === p.id) return 'bg-amber-300/15 text-fog'
+    return p.excepted ? 'text-fog/40 hover:bg-tint/5' : 'text-fog/70 hover:bg-tint/5'
+  },
+  /** What a team principle means, without its thread (answered in the team map). */
+  get sharedPrincipleHtml(): string {
+    const p = this.sharedPrinciple
+    return p ? md(splitBody(p.body).notes) : ''
+  },
+  /** The team principle's thread, read only: the entries as the map shows them. */
+  get sharedPrincipleThread(): Entry[] {
+    const p = this.sharedPrinciple
+    return p ? splitBody(p.body).entries : []
+  },
+  /** A team principle that does not fit this project: dimmed as Not for this project, or back. */
+  async setSharedExcept(id: string, on: boolean) {
+    try {
+      this.shared = await setSharedExcept(id, on)
+      this.flash(on ? 'Not for this project: still listed, dimmed, and your agent is told' : 'For this project again')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /** One line for Status: which team map this project reads, and which product it is a platform of. */
+  get sharedLine(): string {
+    const s = this.shared
+    if (!s?.team) return ''
+    const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`
+    const product = s.productSaid ? `a platform of ${s.product}` : `its own product, ${s.product}`
+    return `Reads the team map ${s.team.name} as ${product}: ${n(s.segments.length, 'segment')} and ${n(s.principles.length, 'principle')} from it, read only here.`
+  },
+  /** The products the team map lists, for picking which one this project is a platform of. */
+  get teamProducts(): string[] {
+    const s = this.shared
+    if (!s?.team) return []
+    return s.team.products.includes(s.product) || !s.productSaid ? s.team.products : [...s.team.products, s.product]
+  },
+  async setProduct(product: string) {
+    try {
+      await saveProduct(product)
+      this.flash(product ? `A platform of ${product} now` : 'Its own product again')
+      this.sharedSoon()
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /** Above the segments: what comes from the team map, and how many of the project's own are left to match. */
+  get teamSegmentsLine(): string {
+    const team = this.shared?.team
+    if (!team) return ''
+    const left = this.unmatchedSegments.length
+    return `Segments marked Shared come from the team map ${team.name} and are changed there.${left ? ` ${left} of yours ${left === 1 ? 'is' : 'are'} not matched yet: Same as one of the team's, or Keep only here.` : ''}`
+  },
+  /** The team map's segments, read only here. */
+  get teamSegments(): Segment[] {
+    return this.segments.filter((s) => s.shared)
+  },
+  /** The project's own segments not matched to the team map's yet: neither Same as nor Keep only here. */
+  get unmatchedSegments(): Segment[] {
+    if (!this.hasTeamMap) return []
+    return this.segments.filter((s) => !s.shared && !s.only_here && !s.error)
+  },
+  /** Same as asks twice: what goes, then done. */
+  sameAsArmed: '',
+  async segmentSameAs(own: string, shared: string) {
+    if (!shared) return
+    const key = `${own}>${shared}`
+    const ours = this.segments.find((s) => s.id === own)
+    const theirs = this.segments.find((s) => s.id === shared)
+    if (!ours || !theirs) return
+    if (this.sameAsArmed !== key) {
+      this.sameAsArmed = key
+      const notes = splitBody(ours.body).notes.trim()
+      this.flash(`Press Same as again: personas that name ${ours.name} will name ${theirs.name}, and ${ours.name} is removed here${notes ? ', its notes with it' : ''}.`)
+      return
+    }
+    this.sameAsArmed = ''
+    try {
+      const { personas } = await segmentSameAs(own, shared)
+      this.flash(`${ours.name} is ${theirs.name} now${personas ? `, in ${personas} ${personas === 1 ? 'persona' : 'personas'}` : ''}`)
+      await this.loadPersonas()
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  async keepSegmentHere(id: string, on: boolean) {
+    try {
+      const next = await segmentOnlyHere(id, on)
+      this.segments = this.segments.map((s) => (s.id === id ? next : s))
+      this.flash(on ? 'Kept only here: a kind of customer only this product has' : 'To match with the team map again')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
   },
   /** Make a thought a guiding principle, or move one back to the map as open. */
   async setPrinciple(id: string, on: boolean) {
@@ -1820,7 +1963,7 @@ export const state = Alpine.reactive({
   },
   get detailsVisible(): boolean {
     if (!this.selectionInView) return false
-    return (!!this.selected || !!this.selectedGap || !!this.selectedStory || this.reportOpen) && !this.detailsMinimized
+    return (!!this.selected || !!this.selectedGap || !!this.selectedStory || this.reportOpen || !!this.sharedPrinciple) && !this.detailsMinimized
   },
   get selectedStory(): Story | null {
     return this.stories.find((st) => st.id === this.selectedStoryId) ?? null
@@ -3944,6 +4087,7 @@ export const state = Alpine.reactive({
     if (this.selectedGap) return `Missing: ${this.selectedGap.title}`
     if (this.selectedStory) return `Story: ${this.selectedStory.title}`
     if (this.principleOpen) return `Principle: ${this.selected?.title ?? ''}`
+    if (this.sharedPrinciple) return `Principle: ${this.sharedPrinciple.title}`
     return this.selected?.title ?? ''
   },
   /** A guiding principle is what the panel shows: said in its header, in amber like its dot under Principles. */
@@ -4171,6 +4315,7 @@ export const state = Alpine.reactive({
   closePanel() {
     this.select(null)
     this.reportOpen = false
+    this.sharedPrincipleId = ''
   },
   openReport() {
     this.select(null)
@@ -4224,6 +4369,7 @@ export const state = Alpine.reactive({
     if (id) {
       this.reportOpen = false
     }
+    this.sharedPrincipleId = ''
     if (this.selectedGapId) {
       this.selectedGapId = null
     }

@@ -72,12 +72,27 @@ describe('init', () => {
     expect(await readFile(join(root, 'CLAUDE.md'), 'utf8')).toContain('Always tick the stories')
   })
 
-  it('asks once about the root rules, and a no is kept', async () => {
+  it('asks once about the root rules, and a no is kept until grndwrk is updated', async () => {
     const asked: string[] = []
     await init(root, { ask: async (q) => (asked.push(q), 'n') })
     await init(root, { ask: async (q) => (asked.push(q), 'n') })
     expect(asked.filter((q) => /map's rules/.test(q))).toHaveLength(1)
+    expect(asked.find((q) => /map's rules/.test(q))).toMatch(/tries its own work/)
     await expect(readFile(join(root, 'CLAUDE.md'), 'utf8')).rejects.toThrow()
+    // An update: the no was given to an older grndwrk, so it is asked again.
+    const manifest = join(root, '.grndwrk', 'commands.json')
+    await writeFile(manifest, (await readFile(manifest, 'utf8')).replace(/"root:asked": "[^"]*"/, '"root:asked": "0.0.1"'))
+    await init(root, { ask: async (q) => (asked.push(q), 'y') })
+    expect(asked.filter((q) => /map's rules/.test(q))).toHaveLength(2)
+    expect(await readFile(join(root, 'CLAUDE.md'), 'utf8')).toContain('Go through the steps yourself first')
+  })
+
+  it('says when a block in your own words lacks the line that makes the agent test its work', async () => {
+    await writeFile(join(root, 'CLAUDE.md'), '<!-- grndwrk: the map, for your agent. grndwrk init keeps this block up to date unless you change it. -->\n## grndwrk\nOur own way.\n<!-- /grndwrk -->\n')
+    const log = vi.spyOn(console, 'log')
+    await init(root)
+    expect(log.mock.calls.flat().join('\n')).toMatch(/in your own words, without this line/)
+    expect(await readFile(join(root, 'CLAUDE.md'), 'utf8')).toContain('Our own way.')
   })
 
   it('makes a skill whose description YAML reads back as written', () => {
@@ -234,6 +249,16 @@ describe('new or existing', () => {
     expect(asked[2]).toMatch(/people's names/)
     expect(asked[3]).toMatch(/map's rules/)
     expect(await readFile(join(root, '.grndwrk', 'project.md'), 'utf8')).toMatch(/^personal_info: "?no"?$/m)
+  })
+
+  it('asks which store, and catches an adapter that is not there', async () => {
+    const log = vi.spyOn(console, 'log')
+    const answers = (list: string[]) => async (q: string) => (/Where is the map kept/.test(q) ? '2' : /Which store/.test(q) ? list[0] : /adapter file/.test(q) ? (list.shift(), list[0] ?? '') : 'n')
+    const other = await mkdtemp(join(tmpdir(), 'gw-init-'))
+    await init(other, { ask: answers(['3', 'tools/missing.mjs', '']) })
+    expect(log.mock.calls.flat().join('\n')).toContain('There is no tools/missing.mjs in this repository. To set up Firebase, pick 2 instead.')
+    expect(existsSync(join(other, '.grndwrk', 'store.json'))).toBe(false)
+    await rm(other, { recursive: true, force: true })
   })
 
   it('writes personal_info: yes when the map may hold names, and asks nothing without a terminal', async () => {

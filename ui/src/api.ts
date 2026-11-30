@@ -1,7 +1,7 @@
 import type { SavedView, ViewSettings } from '../../src/shared/views'
 import type { Release } from '../../src/shared/releases'
 import type { ProjectOverview } from '../../src/shared/overview'
-import type { GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Readiness, Screen, Segment, ServerEvent, Story } from '../../src/shared/types'
+import type { GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Readiness, Screen, Segment, ServerEvent, Shared, Story } from '../../src/shared/types'
 
 export const OFFLINE_MESSAGE = "Can't reach grndwrk. Is `grndwrk` still running in your terminal?"
 
@@ -47,6 +47,16 @@ export const fetchSegments = () => request<Segment[]>('GET', '/api/segments')
 export const createSegment = (name: string) => request<Segment>('POST', '/api/segments', { name })
 export type SegmentInput = { name?: string; type?: string; industry?: string; size_min?: number; size_max?: number; admins?: string[]; body?: string }
 export const updateSegment = (id: string, input: SegmentInput) => request<Segment>('PATCH', `/api/segments/${encodeURIComponent(id)}`, input)
+/** The team map (n_f4z880): what this project reads of it. */
+export const fetchShared = () => request<Shared>('GET', '/api/shared')
+/** A team principle that does not fit this project, or does again. */
+export const setSharedExcept = (id: string, on: boolean) => request<Shared>('POST', '/api/shared/except', { id, on })
+/** One of the project's segments is the team map's: its personas name the team's, and its file goes. */
+export const segmentSameAs = (id: string, segment: string) => request<{ personas: number }>('POST', `/api/segments/${encodeURIComponent(id)}/same-as`, { segment })
+/** Keep one of the project's segments apart from the team map's, or take that back. */
+export const segmentOnlyHere = (id: string, on: boolean) => request<Segment>('POST', `/api/segments/${encodeURIComponent(id)}/only-here`, { on })
+/** Which product of the team map this project is a platform of; empty: its own name. */
+export const saveProduct = (product: string) => request<Record<string, unknown>>('PATCH', '/api/project', { product })
 /** The person's own answer in a thread: taken back just after it was given, or changed later (keep the old one beside it, or overwrite it). */
 export type ThreadOwner = { kind: 'node'; item: GNode } | { kind: 'screen'; item: Screen } | { kind: 'persona'; item: Persona } | { kind: 'segment'; item: Segment }
 export const undoEntry = (owner: string, run: string, text: string) =>

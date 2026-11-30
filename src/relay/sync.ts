@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 import { BadInput } from '../store/nodes.js'
 import { feedbackStatus } from '../server/feedback.js'
 import { COMMENT_PATHS, commentRequest, type CommentsCtx } from '../server/comments.js'
-import { inviteLink, readSeen, saveSeen, siteOrigin, type ProjectRelay } from './config.js'
+import { inviteLink, projectRelay, readSeen, saveSeen, siteOrigin, type ProjectRelay } from './config.js'
 import { RelayClient } from './client.js'
 import { inviteId, open, openJson, phoneSealKey, phoneSignKey, randomKey, relayDeviceId, seal, sealJson, teamSealKey } from './keys.js'
 
@@ -93,6 +93,13 @@ export class RelaySync {
   }
 
   private async round() {
+    // A relay leave (or another mailbox) since start ends this sync before anything is fetched (security audit run-5).
+    const now = await projectRelay(this.ctx.gwDir)
+    if (!now || now.mailbox !== this.relay.mailbox) {
+      console.log(now ? 'This project uses another relay mailbox now. Restart grndwrk to use it.' : 'This project left the relay. Comments through it stop until grndwrk relay join.')
+      this.stop()
+      return
+    }
     const sync = await this.client.json<{
       joins: { invite: string; sealed: string; body: string }[]
       devices: { id: string; sealed: string }[]
