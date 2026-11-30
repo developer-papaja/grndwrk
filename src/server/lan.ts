@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomInt, timingSafeEqual } from 'node:crypto'
 import { readFile, writeFile } from '../store/fs.js'
-import { createServer, type Server, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { clientCount } from './events.js'
@@ -34,7 +34,17 @@ export function createLanServer(ctx: CommentsCtx, code: string, devices: Devices
   const wrong = new Map<string, number[]>()
   let wrongAll: number[] = []
   let spent: { at: number; bytes: number }[] = []
+  // No single request may end grndwrk: an error that slips through answers 500 and the listener keeps running (security audit run-5).
   return createServer(async (req, res) => {
+    try {
+      await handle(req, res)
+    } catch {
+      if (!res.headersSent) json(res, 500, { error: 'Something went wrong' })
+      else res.destroy()
+    }
+  })
+
+  async function handle(req: IncomingMessage, res: ServerResponse) {
     // Phones reach this by an address or a .local name. A web page that points
     // its own domain at this machine (DNS rebinding) sends its domain: refused.
     if (!isLanHost(req.headers.host)) return json(res, 403, { error: 'Forbidden' })
@@ -56,8 +66,16 @@ export function createLanServer(ctx: CommentsCtx, code: string, devices: Devices
     const guessedTooOften = () =>
       (wrong.get(ip) ?? []).filter((t) => now - t < 600_000).length >= WRONG_TRIES || wrongAll.filter((t) => now - t < 3_600_000).length >= WRONG_PER_HOUR
 
-    const url = new URL(req.url ?? '/', 'http://x')
+    // A path such as '//' is no URL: answered 400, never thrown (it ended grndwrk; security audit run-5).
+    let url: URL
+    try {
+      url = new URL(req.url ?? '/', 'http://x')
+    } catch {
+      return json(res, 400, { error: 'Bad request' })
+    }
     const path = url.pathname
+    // The phones paired now, as lan-devices.json says: deleting it unpairs at once.
+    await devices.fresh()
     if (path === '/api/hello' && req.method === 'GET') {
       // Answers without a key, so the phone can tell grndwrk is there and ask to pair.
       // With ?device= and ?challenge=, it also proves it holds that phone's key without
@@ -113,7 +131,7 @@ export function createLanServer(ctx: CommentsCtx, code: string, devices: Devices
     }
     spent.push({ at: now, bytes: length })
     if (!(await handleComments(req, res, lan, body))) json(res, 404, { error: 'Only comments can be sent here' })
-  })
+  }
 }
 
 /** An address, or a .local name: what a phone on the network uses. Never a domain a web page could own. */

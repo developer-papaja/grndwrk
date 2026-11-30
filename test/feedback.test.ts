@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:http'
+import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -447,6 +447,29 @@ describe('pairing', () => {
     expect(await readFile(join(gw, '.gitignore'), 'utf8')).toBe('lan-code\n')
   })
 
+  it('unpairs every phone at once when lan-devices.json is deleted, and never writes an old key back', async () => {
+    // Security audit run-5: the list was read once at start, so a deleted file unpaired nothing until a restart.
+    const devices = await new Devices(gw).load()
+    const server = createLanServer(lanCtx(), 'ABC234', devices)
+    const base = await listenLan(server)
+    const pair = async (name: string) =>
+      ((await (await fetch(`${base}/api/pair/code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: 'ABC234', device: name }) })).json()) as { key: string }).key
+    try {
+      const old = await pair('Old phone')
+      expect((await signedPost(base, old, '/api/feedback', { text: 'Before' })).status).toBe(201)
+      await rm(join(gw, 'lan-devices.json'))
+      const hello = (await (await fetch(`${base}/api/hello?device=${deviceId(old)}&challenge=${'c'.repeat(20)}`)).json()) as { paired: boolean; proof?: string }
+      expect(hello.paired).toBe(false)
+      expect(hello.proof).toBeUndefined()
+      expect((await signedPost(base, old, '/api/feedback', { text: 'After the delete' })).status).toBe(401)
+      const fresh = await pair('New phone')
+      const saved = JSON.parse(await readFile(join(gw, 'lan-devices.json'), 'utf8')) as { key: string }[]
+      expect(saved.map((d) => d.key)).toEqual([fresh])
+    } finally {
+      server.close()
+    }
+  })
+
   it('gives a key for the right code, and stops answering guesses from a device that keeps guessing', async () => {
     const devices = await new Devices(gw).load()
     const server = createLanServer(lanCtx(), 'ABC234', devices)
@@ -474,6 +497,36 @@ describe('the network listener', () => {
     const port = await new Promise<number>((r) => server.listen(0, '127.0.0.1', () => r((server.address() as AddressInfo).port)))
     return { server, port }
   }
+
+  it('answers a path that is no URL with 400, and keeps answering (the LAN listener and the proxy)', async () => {
+    // Security audit run-5: GET // threw outside any catch and ended grndwrk.
+    const raw = (port: number, path: string, host = '127.0.0.1') =>
+      new Promise<number>((resolve, reject) => {
+        const r = request({ host: '127.0.0.1', port, path, headers: { host: `${host}:${port}` } }, (res) => {
+          res.resume()
+          resolve(res.statusCode ?? 0)
+        })
+        r.on('error', reject)
+        r.end()
+      })
+    const { server, port } = await lanServer()
+    const app = createServer((_req, res) => res.writeHead(200).end('ok'))
+    const appPort = await new Promise<number>((r) => app.listen(0, '127.0.0.1', () => r((app.address() as AddressInfo).port)))
+    const proxy = createProxy({ target: new URL(`http://localhost:${appPort}`), gwDir: gw, store, nodes: new NodeSync(() => store.list()) })
+    const proxyPort = await new Promise<number>((r) => proxy.listen(0, '127.0.0.1', () => r((proxy.address() as AddressInfo).port)))
+    try {
+      for (const path of ['//', '///']) {
+        expect(await raw(port, path)).toBe(400)
+        expect(await raw(proxyPort, path, 'localhost')).toBe(400)
+      }
+      expect(await raw(port, '/api/hello')).toBe(200)
+      expect(await raw(proxyPort, '/', 'localhost')).toBe(200)
+    } finally {
+      server.close()
+      proxy.close()
+      app.close()
+    }
+  })
 
   it('refuses a web page that points its own domain at this machine', async () => {
     const { isLanHost } = await import('../src/server/lan.js')

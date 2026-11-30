@@ -225,9 +225,15 @@ export function createProxy({ target, gwDir, store, nodes, ca, uiUrl }: ProxyOpt
   // certificates are still checked.
   const trusted = secure ? (ca ?? systemCertificates()) : undefined
   const server = createServer(async (req, res) => {
-    if (!isLocal(req.headers.host, own)) return res.writeHead(403).end('Forbidden')
-    if (await handleOverlay(req, res, overlay)) return
-    forward(req, res)
+    // No single request may end grndwrk: a path such as '//' threw here (security audit run-5).
+    try {
+      if (!isLocal(req.headers.host, own)) return res.writeHead(403).end('Forbidden')
+      if (await handleOverlay(req, res, overlay)) return
+      forward(req, res)
+    } catch {
+      if (!res.headersSent) res.writeHead(400).end('Bad request')
+      else res.destroy()
+    }
   })
 
   function forward(req: IncomingMessage, res: ServerResponse) {

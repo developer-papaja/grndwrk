@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { join } from 'node:path'
-import { readFile, rename, writeFile } from '../store/fs.js'
+import { readFile, rename, stat, writeFile } from '../store/fs.js'
 import { keepOutOfGit } from '../store/gitignore.js'
 
 /**
@@ -34,7 +34,25 @@ export class Devices {
     return join(this.gwDir, 'lan-devices.json')
   }
 
+  /** The file as last read: changed or gone, it is read again (`fresh`). */
+  private stamp = ''
+
+  private async fileStamp(): Promise<string> {
+    const s = await stat(this.file).catch(() => undefined)
+    return s ? `${s.ino}:${s.mtimeMs}:${s.size}` : 'none'
+  }
+
+  /**
+   * The file is what counts: deleting it (or a phone's line) unpairs at once,
+   * also while grndwrk runs (security audit run-5). Called before every hello,
+   * check and pairing.
+   */
+  async fresh(): Promise<void> {
+    if ((await this.fileStamp()) !== this.stamp) await this.load()
+  }
+
   async load(): Promise<this> {
+    this.stamp = await this.fileStamp()
     try {
       const list = JSON.parse(await readFile(this.file, 'utf8'))
       this.devices = Array.isArray(list) ? list.filter((d): d is Device => typeof d?.key === 'string' && /^[a-f0-9]{64}$/.test(d.key)).map((d) => ({ ...d, id: deviceId(d.key) })) : []
@@ -46,11 +64,14 @@ export class Devices {
 
   /** A newly allowed phone: its key, told to it once. */
   async add(name: string): Promise<string> {
+    // From the file as it is now, so a phone unpaired meanwhile is never written back.
+    await this.fresh()
     const key = randomBytes(32).toString('hex')
     this.devices.push({ id: deviceId(key), key, name, paired: new Date().toISOString().slice(0, 10) })
     const tmp = `${this.file}.tmp`
     await writeFile(tmp, JSON.stringify(this.devices, null, 1) + '\n', { mode: 0o600 })
     await rename(tmp, this.file)
+    this.stamp = await this.fileStamp()
     await keepOutOfGit(this.gwDir, 'lan-devices.json')
     return key
   }

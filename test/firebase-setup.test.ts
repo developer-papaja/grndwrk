@@ -18,10 +18,13 @@ beforeEach(async () => {
   await mkdir(join(source, 'node_modules', 'x'), { recursive: true })
   await mkdir(join(source, 'page'))
   calls = []
+  // Never this machine's own Google login: gcloud's folder is the test's, empty unless a test writes one.
+  process.env.CLOUDSDK_CONFIG = join(home, 'gcloud')
   vi.spyOn(console, 'log').mockImplementation(() => {})
 })
 afterEach(async () => {
   vi.restoreAllMocks()
+  delete process.env.CLOUDSDK_CONFIG
   for (const d of [root, home, source]) await rm(d, { recursive: true, force: true })
 })
 
@@ -57,16 +60,16 @@ describe('setting up Firebase from init or grndwrk store firebase', () => {
     const folder = join(root, 'tools', 'grndwrk-firebase')
     await mkdir(join(folder, 'node_modules', 'firebase-admin'), { recursive: true })
     await writeFile(join(folder, 'adapter.mjs'), '// mine\n')
-    await mkdir(join(home, '.config', 'gcloud'), { recursive: true })
-    await writeFile(join(home, '.config', 'gcloud', 'application_default_credentials.json'), '{}')
+    await mkdir(join(home, 'gcloud'), { recursive: true })
+    await writeFile(join(home, 'gcloud', 'application_default_credentials.json'), '{}')
     const config = await setupFirebase(root, async () => 'vet-clinic-4f2a', { run: run(), home, source })
     expect(config?.settings?.projectId).toBe('vet-clinic-4f2a')
     expect(calls.filter((c) => !/services list|databases describe/.test(c))).toEqual(['gcloud config get-value project'])
   })
 
   it('turns on Firestore\'s API and makes its database, each after a yes', async () => {
-    await mkdir(join(home, '.config', 'gcloud'), { recursive: true })
-    await writeFile(join(home, '.config', 'gcloud', 'application_default_credentials.json'), '{}')
+    await mkdir(join(home, 'gcloud'), { recursive: true })
+    await writeFile(join(home, 'gcloud', 'application_default_credentials.json'), '{}')
     const asked: string[] = []
     const answers = ['vet-clinic-4f2a', '', 'europe-west1']
     await setupFirebase(root, async (q) => (asked.push(q), answers.shift() ?? ''), { run: run('', { api: false, db: false }), home, source })
