@@ -618,6 +618,25 @@ export const state = Alpine.reactive({
     // Working on one part: that part's only, as everything else on the screen then is.
     return cached('toTestCount', () => Object.values(this.nodes as Record<string, GNode>).filter((n) => this.inScope(n) && progressOfNode(n) === 'ready').length)
   },
+  /** The Map button's title on the rail: what is ready to test, and the topics the list's "N thin" chip counts. */
+  get mapRailTitle(): string {
+    const parts: string[] = []
+    if (this.newComments.length) parts.push(`${this.newComments.length} new through the relay`)
+    if (this.toTestCount) parts.push(`${this.toTestCount} ready to test`)
+    if (this.attentionCount) parts.push(`${this.attentionCount} ${this.attentionCount === 1 ? 'topic is' : 'topics are'} thin or missing pieces`)
+    return parts.length ? `Map (${parts.join(', ')})` : 'Map'
+  },
+  /** What is left in Status: must and should be done. Red on the rail when something blocks building. */
+  get leftCount(): number {
+    return this.projectStatus.left.length
+  },
+  /** The Status button's title on the rail: how much is left, and how much of it blocks building. */
+  get statusRailTitle(): string {
+    const base = 'Status: what is done and what is left'
+    if (!this.leftCount) return base
+    const blocking = this.blockingCount ? `, ${this.blockingCount} ${this.blockingCount === 1 ? 'blocks' : 'block'} building, listed at the top` : ''
+    return `${base} (${this.leftCount} left${blocking})`
+  },
   /** The "N to test" chip: only what is ready to test, on every page (or in the part in view), or back to everything open. */
   toggleToTest() {
     if (this.progressFilter === 'ready') return this.setProgressFilter('')

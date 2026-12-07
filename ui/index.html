@@ -775,8 +775,8 @@
           class="relative grid size-10 place-items-center rounded-lg"
           :class="$store.gw.view === v[0] ? 'bg-tint/10 text-fog' : 'text-fog/55 hover:bg-tint/5 hover:text-fog'"
           :id="'rail-' + v[0]"
-          :title="v[0] === 'readiness' && $store.gw.blockingCount ? v[1] + ' (' + $store.gw.blockingCount + ' block building, listed at the top)' : v[1]"
-          :aria-label="v[1]"
+          :title="v[0] === 'readiness' ? $store.gw.statusRailTitle : v[0] === 'map' ? $store.gw.mapRailTitle : v[1]"
+          :aria-label="v[0] === 'readiness' ? $store.gw.statusRailTitle : v[0] === 'map' ? $store.gw.mapRailTitle : v[1]"
           @click="v[0] === 'focus' ? $store.gw.enterFocus() : $store.gw.setView(v[0])"
         >
           <svg class="size-5"><use :href="'#' + v[2]" /></svg>
@@ -790,16 +790,38 @@
             class="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-question text-tag font-semibold text-black/80"
             x-text="$store.gw.screenQuestions"
           ></span>
+          <!-- What is left in Status: red when something blocks building -->
           <span
-            x-show="v[0] === 'readiness' && $store.gw.blockingCount"
-            class="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-rose-500 text-tag font-semibold text-white"
-            x-text="$store.gw.blockingCount"
+            x-show="v[0] === 'readiness' && ($store.gw.leftCount || $store.gw.blockingCount)"
+            :id="v[0] === 'readiness' ? 'rail-left' : null"
+            class="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-tag font-semibold"
+            :class="$store.gw.blockingCount ? 'bg-rose-500 text-white' : 'bg-tint/15 text-fog'"
+            x-text="$store.gw.leftCount || $store.gw.blockingCount"
           ></span>
-          <!-- New comments through the relay: a click shows only them on the map -->
+          <!-- Built and waiting to be tested: a click shows only them on the map. The "N new" chip takes this spot while it shows.
+               A shortcut for the pointer only (a button inside the rail's button is none for a keyboard or a screen reader):
+               the rail button's label says the count, and the list's "N to test" chip does the same by keyboard. -->
+          <span
+            x-show="v[0] === 'map' && $store.gw.toTestCount && !$store.gw.newComments.length"
+            :id="v[0] === 'map' ? 'rail-to-test' : null"
+            aria-hidden="true"
+            class="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-violet-500 px-1 text-tag font-semibold text-white hover:bg-violet-500/90"
+            :title="$store.gw.toTestCount + ' ready to test. Show them'"
+            x-text="$store.gw.toTestCount"
+            @click.stop="$store.gw.progressFilter === 'ready' ? $store.gw.setView('map') : $store.gw.toggleToTest()"
+          ></span>
+          <!-- Some topic is thin or has missing pieces: the same topics as the list's "N thin" chip -->
+          <span
+            x-show="v[0] === 'map' && $store.gw.attentionCount"
+            :id="v[0] === 'map' ? 'rail-thin' : null"
+            aria-hidden="true"
+            class="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-question ring-2 ring-ink"
+          ></span>
+          <!-- New comments through the relay: a click shows only them on the map (for the pointer; the "N new" chip by Topics by keyboard) -->
           <span
             x-show="v[0] === 'map' && $store.gw.newComments.length"
-            id="rail-new"
-            role="button"
+            :id="v[0] === 'map' ? 'rail-new' : null"
+            aria-hidden="true"
             class="absolute -right-1.5 -top-1 grid h-4 place-items-center whitespace-nowrap rounded-full bg-accent px-1 text-tag font-semibold text-white hover:bg-accent/90"
             :title="$store.gw.newComments.length + ' new through the relay. Show them'"
             x-text="$store.gw.newComments.length + ' new'"
