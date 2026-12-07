@@ -621,6 +621,7 @@ export const state = Alpine.reactive({
   /** The Map button's title on the rail: what is ready to test, and the topics the list's "N thin" chip counts. */
   get mapRailTitle(): string {
     const parts: string[] = []
+    if (this.newComments.length) parts.push(`${this.newComments.length} new through the relay`)
     if (this.toTestCount) parts.push(`${this.toTestCount} ready to test`)
     if (this.attentionCount) parts.push(`${this.attentionCount} ${this.attentionCount === 1 ? 'topic is' : 'topics are'} thin or missing pieces`)
     return parts.length ? `Map (${parts.join(', ')})` : 'Map'
