@@ -81,7 +81,7 @@
       <div x-show="$store.gw.boardHasCards()" class="flex min-h-full w-max items-stretch gap-3 px-4 pb-32" @click.self="$store.gw.clickBackground()">
         <template x-for="col in $store.gw.board.columns" :key="col.key">
           <section
-            class="flex w-[236px] shrink-0 flex-col rounded-lg"
+            class="group/col flex w-[236px] shrink-0 flex-col rounded-lg"
             :class="$store.gw.dragId && $store.gw.dropCell === col.key && 'bg-accent/[0.07] outline-1 outline-dashed outline-accent/60'"
             :data-column="col.key"
             @dragover.prevent="$store.gw.dragId && ($store.gw.dropCell = col.key)"
@@ -186,6 +186,16 @@
                   </template>
                   <p x-show="!sec.items.length && (sec.key || !col.items.length)" class="rounded-md border border-dashed border-line px-2 py-2 text-body text-fog/30">Drop a card here</p>
                 </div>
+              </template>
+              <!-- A new thought in this topic, under its last card: shown while the column is hovered or the field is in use -->
+              <template x-if="$store.gw.board.groupBy === 'topic'">
+                <input
+                  class="field mt-0.5 w-full py-2 text-body opacity-0 transition-opacity placeholder:text-fog/40 group-hover/col:opacity-100 focus:opacity-100 [&:not(:placeholder-shown)]:opacity-100"
+                  :placeholder="'Add a thought to ' + (col.key ? col.name : 'no topic')"
+                  :aria-label="'Add a thought to ' + (col.key ? col.name : 'no topic')"
+                  @keydown.enter.prevent="$store.gw.addInColumn(col.key, $event.target)"
+                  @keydown.escape.stop="$event.target.blur()"
+                />
               </template>
               <!-- A new feature for this screen: an empty section to drop cards in -->
               <template x-if="$store.gw.board.cardGroup === 'feature' && col.screen">

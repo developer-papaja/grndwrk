@@ -4486,6 +4486,30 @@ export const state = Alpine.reactive({
       this.flash(errorText(err))
     }
   },
+  /** A thought typed at the foot of a topic column: it joins that topic, on the page and part in view. The field stays, for the next one. */
+  async addInColumn(column: string, field: HTMLInputElement) {
+    const parsed = parseCapture(field.value)
+    if (!parsed) return
+    const raw = field.value
+    const col = this.board.columns.find((c) => c.key === column)
+    field.value = ''
+    const same = Object.values(this.nodes).find((n) => sameTitle(n.title, parsed.title))
+    if (same) {
+      this.markFresh(same.id)
+      this.flash(`Already in the map: "${same.title}"`)
+      return
+    }
+    try {
+      const page = this.onAll ? '' : this.currentPage
+      const node = await createNode({ ...parsed, links: [], topic: column && col ? col.name : '', page, ...(this.scopeScreen ? { screen: this.scopeScreen.id } : {}) })
+      this.upsert(node)
+      this.markFresh(node.id)
+      this.flash(`Added to ${node.topic || 'no topic'}`)
+    } catch (err) {
+      if (!field.value) field.value = raw
+      this.flash(errorText(err))
+    }
+  },
 
   // Panel editing
   focusField(f: DraftField) {
