@@ -120,7 +120,7 @@ final class CommentsController: UITableViewController {
         if let store = Store.status { return "\(why)\n\n\(store)." }
         if Connection.viaRelay { return "\(why)\n\nComments go through your team's relay instead, and reach grndwrk when someone on the team runs it. What became of them comes back the same way." }
         if let relay = Relay.status { return "\(why)\n\n\(relay)." }
-        return "\(why)\n\nComments are kept on the phone until grndwrk answers. Pull down to check again. Away from this Wi-Fi? Join your team's store with a store link, or its relay with an invite: long press the grndwrk button."
+        return "\(why)\n\nComments are kept on the phone until grndwrk answers. Pull down to check again, or tap Not connected to type the Mac's address. Away from this Wi-Fi? Join your team's store with a store link, or its relay with an invite: long press the grndwrk button."
       }
       if section == 0, let store = Store.status { return "Also joined: \(store.prefix(1).lowercased() + store.dropFirst())." }
       if section == 0, let relay = Relay.status { return "Also joined: \(relay.prefix(1).lowercased() + relay.dropFirst())." }
@@ -155,7 +155,11 @@ final class CommentsController: UITableViewController {
       case .offline: content.secondaryText = Connection.viaStore ? Store.host : Connection.viaRelay ? Relay.joined.flatMap { URL(string: $0.url)?.host } : "Comments wait on the phone"
       case .unknown: content.secondaryText = nil
       }
-      if case .needsCode = Connection.state {} else { cell.selectionStyle = .none }
+      switch Connection.state {
+      case .needsCode: break
+      case .offline where !Connection.viaStore && !Connection.viaRelay: break
+      default: cell.selectionStyle = .none
+      }
       cell.contentConfiguration = content
       return cell
     }
@@ -209,6 +213,7 @@ final class CommentsController: UITableViewController {
     if mode == .overview {
       if indexPath.section == 0 {
         if case .needsCode = Connection.state { overlay.pair() }
+        if case .offline = Connection.state, !Connection.viaStore, !Connection.viaRelay { overlay.askForAddress(from: self) }
         return
       }
       navigationController?.pushViewController(CommentsController(overlay: overlay, mode: lists[indexPath.row].mode), animated: true)

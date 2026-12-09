@@ -8,6 +8,23 @@ class LinksTest {
   private val mailbox = "0123456789abcdef0123456789abcdef"
   private val secret = "ab".repeat(32)
 
+  @Test fun readsATypedAddress() {
+    assertEquals("http://192.168.1.20:7779", Locator.typedAddress(" 192.168.1.20:7779 "))
+    assertEquals("http://192.168.1.20:7782", Locator.typedAddress("http://192.168.1.20:7782/"))
+    assertEquals("http://192.168.1.20:7779", Locator.typedAddress("192.168.1.20"))
+    assertEquals("http://studio-mac.local:7779", Locator.typedAddress("Studio-Mac.local:7779"))
+  }
+
+  @Test fun refusesWhatIsNoTypedAddress() {
+    assertNull(Locator.typedAddress("192.168.1.300:7779"))
+    assertNull(Locator.typedAddress("192.168.1.20:70000"))
+    assertNull(Locator.typedAddress("example.com:7779"))
+    assertNull(Locator.typedAddress("https://192.168.1.20:7779"))
+    assertNull(Locator.typedAddress("192.168.1.20:7779/api/hello"))
+    assertNull(Locator.typedAddress("user@192.168.1.20:7779"))
+    assertNull(Locator.typedAddress(""))
+  }
+
   @Test fun readsAnInvite() {
     assertEquals(Triple("https://relay.example.workers.dev", mailbox, secret), Relay.parse("  grndwrk:invite/relay.example.workers.dev/$mailbox/$secret\n"))
     assertEquals("http://localhost:8787", Relay.parse("grndwrk:invite/localhost:8787/$mailbox/$secret")?.first)

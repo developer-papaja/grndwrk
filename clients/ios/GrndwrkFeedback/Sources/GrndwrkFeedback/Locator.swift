@@ -28,6 +28,34 @@ enum Locator {
     if !project.isEmpty { UserDefaults.standard.set(project, forKey: lastProjectKey) }
   }
 
+  private static let typedKey = "GrndwrkFeedback.typedServer"
+  /// An address the person typed, as `grndwrk --lan` prints it, tried before searching: for a Wi-Fi where the search finds nothing.
+  static var typed: URL? { UserDefaults.standard.string(forKey: typedKey).flatMap(URL.init(string:)) }
+  static func setTyped(_ url: URL?) {
+    if let url { UserDefaults.standard.set(url.absoluteString, forKey: typedKey) } else { UserDefaults.standard.removeObject(forKey: typedKey) }
+    found = nil
+  }
+
+  /// What the person typed, as an address to try: an IPv4 address or a `.local` name (the only
+  /// Hosts `--lan`'s listener answers), with the port, as `grndwrk --lan` prints it after
+  /// "Phones on this network can send comments". `http://` and a last `/` may be there; without
+  /// a port, 7779, the first project's. Nil when it is no such address.
+  nonisolated static func typedAddress(_ input: String) -> URL? {
+    var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    if s.lowercased().hasPrefix("http://") { s = String(s.dropFirst(7)) }
+    while s.hasSuffix("/") { s.removeLast() }
+    let label = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    let pattern = "^([0-9]{1,3}(?:\\.[0-9]{1,3}){3}|\(label)(?:\\.\(label))*\\.local)(?::([0-9]{1,5}))?$"
+    guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+          let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+          let hostRange = Range(m.range(at: 1), in: s) else { return nil }
+    let host = s[hostRange].lowercased()
+    if host.first?.isNumber == true, host.split(separator: ".").contains(where: { (Int($0) ?? 256) > 255 }) { return nil }
+    let port = Range(m.range(at: 2), in: s).flatMap { Int(s[$0]) } ?? 7779
+    guard (1...65535).contains(port) else { return nil }
+    return URL(string: "http://\(host):\(port)")
+  }
+
   static func url() async -> URL? {
     if let fixed { return fixed }
     if let found { return found }
@@ -41,11 +69,24 @@ enum Locator {
       return local
     }
     #endif
+    // The address the person typed, when the search found nothing before.
+    var typedWhy: String?
+    if let typed {
+      guard let why = await Connection.probe(typed) else {
+        gwLog.info("Using the typed address \(typed.absoluteString, privacy: .public)")
+        found = typed
+        problem = nil
+        return typed
+      }
+      gwLog.error("The typed address \(typed.absoluteString, privacy: .public): \(why, privacy: .public)")
+      typedWhy = "grndwrk at \(typed.host ?? ""):\(typed.port ?? 0), the address you typed, did not answer: \(why)."
+    }
     if let url = await search() {
       found = url
       problem = nil
       return url
     }
+    if let typedWhy { problem = typedWhy }
     // GRNDWRK_NO_LOCALHOST: for testing discovery alone, in the Simulator.
     #if targetEnvironment(simulator) && !GRNDWRK_NO_LOCALHOST
     gwLog.info("Nothing on the network; trying localhost:7777 in the Simulator")

@@ -145,7 +145,7 @@ Comments are kept on the phone and sent once grndwrk answers. Long press, **Show
 Logcat, tag `GrndwrkFeedback`, shows every step of finding and reaching grndwrk.
 
 - **"blocked by Android: plain http is not allowed"**: the app has its own `networkSecurityConfig`, which overrides `usesCleartextTraffic`. Add a debug-only config that allows cleartext to `10.0.2.2` and your Mac's address, or to everything in debug.
-- **Nothing found on the Wi-Fi**: is `grndwrk --lan` running, on the same network? Some guest networks block devices from seeing each other.
+- **Nothing found on the Wi-Fi**: is `grndwrk --lan` running, on the same network? Many office and guest networks drop the search (multicast) while ordinary traffic still gets through. Long press the grndwrk button, **Connect with the Mac's address**, and type the address `grndwrk --lan` prints after "Phones on this network can send comments" (such as `192.168.1.20:7779`). The phone keeps it and tries it before searching; pairing then goes on as usual. **Forget** in the same dialog takes it away.
 
 ## Working on the package
 

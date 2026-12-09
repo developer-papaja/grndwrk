@@ -313,6 +313,7 @@ internal fun alert(
   field: Pair<String, String>? = null,
   code: Boolean = false,
   onCancel: () -> Unit = {},
+  address: Boolean = false,
 ): AlertDialog? {
   if (activity.isFinishing || activity.isDestroyed) return null
   val palette = Palette(activity)
@@ -322,6 +323,7 @@ internal fun alert(
       setText(start)
       setSelection(text.length)
       inputType = if (code) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+      else if (address) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
       else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
       contentDescription = title
     }

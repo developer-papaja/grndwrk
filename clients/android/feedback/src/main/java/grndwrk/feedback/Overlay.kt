@@ -655,6 +655,40 @@ internal object Overlay {
     )
   }
 
+  /**
+   * The search found no grndwrk (a Wi-Fi that keeps devices from seeing each other, or one
+   * that drops the search's multicast): the person types the address `grndwrk --lan` prints.
+   * Once grndwrk answers there, pairing goes on as after a search.
+   */
+  fun askForAddress(from: Activity? = null) {
+    val a = from ?: activity ?: return
+    val typed = Locator.typed?.removePrefix("http://")
+    alert(
+      a, "The Mac's address",
+      "Type the address grndwrk shows in the terminal on the Mac, after “Phones on this network can send comments”, such as 192.168.1.20:7779. The phone must be on the same Wi-Fi as the Mac.",
+      positive = Choice("Connect") { text ->
+        val url = Locator.typedAddress(text)
+        if (url == null) {
+          flash("That is not an address like 192.168.1.20:7779. Long press the grndwrk button to try again.")
+          return@Choice
+        }
+        Locator.setTyped(url)
+        flash("Looking for grndwrk at ${url.removePrefix("http://")}")
+        Env.scope.launch {
+          Connection.check()
+          (Connection.state as? Connection.State.Offline)?.let { flash(it.why) }
+        }
+      },
+      neutral = typed?.let { Choice("Forget $it") { _ ->
+        Locator.setTyped(null)
+        Env.scope.launch { Connection.check() }
+      } },
+      negative = "Not now",
+      field = "192.168.1.20:7779" to (typed ?: ""),
+      address = true,
+    )
+  }
+
   // Menu
 
   /** Long press: the list of comments, sharing waiting ones as a file (for testers without grndwrk), or hiding the button. */
@@ -673,6 +707,8 @@ internal object Overlay {
       sheet.add("Pair with the Mac") { pair() }
       sheet.add("Enter pairing code") { askForCode() }
     }
+    // Nothing found by searching: no way to pair without an address. Type the one grndwrk prints.
+    if (Connection.state is Connection.State.Offline) sheet.add("Connect with the Mac's address") { askForAddress() }
     val fixes = Outbox.toTest.size
     if (fixes > 0) sheet.add(if (fixes == 1) "Test 1 fix" else "Test $fixes fixes") { showComments(CommentsList.Mode.TO_TEST) }
     sheet.add("Show comments") { showComments() }

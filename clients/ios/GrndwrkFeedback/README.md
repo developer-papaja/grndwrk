@@ -241,6 +241,7 @@ When several Grndwrks are on the network, the phone tries each until one answers
 
 - **"Blocked by App Transport Security".** Add `NSAppTransportSecurity` > `NSAllowsLocalNetworking` = YES to the debug Info.plist.
 - **On an iPhone, nothing arrives.** Check that grndwrk runs with `--lan`, that both are on the same Wi-Fi, that the two Info.plist keys are there, and that local network access is on in Settings > Privacy & Security > Local Network.
+- **"No grndwrk found on this Wi-Fi", though it runs with `--lan`.** Many office and guest networks drop the search (Bonjour's multicast) while ordinary traffic still gets through. Long press the grndwrk button, **Connect with the Mac's address**, and type the address `grndwrk --lan` prints after "Phones on this network can send comments" (such as `192.168.1.20:7779`). The phone keeps it and tries it before searching; pairing then goes on as usual. **Forget** in the same dialog takes it away.
 - **"Needs the pairing code".** Long press the grndwrk button, then **Pair with the Mac** and click Allow in the browser, or **Enter pairing code** and type the one from the terminal. After ten wrong codes the phone is shut out for ten minutes (and after thirty from the whole network, typing codes stops for an hour; Allow in the browser still works).
 - **A fixed address.** `GrndwrkFeedback.start(server: URL(string: "http://192.168.1.20:7779")!)` skips discovery.
 

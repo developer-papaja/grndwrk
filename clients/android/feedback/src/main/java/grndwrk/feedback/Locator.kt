@@ -32,6 +32,30 @@ internal object Locator {
     if (project.isNotEmpty()) Env.prefs.edit().putString(LAST_PROJECT, project).apply()
   }
 
+  private const val TYPED = "typedServer"
+  /** An address the person typed, as `grndwrk --lan` prints it, tried before searching: for a Wi-Fi where the search finds nothing. */
+  val typed: String? get() = Env.prefs.getString(TYPED, null)
+  fun setTyped(url: String?) {
+    Env.prefs.edit().apply { if (url == null) remove(TYPED) else putString(TYPED, url) }.apply()
+    found = null
+  }
+
+  /**
+   * What the person typed, as an address to try: an IPv4 address or a `.local` name (the only
+   * Hosts `--lan`'s listener answers), with the port, as `grndwrk --lan` prints it after
+   * "Phones on this network can send comments". `http://` and a last `/` may be there; without
+   * a port, 7779, the first project's. Null when it is no such address.
+   */
+  fun typedAddress(input: String): String? {
+    val s = input.trim().removePrefix("http://").removePrefix("HTTP://").trimEnd('/')
+    val m = Regex("^([0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\\.local)(?::([0-9]{1,5}))?$", RegexOption.IGNORE_CASE).matchEntire(s) ?: return null
+    val host = m.groupValues[1]
+    if (host[0].isDigit() && host.split('.').any { it.toInt() > 255 }) return null
+    val port = m.groupValues[2].ifEmpty { "7779" }.toInt()
+    if (port !in 1..65535) return null
+    return "http://${host.lowercase()}:$port"
+  }
+
   /** The Mac, as the emulator reaches it. */
   private val emulatorHosts = listOf("http://10.0.2.2:7777", "http://localhost:7777")
 
@@ -49,11 +73,24 @@ internal object Locator {
         }
       }
     }
+    // The address the person typed, when the search found nothing before.
+    var typedWhy: String? = null
+    typed?.let { t ->
+      val why = Connection.probe(t) ?: run {
+        gwLog.info("Using the typed address $t")
+        found = t
+        problem = null
+        return t
+      }
+      gwLog.error("The typed address $t: $why")
+      typedWhy = "grndwrk at ${java.net.URL(t).host}:${java.net.URL(t).port}, the address you typed, did not answer: $why."
+    }
     search()?.let {
       found = it
       problem = null
       return it
     }
+    typedWhy?.let { problem = it }
     if (Env.isEmulator) {
       gwLog.info("Nothing on the network; trying 10.0.2.2:7777 in the emulator")
       problem = problem ?: "grndwrk does not answer at 10.0.2.2:7777. Is it running on the Mac, on that port?"

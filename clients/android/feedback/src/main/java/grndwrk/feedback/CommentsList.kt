@@ -207,7 +207,11 @@ internal class CommentsList(private val activity: Activity, private val start: M
     }
     val connection = group()
     val dot = View(a).apply { background = circle(color) }
-    connection.addView(line(dot, a.dp(12), text, secondary, null, if (state is Connection.State.NeedsCode) ({ Overlay.pair() }) else null))
+    connection.addView(line(dot, a.dp(12), text, secondary, null, when {
+      state is Connection.State.NeedsCode -> ({ Overlay.pair() })
+      state is Connection.State.Offline && !Connection.viaStore && !Connection.viaRelay -> ({ Overlay.askForAddress(a) })
+      else -> null
+    }))
     body.addView(connection)
     footer(
       when {
@@ -217,7 +221,7 @@ internal class CommentsList(private val activity: Activity, private val start: M
           Store.status != null -> "${state.why}\n\n${Store.status}."
           Connection.viaRelay -> "${state.why}\n\nComments go through your team's relay instead, and reach grndwrk when someone on the team runs it. What became of them comes back the same way."
           Relay.status != null -> "${state.why}\n\n${Relay.status}."
-          else -> "${state.why}\n\nComments are kept on the phone until grndwrk answers. Tap the refresh button to check again. Away from this Wi-Fi? Join your team's store with a store link, or its relay with an invite: long press the grndwrk button."
+          else -> "${state.why}\n\nComments are kept on the phone until grndwrk answers. Tap the refresh button to check again, or tap Not connected to type the Mac's address. Away from this Wi-Fi? Join your team's store with a store link, or its relay with an invite: long press the grndwrk button."
         }
         Store.status != null -> "Also joined: ${Store.status!!.replaceFirstChar { it.lowercase() }}."
         Relay.status != null -> "Also joined: ${Relay.status!!.replaceFirstChar { it.lowercase() }}."

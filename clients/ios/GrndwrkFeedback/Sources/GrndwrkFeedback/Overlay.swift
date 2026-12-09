@@ -463,6 +463,48 @@ final class OverlayController: UIViewController {
     host.present(alert, animated: true)
   }
 
+  /// The search found no grndwrk (a Wi-Fi that keeps devices from seeing each other, or one
+  /// that drops the search's multicast): the person types the address `grndwrk --lan` prints.
+  /// Once grndwrk answers there, pairing goes on as after a search.
+  func askForAddress(from presenter: UIViewController? = nil) {
+    var host: UIViewController = presenter ?? self
+    while let next = host.presentedViewController { host = next }
+    if host is UIAlertController { return }
+    let typed = Locator.typed.map { "\($0.host ?? ""):\($0.port ?? 7779)" }
+    let alert = UIAlertController(
+      title: "The Mac's address",
+      message: "Type the address grndwrk shows in the terminal on the Mac, after \u{201C}Phones on this network can send comments\u{201D}, such as 192.168.1.20:7779. The phone must be on the same Wi-Fi as the Mac.",
+      preferredStyle: .alert)
+    alert.addTextField { field in
+      field.placeholder = "192.168.1.20:7779"
+      field.text = typed
+      field.keyboardType = .URL
+      field.autocapitalizationType = .none
+      field.autocorrectionType = .no
+      field.spellCheckingType = .no
+    }
+    alert.addAction(UIAlertAction(title: "Not now", style: .cancel))
+    if let typed {
+      alert.addAction(UIAlertAction(title: "Forget \(typed)", style: .default) { _ in
+        Locator.setTyped(nil)
+        Task { await Connection.check() }
+      })
+    }
+    alert.addAction(UIAlertAction(title: "Connect", style: .default) { [weak self] _ in
+      guard let url = Locator.typedAddress(alert.textFields?.first?.text ?? "") else {
+        self?.flash("That is not an address like 192.168.1.20:7779. Long press the grndwrk button to try again.")
+        return
+      }
+      Locator.setTyped(url)
+      self?.flash("Looking for grndwrk at \(url.host ?? ""):\(url.port ?? 7779)")
+      Task {
+        await Connection.check()
+        if case .offline(let why) = Connection.state { self?.flash(why) }
+      }
+    })
+    host.present(alert, animated: true)
+  }
+
   // MARK: Menu
 
   /// Long press: the list of comments, sharing waiting ones as a file (for testers without grndwrk), or hiding the button.
@@ -475,6 +517,10 @@ final class OverlayController: UIViewController {
     if case .needsCode = Connection.state {
       sheet.addAction(UIAlertAction(title: "Pair with the Mac", style: .default) { [weak self] _ in self?.pair() })
       sheet.addAction(UIAlertAction(title: "Enter pairing code", style: .default) { [weak self] _ in self?.askForCode() })
+    }
+    // Nothing found by searching: no way to pair without an address. Type the one grndwrk prints.
+    if case .offline = Connection.state {
+      sheet.addAction(UIAlertAction(title: "Connect with the Mac's address", style: .default) { [weak self] _ in self?.askForAddress() })
     }
     let fixes = Outbox.toTest.count
     if fixes > 0 {
