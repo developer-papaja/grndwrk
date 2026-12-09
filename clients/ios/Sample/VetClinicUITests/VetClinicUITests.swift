@@ -44,7 +44,8 @@ final class VetClinicUITests: XCTestCase {
 
   @discardableResult
   private func wait(_ e: XCUIElement, _ seconds: TimeInterval = 10, _ what: String = "") -> XCUIElement {
-    XCTAssertTrue(e.waitForExistence(timeout: seconds), "Not found: \(what.isEmpty ? e.description : what)")
+    if !e.waitForExistence(timeout: seconds) { shot("failed-\(name.replacingOccurrences(of: " ", with: "_"))") }
+    XCTAssertTrue(e.exists, "Not found: \(what.isEmpty ? e.description : what)")
     return e
   }
 
@@ -55,10 +56,26 @@ final class VetClinicUITests: XCTestCase {
     // Springboard alerts are handled on the next interaction.
     app.swipeUp(velocity: .slow)
   }
-  /// The long-press menu shows as a popover without Cancel on newer iOS: tap outside it.
+  /// The long-press menu is a sheet without Cancel: tap above it, or swipe it down when it fills the screen.
+  /// (A tap on the status bar does not reach the dimmed app behind it.)
   private func closeMenu() {
-    if app.buttons["Cancel"].exists { return app.buttons["Cancel"].tap() }
-    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+    sleep(1)
+    // Filling the screen (the largest text sizes, Settings): drag it down by its grabber.
+    for _ in 0..<2 where statusLine.exists || app.navigationBars["Settings"].exists {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.07)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+      sleep(1)
+    }
+    XCTAssertFalse(statusLine.exists || app.navigationBars["Settings"].exists, "the menu closed")
+  }
+  /// Settings, Meetings, Transcribe with: This phone or My Mac's Whisper.
+  private func transcribeWith(_ choice: String) {
+    wait(grndwrk).press(forDuration: 1.3)
+    wait(app.buttons["Settings"], 5).tap()
+    wait(app.cells.staticTexts["Transcribe with"]).tap()
+    wait(app.cells.staticTexts[choice]).tap()
+    wait(app.navigationBars["Settings"])
+    closeMenu()
   }
   private func tapMenu(_ title: String) {
     wait(grndwrk).press(forDuration: 1.3)
@@ -222,13 +239,7 @@ final class VetClinicUITests: XCTestCase {
     app.launch()
     wait(grndwrk, 20)
     sleep(2)
-    grndwrk.press(forDuration: 1.3)
-    if app.buttons["Transcribe with: My Mac's Whisper"].exists {
-      app.buttons["Transcribe with: My Mac's Whisper"].tap()
-      wait(app.buttons["This phone"]).tap()
-    } else {
-      closeMenu()
-    }
+    transcribeWith("This phone")
     tapMenu("Start a meeting")
     wait(app.alerts["Start a meeting"])
     XCTAssertTrue(app.alerts.staticTexts["Tell the others: \u{201C}This is recorded and transcribed on my phone.\u{201D}"].exists)
@@ -262,8 +273,7 @@ final class VetClinicUITests: XCTestCase {
     app.launch()
     wait(grndwrk, 20)
     sleep(2)
-    tapMenu("Transcribe with: This phone")
-    wait(app.buttons["My Mac's Whisper"]).tap()
+    transcribeWith("My Mac's Whisper")
     tapMenu("Start a meeting")
     XCTAssertTrue(wait(app.alerts["Start a meeting"]).staticTexts["Tell the others: \u{201C}This is recorded and transcribed on my Mac.\u{201D}"].exists)
     app.alerts.textFields.firstMatch.typeText("Whisper on the Mac")
@@ -278,8 +288,7 @@ final class VetClinicUITests: XCTestCase {
     // Back to the default for the next run.
     app.navigationBars.buttons.firstMatch.tap()
     app.navigationBars.buttons["Done"].tap()
-    tapMenu("Transcribe with: My Mac's Whisper")
-    wait(app.buttons["This phone"]).tap()
+    transcribeWith("This phone")
   }
 
   /// Away from the app for more than a minute while recording: the meeting stops, with what was recorded kept.
@@ -303,5 +312,141 @@ final class VetClinicUITests: XCTestCase {
     wait(app.cells.staticTexts["Meetings"]).tap()
     wait(app.cells.staticTexts["Left the app"], 5)
     shot("b02-kept-in-meetings")
+  }
+
+  // MARK: The long-press menu (n_itzhv9)
+
+  private var statusLine: XCUIElement { app.buttons["grndwrk-menu-status"] }
+  private var screenCard: XCUIElement { app.buttons["grndwrk-menu-screen"] }
+  /// Run with SHOT_PREFIX set to tell light, dark and the largest text size apart.
+  private var prefix: String { env["SHOT_PREFIX"] ?? "" }
+
+  /// Connected: the green line without the address, three tiles, the screen card folded; then the card opened,
+  /// Settings with the address, and Comment starting to pick. Needs the map's Vet Clinic screens and personas.
+  func testMenuConnected() {
+    app.launch()
+    wait(grndwrk, 20)
+    sleep(4)
+    grndwrk.press(forDuration: 1.3)
+    let status = wait(statusLine, 5, "the status line")
+    XCTAssertTrue(status.label.hasPrefix("Connected to Vet Clinic."), status.label)
+    XCTAssertTrue(status.label.hasSuffix("Opens settings."), status.label)
+    XCTAssertTrue(app.buttons["Settings"].exists)
+    XCTAssertTrue(app.buttons["Comment"].isEnabled)
+    let test = app.buttons["grndwrk-menu-test"]
+    // Nothing to test is dimmed; with a built fix in the map it reads Test 1 fix.
+    XCTAssertEqual(test.isEnabled, test.label != "Nothing to test", test.label)
+    XCTAssertTrue(app.buttons["Start a meeting"].exists)
+    XCTAssertTrue(app.buttons["Show comments"].exists)
+    XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'localhost'")).firstMatch.exists, "no address on the main page")
+    // The card is one button for VoiceOver: what it shows is its label.
+    wait(app.buttons.containing(NSPredicate(format: "label CONTAINS 'See the day'")).firstMatch, 6, "the screen's purpose")
+    XCTAssertEqual(screenCard.label, "This screen, Appointments. See the day's visits at the clinic and book a new one in a few taps. For Clinic coordinator, Vet.")
+    XCTAssertEqual(screenCard.value as? String, "Collapsed")
+    sleep(1)
+    shot("\(prefix)menu-01-connected")
+    if #available(iOS 17, *), env["AUDIT"] != nil {
+      // Accessibility Inspector's audit, on the menu only: labels, hit areas, contrast, Dynamic Type.
+      try? app.performAccessibilityAudit { issue in
+        let mine = issue.element.map { $0.identifier.hasPrefix("grndwrk-menu") || ["Settings", "Comment", "Show comments", "Take a picture", "Mark this moment"].contains($0.label) } ?? false
+        print("AUDIT \(mine ? "menu" : "app"): \(issue.auditType) \(issue.compactDescription) [\(issue.element?.label ?? "")]")
+        return !mine
+      }
+    }
+
+    screenCard.tap()
+    wait(app.staticTexts["\u{2022} Move appointments when a vet calls in sick."], 5, "a persona's jobs")
+    XCTAssertTrue(app.staticTexts["For Clinic coordinator"].exists)
+    XCTAssertTrue(app.staticTexts["Runs the clinic's day, and the product with it. Not IT."].exists)
+    XCTAssertEqual(screenCard.value as? String, "Expanded")
+    sleep(1)
+    shot("\(prefix)menu-02-card-open")
+    screenCard.tap()
+    sleep(1)
+
+    status.tap()
+    wait(app.navigationBars["Settings"])
+    wait(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'at localhost'")).firstMatch, 5, "the address in Settings")
+    for row in ["Pair with the Mac", "Enter pairing code", "Connect with the Mac's address", "Join with a store link or invite", "Transcribe with", "Hide the grndwrk button"] {
+      XCTAssertTrue(app.cells.staticTexts[row].exists, row)
+    }
+    sleep(1)
+    sleep(1)
+    shot("\(prefix)menu-03-settings")
+    app.navigationBars["Settings"].buttons.firstMatch.tap()
+    wait(statusLine)
+    closeMenu()
+
+    grndwrk.press(forDuration: 1.3)
+    wait(app.buttons["Comment"], 5).tap()
+    wait(text("Tap what you want to comment on"), 5, "picking started")
+    shot("\(prefix)menu-04-comment-picks")
+    grndwrk.tap()
+  }
+
+  /// The map stopped: Not connected, grey, and the one row to type the Mac's address.
+  func testMenuOffline() {
+    app.launch()
+    wait(grndwrk, 20)
+    sleep(6)
+    grndwrk.press(forDuration: 1.3)
+    let status = wait(statusLine, 5)
+    XCTAssertTrue(status.label.hasPrefix("Not connected."), status.label)
+    wait(app.buttons["Connect with the Mac's address"], 5)
+    XCTAssertTrue(app.staticTexts["Appointments"].exists, "the screen's name without the map")
+    XCTAssertFalse(app.buttons["Take a picture"].exists)
+    sleep(1)
+    shot("\(prefix)menu-05-offline")
+    status.tap()
+    wait(app.navigationBars["Settings"])
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Not connected.'")).firstMatch.exists, "the whole status")
+    sleep(1)
+    shot("\(prefix)menu-06-offline-settings")
+    closeMenu()
+  }
+
+  /// A built fix in the map: Test 1 fix opens Ready to test.
+  func testMenuWithFix() {
+    app.launch()
+    wait(grndwrk, 20)
+    sleep(4)
+    grndwrk.press(forDuration: 1.3)
+    let test = wait(app.buttons["Test 1 fix"], 8, "the Test tile")
+    XCTAssertTrue(test.isEnabled)
+    shot("\(prefix)menu-07-test-1-fix")
+    test.tap()
+    wait(app.navigationBars["Ready to test"])
+    shot("\(prefix)menu-08-ready-to-test")
+  }
+
+  /// A meeting on the phone: the red bar with the time, Mark this moment, Stop the meeting.
+  func testMenuMeeting() {
+    app.launch()
+    wait(grndwrk, 20)
+    sleep(2)
+    tapMenu("Start a meeting")
+    wait(app.alerts["Start a meeting"]).textFields.firstMatch.typeText("Menu check")
+    app.alerts.buttons["Start"].tap()
+    sleep(4)
+    app.swipeUp(velocity: .slow)
+    grndwrk.press(forDuration: 1.3)
+    let bar = wait(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Recording \u{00B7} Menu check \u{00B7} '")).firstMatch, 5, "the meeting bar")
+    let first = bar.label
+    XCTAssertTrue(app.buttons["Mark this moment"].exists)
+    let stop = app.buttons["Stop the meeting"]
+    XCTAssertTrue(stop.exists)
+    sleep(2)
+    XCTAssertNotEqual(bar.label, first, "the time runs")
+    shot("\(prefix)menu-09-meeting")
+    app.buttons["Mark this moment"].tap()
+    wait(text("Marked"), 3)
+    grndwrk.press(forDuration: 1.3)
+    wait(app.buttons["Stop the meeting"], 5).tap()
+    sleep(2)
+    shot("\(prefix)menu-10-meeting-stopped")
+    grndwrk.press(forDuration: 1.3)
+    wait(app.buttons["Start a meeting"], 5)
+    XCTAssertFalse(app.buttons["Mark this moment"].exists)
+    closeMenu()
   }
 }

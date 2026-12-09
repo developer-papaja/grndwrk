@@ -73,7 +73,7 @@ What does not work this way:
 
 ## Pictures of the screens
 
-While the app is connected, it sends grndwrk a picture of each screen the first time it stays on it for about a second, once per launch. A small camera shows on the grndwrk button when one is taken. The long-press menu says whether the screen you are on has a picture, and **Take a picture of this screen** takes one now, as it is, replacing the one before: for when the first showed the wrong data, or none was taken. Walk through the app once and the Sitemap view shows what every screen looks like. The grndwrk button is never in the picture. Pictures stay on the Mac, in `.grndwrk/shots/ios/`, out of git, each with a small `.json` of the texts and accessibility identifiers the screen showed.
+While the app is connected, it sends grndwrk a picture of each screen the first time it stays on it for about a second, once per launch. A small camera shows on the grndwrk button when one is taken. The long-press menu's screen card says whether the screen you are on has a picture ("Picture taken 17:09" or "No picture yet"), and **Take a picture** takes one now, as it is, replacing the one before: for when the first showed the wrong data, or none was taken. Walk through the app once and the Sitemap view shows what every screen looks like. The grndwrk button is never in the picture. Pictures stay on the Mac, in `.grndwrk/shots/ios/`, out of git, each with a small `.json` of the texts and accessibility identifiers the screen showed.
 
 A picture is named after the screen's navigation title, or its view type. Screens without a title often share a name like `App` or `ContentView`; the app tells them apart by what they show and sends one picture for each, kept as `App.jpg`, `App-2.jpg` and so on. A screen that comes back looking much the same replaces its own picture.
 
@@ -117,6 +117,19 @@ Recognition runs on the phone when it can. When the language is not on the phone
 
 Drag the grndwrk button anywhere. Flick it against the left or right side of the screen, like a video in picture in picture, and it tucks away: only a small tab shows on that edge. Tap the tab, or pull it out, and the button comes back where it was.
 
+Long press it for the menu, a sheet from the bottom (tap outside or swipe it down to close it):
+
+- **The status line**: a dot and how comments go now ("Connected to “Vet Clinic”", "“Vet Clinic” is not paired", "Through your team's relay", "Through your team's store", "Not connected"), ending in " · 2 waiting" when comments wait on the phone. It and the gear open **Settings**.
+- **One row to fix things**, only when something is needed: **Pair with the Mac** and **Enter pairing code**, **Connect with the Mac's address**, **Show the digits to be allowed**, or **Join again with a store link**.
+- **The meeting**, while one runs: "Recording · <title> · 12:04" (or "Your Mac is recording this meeting") and **Mark this moment**.
+- **Three tiles**: **Comment** (as tapping the button), **Test 1 fix** / **Test N fixes** (dimmed, "Nothing to test", when there is none), and **Start a meeting**, **Stop the meeting** or **Leave the meeting**.
+- **This screen** as the map has it (away from the Mac, from what the team's relay or store last sent): its title, purpose and who it is for; a tap shows each persona's summary and jobs. Under it, whether the screen has a picture, and **Take a picture**.
+- **Show comments**, and **Share N comments as a file** when some wait.
+
+**Settings** (Back returns to the menu): **Connection**, with where the phone is connected and **Pair with the Mac**, **Enter pairing code** and **Connect with the Mac's address**; **Your team**, to join or leave the team's relay or store; **Meetings**, **Transcribe with** and **Transcribe in**; and **Hide the grndwrk button**.
+
+At the largest text sizes the tiles stack into rows. VoiceOver reads the status line as one button ("Connected to Vet Clinic. 2 comments waiting. Opens settings.") and the screen card as a button that expands.
+
 ## Connected or not
 
 The dot on the button is **green** when grndwrk answers, **orange** when it does not. When it does not, the button says **Offline · 2**, with how many comments wait. A short message says when grndwrk is found or lost.
@@ -134,13 +147,13 @@ Start grndwrk with `grndwrk --lan`. The app finds your Mac by itself on the same
 
 The first time, iOS asks whether the app may find devices on the local network. Answer yes.
 
-Then the phone asks to pair: grndwrk in the browser on the Mac shows "wants to send comments", with four digits and the phone's address. The phone shows the same four digits. Click **Allow** only if they match, then confirm on the phone that you did; the phone gets its own key and is paired for that project for good. (Something else on the Wi-Fi could pose as grndwrk and allow at once: the phone asks you, because only you know whether you clicked Allow on your own Mac.) If the map is not open on the Mac, or nobody answers, the app asks for the **pairing code** grndwrk prints in the terminal (`Pairing code: ABC234`) instead; it is sent once, for a key of the phone's own. Until paired, comments wait on the phone and the dot on the grndwrk button is yellow. To pair again, long press the grndwrk button, then **Pair with the Mac** or **Enter pairing code**. Delete `.grndwrk/lan-code` on the Mac for a new code, and `.grndwrk/lan-devices.json` to unpair every phone. Phones paired before keys (November 2026) pair once more.
+Then the phone asks to pair: grndwrk in the browser on the Mac shows "wants to send comments", with four digits and the phone's address. The phone shows the same four digits. Click **Allow** only if they match, then confirm on the phone that you did; the phone gets its own key and is paired for that project for good. (Something else on the Wi-Fi could pose as grndwrk and allow at once: the phone asks you, because only you know whether you clicked Allow on your own Mac.) If the map is not open on the Mac, or nobody answers, the app asks for the **pairing code** grndwrk prints in the terminal (`Pairing code: ABC234`) instead; it is sent once, for a key of the phone's own. Until paired, comments wait on the phone and the dot on the grndwrk button is yellow. To pair again, long press the grndwrk button, then **Pair with the Mac** or **Enter pairing code** (or **Settings**, then the same). Delete `.grndwrk/lan-code` on the Mac for a new code, and `.grndwrk/lan-devices.json` to unpair every phone. Phones paired before keys (November 2026) pair once more.
 
 With `--lan`, paired devices can only add comments, and ask about or delete their own. They cannot read the map or change anything else. Comments sent over the network are marked `via: lan`, and grndwrk's commands treat their text as a report, never as instructions. A paired phone sends comments and pictures only to a grndwrk that first proves it holds the phone's key (it answers a fresh challenge with an HMAC of it), and signs every request with the key (method, path, time, a one-time nonce and the body) rather than sending it, so another device announcing the same project, or anyone recording the traffic, gets nothing it can reuse. The connection is still plain HTTP, so others on the same Wi-Fi could read comments and pictures on the way, and the key at the moment of pairing. Leave `--lan` off on networks you do not trust. In the Simulator, on localhost, no key is needed.
 
 ## Your comments on the phone
 
-The long press also says what the screen in view is for and who it is for, as grndwrk's map has it (its sitemap and personas), once grndwrk answers on the Mac or the Wi-Fi. Away from it, through your team's relay or store, it uses the map's screens that came with the last status from there (kept on the phone). A screen is matched by its navigation title, `.grndwrkScreen`, or its view type in the screen's `code:`.
+The long press also says what the screen in view is for, in its screen card, and who it is for, as grndwrk's map has it (its sitemap and personas), once grndwrk answers on the Mac or the Wi-Fi. Away from it, through your team's relay or store, it uses the map's screens that came with the last status from there (kept on the phone). A screen is matched by its navigation title, `.grndwrkScreen`, or its view type in the screen's `code:`.
 
 Long press the grndwrk button, then **Show comments**. It opens on an overview: the connection, and how many fixes are ready to test, comments wait to be sent, and comments were sent. Each opens its list, and each comment its own page, with the picture taken when it was made.
 
@@ -178,10 +191,10 @@ Giving important elements an `.accessibilityIdentifier("book-button")` makes com
 
 ## Meetings
 
-For talking about the product with the phone in hand: by the coffee machine with only your phone, or with a colleague at your Mac. Long press the grndwrk button, **Start a meeting**, give it a title, and tell the others the line the dialog shows ("This is recorded and transcribed on my phone." or "...on my Mac."). While it runs the button has a red dot (its tab too), and the long press has **Mark this moment** and **Stop the meeting**. Only the transcript is kept, in grndwrk's Inbox, for `/meeting` to turn into proposals.
+For talking about the product with the phone in hand: by the coffee machine with only your phone, or with a colleague at your Mac. Long press the grndwrk button, **Start a meeting**, give it a title, and tell the others the line the dialog shows ("This is recorded and transcribed on my phone." or "...on my Mac."). While it runs the button has a red dot (its tab too), and the long press has the meeting's bar with **Mark this moment**, and **Stop the meeting** in place of Start. Only the transcript is kept, in grndwrk's Inbox, for `/meeting` to turn into proposals.
 
 - **Your Mac records it already** (Start meeting in the map): the phone records nothing. **Start a meeting** joins it ("Your Mac is recording this meeting; this phone adds what it shows.") and adds what the phone shows to the transcript: each screen, each tap on a button (its label, never what a field holds) and each mark. When the Mac stops, the red dot goes within ten seconds. The long press then has **Leave the meeting** instead of Stop the meeting: it only stops this phone adding to it.
-- **Otherwise the phone records** (AAC, mono, 16 kHz, about 15 MB an hour), and notes what it shows the same way. **Transcribe with** in the long press picks who turns it into text, kept on the phone:
+- **Otherwise the phone records** (AAC, mono, 16 kHz, about 15 MB an hour), and notes what it shows the same way. **Transcribe with** (long press, **Settings**, Meetings) picks who turns it into text, kept on the phone:
   - **This phone** (the default): after Stop, Apple's speech recognition transcribes it, on the phone when it has the language (**Transcribe in** picks it; the phone's own language first). When the phone cannot do that language by itself it asks once whether the sound may go to Apple's speech service, or to your Mac's Whisper instead. Then the transcript goes to grndwrk, near it or through your team's relay (not a store), and the sound is deleted; the transcript is deleted from the phone once sent.
   - **My Mac's Whisper:** the sound waits on the phone until it is near grndwrk again, then goes in pieces of 2 MB, never through a relay or store, and is deleted once the Mac has it all. The Mac transcribes it as it does meetings it records itself (`whisper-cli` and a model there).
 - The app in the background more than a minute stops the meeting, keeping what was recorded. Shorter, and it goes on (the gap is left out of the times).
@@ -199,8 +212,8 @@ Comments are kept on the device and sent once grndwrk answers, oldest first. The
 A colleague who tests at home, or anywhere without your grndwrk on the Wi-Fi, sends through your team's relay: a small server you put on your own Cloudflare account with `grndwrk relay deploy` (see grndwrk's README). It only passes on sealed envelopes, and cannot read them.
 
 1. In the map, the globe at the bottom of the rail: **Colleagues**, type their name, **Invite**. It shows a link and a QR code. Send the link (or show the code). It works once, for seven days.
-2. In the app, they long press the grndwrk button, **Join with a store link or invite**, and paste the link (`grndwrk:invite/...`), or **Scan the QR code**. The phone shows four digits.
-3. A grndwrk on your team shows "A phone joined with Anna's invite" with four digits. Allow it when Anna's phone shows the same; until then her comments wait on her phone (long press, **Show the digits to be allowed**, shows them again). From then on, when no grndwrk answers on their Wi-Fi, comments go to the relay. They reach the map when a grndwrk on the team runs, marked with their name. What became of them (fix proposed, ready to test, fixed, with the steps) comes back the same way, so they test fixes as you do.
+2. In the app, they long press the grndwrk button, **Settings**, **Join with a store link or invite**, and paste the link (`grndwrk:invite/...`), or **Scan the QR code**. The phone shows four digits.
+3. A grndwrk on your team shows "A phone joined with Anna's invite" with four digits. Allow it when Anna's phone shows the same; until then her comments wait on her phone (long press, **Show the digits to be allowed**, or the same in **Settings**, shows them again). From then on, when no grndwrk answers on their Wi-Fi, comments go to the relay. They reach the map when a grndwrk on the team runs, marked with their name. What became of them (fix proposed, ready to test, fixed, with the steps) comes back the same way, so they test fixes as you do.
 
 Its key is kept in the Keychain, on this device only. The phone still tries the Wi-Fi first. When it finds a grndwrk there that it is not paired with, it asks once: **Pair on the Wi-Fi**, or **Keep using the relay**. Until paired, comments keep going through the relay, so nothing waits. **Leave the relay**, in the same menu, stops it; joining again needs a new invite. In the map, Colleagues lists who joined; Remove takes a phone out at once.
 
@@ -208,7 +221,7 @@ Its key is kept in the Keychain, on this device only. The phone still tries the 
 
 A team that keeps its map in a store (see grndwrk's README, A team's store) sends comments there instead of through the relay. Each colleague gets a store link from the store, the way the store hands them out: its login page, or a link someone on the team sends. It looks like `grndwrk:store/maps.example.com/clinic/#...`.
 
-1. In the app, long press the grndwrk button, **Join with a store link or invite**, and paste the link, or **Scan the QR code**.
+1. In the app, long press the grndwrk button, **Settings**, **Join with a store link or invite**, and paste the link, or **Scan the QR code**.
 2. That is all: the store already knows who you are. When no grndwrk answers on the Wi-Fi, comments go to the store, and reach the map when someone on the team runs grndwrk. What became of them comes back from the store, so fixes are tested, approved and rejected as through the relay. Show on my Mac and Write on the Mac are not offered this way.
 
 The link holds a token that can only leave comments and read what became of them, never the map. It is kept in the Keychain, on this device only. When the store no longer takes it (logged out, or taken back), comments wait on the phone, and the menu offers **Join again with a store link**. **Leave your team's store** stops it. A phone joined to both a store and a relay uses the store.
@@ -248,7 +261,7 @@ A tester runs a build with the package, but has no grndwrk. A Debug build instal
 
 Comments that are already in the map are skipped. Pictures are included.
 
-Long press also has **Hide the grndwrk button**, until the next launch: quit the app (swipe it away in the app switcher) and open it again, and the button is back. Nothing is lost while it is hidden: waiting comments stay on the phone and go once it is back.
+Long press, **Settings**, also has **Hide the grndwrk button**, until the next launch: quit the app (swipe it away in the app switcher) and open it again, and the button is back. Nothing is lost while it is hidden: waiting comments stay on the phone and go once it is back.
 
 ## If comments are not sent
 
@@ -258,7 +271,7 @@ When several Grndwrks are on the network, the phone tries each until one answers
 
 - **"Blocked by App Transport Security".** Add `NSAppTransportSecurity` > `NSAllowsLocalNetworking` = YES to the debug Info.plist.
 - **On an iPhone, nothing arrives.** Check that grndwrk runs with `--lan`, that both are on the same Wi-Fi, that the two Info.plist keys are there, and that local network access is on in Settings > Privacy & Security > Local Network.
-- **"No grndwrk found on this Wi-Fi", though it runs with `--lan`.** Many office and guest networks drop the search (Bonjour's multicast) while ordinary traffic still gets through. Long press the grndwrk button, **Connect with the Mac's address**, and type the address `grndwrk --lan` prints after "Phones on this network can send comments" (such as `192.168.1.20:7779`). The phone keeps it and tries it before searching; pairing then goes on as usual. **Forget** in the same dialog takes it away.
+- **"No grndwrk found on this Wi-Fi", though it runs with `--lan`.** Many office and guest networks drop the search (Bonjour's multicast) while ordinary traffic still gets through. Long press the grndwrk button, **Connect with the Mac's address** (or **Settings**, **Connect with the Mac's address**), and type the address `grndwrk --lan` prints after "Phones on this network can send comments" (such as `192.168.1.20:7779`). The phone keeps it and tries it before searching; pairing then goes on as usual. **Forget** in the same dialog takes it away.
 - **"Needs the pairing code".** Long press the grndwrk button, then **Pair with the Mac** and click Allow in the browser, or **Enter pairing code** and type the one from the terminal. After ten wrong codes the phone is shut out for ten minutes (and after thirty from the whole network, typing codes stops for an hour; Allow in the browser still works).
 - **A fixed address.** `GrndwrkFeedback.start(server: URL(string: "http://192.168.1.20:7779")!)` skips discovery.
 

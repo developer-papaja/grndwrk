@@ -521,7 +521,10 @@ final class LanguageController: UITableViewController {
     super.viewDidLoad()
     title = "Transcribe in"
     tableView.register(UITableViewCell.self, forCellReuseIdentifier: "l")
-    navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+    // Pushed from the menu's Settings it has Back; presented on its own, Done.
+    if navigationController?.viewControllers.first === self {
+      navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+    }
   }
 
   override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { languages.count }
@@ -541,7 +544,7 @@ final class LanguageController: UITableViewController {
 
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     Meetings.language = languages[indexPath.row]
-    dismiss(animated: true)
+    if navigationController?.viewControllers.first === self { dismiss(animated: true) } else { navigationController?.popViewController(animated: true) }
   }
 }
 #endif

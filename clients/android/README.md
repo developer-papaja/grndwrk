@@ -93,11 +93,11 @@ GrndwrkFeedback is for your own debug builds. It shows a button that sends what 
 
 On a phone on the same Wi-Fi as the Mac, run `grndwrk --lan`. The package finds it by itself (NSD, `_grndwrk._tcp`). The first time, it asks to be allowed: the map on the Mac shows "wants to send comments" with four digits, the phone shows the same four, and you allow it. Or type the pairing code `grndwrk --lan` prints. From then on the phone has a key of its own for that project, kept in the Android Keystore on this phone only, and signs every request with it; the key itself is never sent again.
 
-Away from the Wi-Fi, colleagues' phones send comments through the team's relay or the team's store: long press the button, **Join with an invite**, and paste the link or scan its QR code.
+Away from the Wi-Fi, colleagues' phones send comments through the team's relay or the team's store: long press the button, **Settings**, **Join with a store link or invite**, and paste the link or scan its QR code.
 
 ## Pictures of the screens
 
-While the app is connected, it sends grndwrk a picture of each screen the first time it stays on it for about a second, once per launch. A small camera shows on the grndwrk button when one is taken. The long-press menu says whether the screen you are on has a picture, and **Take a picture of this screen** takes one now. Walk through the app once and the Sitemap view shows what every screen looks like. The grndwrk button is never in the picture, and text fields are drawn empty. Pictures stay on the Mac, in `.grndwrk/shots/android/`, out of git, each with a small `.json` of the texts and ids the screen showed.
+While the app is connected, it sends grndwrk a picture of each screen the first time it stays on it for about a second, once per launch. A small camera shows on the grndwrk button when one is taken. The long-press menu's screen card says whether the screen you are on has a picture ("Picture taken 17:09" or "No picture yet"), and **Take a picture** takes one now. Walk through the app once and the Sitemap view shows what every screen looks like. The grndwrk button is never in the picture, and text fields are drawn empty. Pictures stay on the Mac, in `.grndwrk/shots/android/`, out of git, each with a small `.json` of the texts and ids the screen showed.
 
 A picture is named after the screen's title, or its activity. Screens without a title often share a name like `MainActivity` (every Compose screen of a one-activity app does); the app tells them apart by what they show and sends one picture for each, kept as `MainActivity.jpg`, `MainActivity-2.jpg` and so on. `/sitemap` places them on screens, or drag them there in the Sitemap view.
 
@@ -121,7 +121,18 @@ Elements are read the way TalkBack reads them: Compose semantics (text, content 
 
 ## Out of the way
 
-Drag the grndwrk button anywhere. Flick it against the left or right side and it tucks away into a small tab on that edge; tap the tab, or pull it out, to bring it back. Long press it for the menu: where comments go, this screen as the map has it (away from the Mac, from what the team's relay or store last sent), Test N fixes, Start a meeting, Show comments, Pair with the Mac, Join with an invite, and Hide.
+Drag the grndwrk button anywhere. Flick it against the left or right side and it tucks away into a small tab on that edge; tap the tab, or pull it out, to bring it back. Long press it for the menu, a sheet from the bottom (tap outside, swipe it away or Back to close it):
+
+- **The status line**: a dot and how comments go now ("Connected to “Vet Clinic”", "“Vet Clinic” is not paired", "Through your team's relay", "Through your team's store", "Not connected"), ending in " · 2 waiting" when comments wait on the phone. It and the gear open **Settings**.
+- **One row to fix things**, only when something is needed: **Pair with the Mac** and **Enter pairing code**, **Connect with the Mac's address**, **Show the digits to be allowed**, or **Join again with a store link**.
+- **The meeting**, while one runs: "Recording · <title> · 12:04" (or "Your Mac is recording this meeting") and **Mark this moment**.
+- **Three tiles**: **Comment** (as tapping the button), **Test 1 fix** / **Test N fixes** (dimmed, "Nothing to test", when there is none), and **Start a meeting**, **Stop the meeting** or **Leave the meeting**.
+- **This screen** as the map has it (away from the Mac, from what the team's relay or store last sent): its title, purpose and who it is for; a tap shows each persona's summary and jobs. Under it, whether the screen has a picture, and **Take a picture**.
+- **Show comments**, and **Share N comments as a file** when some wait.
+
+**Settings** (Back returns to the menu): **Connection**, with where the phone is connected and **Pair with the Mac**, **Enter pairing code** and **Connect with the Mac's address**; **Your team**, to join or leave the team's relay or store; **Meetings**, **Transcribe with** and **Transcribe in**; and **Hide the grndwrk button**.
+
+At the largest text sizes the tiles stack into rows. TalkBack reads the status line as one button ("Connected to Vet Clinic. 2 comments waiting. Opens settings.") and the screen card as a button that expands.
 
 ## Testing, one step at a time
 
@@ -148,7 +159,7 @@ GrndwrkFeedback.openScreen = { name ->
 Long press, **Start a meeting**. Tell the others what the alert says ("This is recorded and transcribed on my phone." or "...on my Mac.").
 
 - **Your Mac records already** (a meeting started in the map): the phone does not record. It adds what it shows: each screen, each tap on a control (its label, never what a field holds) and each **Mark this moment**, sent every two seconds. **Leave the meeting** stops adding; the Mac goes on recording.
-- **Otherwise the phone records** (AAC, mono, 16 kHz). **Transcribe with: This phone** (the default) transcribes with Android's own speech recognition, on the device when the phone has it (Android 13 or later; a language not on the phone yet is downloaded, and meanwhile it asks once whether to use Google's speech online or your Mac's Whisper). **My Mac's Whisper** keeps the sound until the phone is near the Mac and sends it in pieces. **Transcribe in** picks the language. Only the transcript is kept: the sound is deleted once transcribed, and the transcript once it reached grndwrk. A transcript goes near the Mac or through the team's relay, never through a team's store; the sound goes near the Mac only.
+- **Otherwise the phone records** (AAC, mono, 16 kHz). **Transcribe with: This phone** (the default, in Settings, Meetings) transcribes with Android's own speech recognition, on the device when the phone has it (Android 13 or later; a language not on the phone yet is downloaded, and meanwhile it asks once whether to use Google's speech online or your Mac's Whisper). **My Mac's Whisper** keeps the sound until the phone is near the Mac and sends it in pieces. **Transcribe in** picks the language. Only the transcript is kept: the sound is deleted once transcribed, and the transcript once it reached grndwrk. A transcript goes near the Mac or through the team's relay, never through a team's store; the sound goes near the Mac only.
 - A red dot on the button (and its tab) while a meeting runs. Leaving the app for more than a minute stops the meeting and keeps what was recorded.
 - Show comments, **Meetings**: each meeting on this phone and where it stands; a failed one offers Try again, Send to my Mac's Whisper, Delete.
 
@@ -165,7 +176,7 @@ Comments are kept on the phone and sent once grndwrk answers. Long press, **Show
 Logcat, tag `GrndwrkFeedback`, shows every step of finding and reaching grndwrk.
 
 - **"blocked by Android: plain http is not allowed"**: the app has its own `networkSecurityConfig`, which overrides `usesCleartextTraffic`. Add a debug-only config that allows cleartext to `10.0.2.2` and your Mac's address, or to everything in debug.
-- **Nothing found on the Wi-Fi**: is `grndwrk --lan` running, on the same network? Many office and guest networks drop the search (multicast) while ordinary traffic still gets through. Long press the grndwrk button, **Connect with the Mac's address**, and type the address `grndwrk --lan` prints after "Phones on this network can send comments" (such as `192.168.1.20:7779`). The phone keeps it and tries it before searching; pairing then goes on as usual. **Forget** in the same dialog takes it away.
+- **Nothing found on the Wi-Fi**: is `grndwrk --lan` running, on the same network? Many office and guest networks drop the search (multicast) while ordinary traffic still gets through. Long press the grndwrk button, **Connect with the Mac's address** (or **Settings**, **Connect with the Mac's address**), and type the address `grndwrk --lan` prints after "Phones on this network can send comments" (such as `192.168.1.20:7779`). The phone keeps it and tries it before searching; pairing then goes on as usual. **Forget** in the same dialog takes it away.
 
 ## Working on the package
 

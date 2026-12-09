@@ -265,7 +265,7 @@ async function main() {
     if (lanUrls) {
       console.log(`Phones on this network can send comments: ${lanUrls.join(', ') || 'no network found'}`)
       console.log(`  Pairing code: ${lanCode}. Enter it once on a phone, or allow the phone in the map. Delete .grndwrk/lan-code for a new code, .grndwrk/lan-devices.json to unpair every phone.`)
-      console.log('  A phone that does not find this Mac by itself (some Wi-Fi networks hide devices from each other): long press the grndwrk button, Connect with the Mac\'s address, and type the address above.')
+      console.log('  A phone that does not find this Mac by itself (some Wi-Fi networks hide devices from each other): long press the grndwrk button, Settings, Connect with the Mac\'s address, and type the address above.')
       console.log('  Only comments can be sent from there. The map stays on this Mac.')
     }
     if (relayUrl) console.log(`Colleagues' phones send comments through the relay at ${relayUrl}. Invite them in the map: the globe at the bottom of the rail.`)

@@ -71,7 +71,7 @@ internal fun circle(color: Int): GradientDrawable = GradientDrawable().apply {
 }
 
 /** The few icons the button and the sheets need, drawn on a 24 by 24 grid, so the package needs no resources. */
-internal enum class Glyph { BUBBLE, TEST, CAMERA, GLOBE, OFFLINE, CLOSE, SMALLER, BIGGER, MIC, STOP, MAC, UP, DOWN, BACK, NEXT, PLAY, TRASH, CHECK, SEND, TRAY, MORE, REFRESH, BEAKER, SPARKLE, CLOCK }
+internal enum class Glyph { BUBBLE, TEST, CAMERA, GLOBE, OFFLINE, CLOSE, SMALLER, BIGGER, MIC, STOP, MAC, UP, DOWN, BACK, NEXT, PLAY, TRASH, CHECK, SEND, TRAY, MORE, REFRESH, BEAKER, SPARKLE, CLOCK, GEAR }
 
 internal class Icon(private val glyph: Glyph, var color: Int, private val size: Int) : Drawable() {
   private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -203,6 +203,17 @@ internal class Icon(private val glyph: Glyph, var color: Int, private val size: 
       }
       // The agent tried it: a sparkle.
       Glyph.SPARKLE -> c.drawPath(path(12f, 3f, 14f, 10f, 21f, 12f, 14f, 14f, 12f, 21f, 10f, 14f, 3f, 12f, 10f, 10f, close = true), p)
+      // Settings: a gear, eight teeth round a hole.
+      Glyph.GEAR -> {
+        for (i in 0 until 8) {
+          c.save()
+          c.rotate(i * 45f, 12f, 12f)
+          c.drawLine(12f, 2.5f, 12f, 5f, p)
+          c.restore()
+        }
+        c.drawCircle(12f, 12f, 6.5f, p)
+        c.drawCircle(12f, 12f, 2.5f, p)
+      }
       // Out of date: a clock.
       Glyph.CLOCK -> {
         c.drawCircle(12f, 12f, 9f, p)
@@ -254,6 +265,110 @@ internal fun Context.pill(
   isClickable = true
   isFocusable = true
   setOnClickListener { onClick() }
+}
+
+/**
+ * A tile of the long-press menu: an icon over a short label (two lines at most), on the card
+ * color. `across` lays it out as a full-width row instead, for the largest text sizes.
+ */
+internal fun Context.tile(
+  title: String,
+  glyph: Glyph,
+  palette: Palette,
+  color: Int = palette.text,
+  enabled: Boolean = true,
+  description: String? = null,
+  across: Boolean = false,
+  onClick: () -> Unit,
+): LinearLayout = LinearLayout(this).apply {
+  orientation = if (across) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+  gravity = if (across) Gravity.CENTER_VERTICAL else Gravity.CENTER
+  minimumHeight = dp(72)
+  setPadding(dp(if (across) 16 else 6), dp(8), dp(if (across) 16 else 6), dp(8))
+  background = rounded(palette.card, dp(12).toFloat())
+  val icon = View(context).apply {
+    background = Icon(glyph, color, dp(24))
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+  }
+  addView(icon, LinearLayout.LayoutParams(dp(24), dp(24)))
+  val words = label(title, 13f, color, lines = 2).apply {
+    gravity = if (across) Gravity.START else Gravity.CENTER_HORIZONTAL
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+  }
+  addView(words, LinearLayout.LayoutParams(if (across) 0 else ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, if (across) 1f else 0f).apply {
+    if (across) marginStart = dp(12) else topMargin = dp(6)
+  })
+  contentDescription = description ?: title
+  isClickable = true
+  isFocusable = true
+  isEnabled = enabled
+  if (!enabled) alpha = 0.4f
+  accessibilityDelegate = asButton
+  setOnClickListener { onClick() }
+}
+
+/**
+ * A row of a list group: a title on the left, a value and a chevron on the right, at least
+ * 48dp high. TalkBack reads it as one button: "Transcribe with, This phone".
+ */
+internal fun Context.row(
+  title: String,
+  value: String?,
+  chevron: Boolean,
+  palette: Palette,
+  color: Int = palette.text,
+  onClick: () -> Unit,
+): LinearLayout = LinearLayout(this).apply {
+  orientation = LinearLayout.HORIZONTAL
+  gravity = Gravity.CENTER_VERTICAL
+  minimumHeight = dp(48)
+  setPadding(dp(16), dp(10), dp(12), dp(10))
+  val titleView = label(title, 15f, color).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+  val valueView = value?.let {
+    label(it, 15f, palette.secondary).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+  }
+  if (valueView != null && resources.configuration.fontScale >= 1.5f) {
+    // At the largest text sizes the value goes under the title, so neither is squeezed.
+    addView(vertical(context, dp(2), titleView, valueView), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+  } else {
+    addView(titleView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    if (valueView != null) {
+      valueView.maxLines = 1
+      valueView.ellipsize = TextUtils.TruncateAt.END
+      valueView.maxWidth = resources.displayMetrics.widthPixels / 2
+      addView(valueView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+    }
+  }
+  if (chevron) {
+    addView(View(context).apply {
+      background = Icon(Glyph.NEXT, palette.secondary, dp(16))
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(6) })
+  }
+  contentDescription = if (value != null) "$title, $value" else title
+  isClickable = true
+  isFocusable = true
+  accessibilityDelegate = asButton
+  setOnClickListener { onClick() }
+}
+
+/** A group of rows on the card color, rounded, with a thin line between rows. */
+internal fun Context.group(palette: Palette, rows: List<View>): LinearLayout = LinearLayout(this).apply {
+  orientation = LinearLayout.VERTICAL
+  background = rounded(palette.card, dp(12).toFloat())
+  clipToOutline = true
+  rows.forEachIndexed { i, r ->
+    if (i > 0) addView(View(context).apply { setBackgroundColor(palette.line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(16) })
+    addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+  }
+}
+
+/** TalkBack reads a view with this as a button. */
+internal val asButton = object : View.AccessibilityDelegate() {
+  override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+    super.onInitializeAccessibilityNodeInfo(host, info)
+    info.className = android.widget.Button::class.java.name
+  }
 }
 
 /** Change a pill's colors in place. */

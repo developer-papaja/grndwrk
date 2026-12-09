@@ -31,6 +31,9 @@ enum Snapshots {
     return "Picture of \u{201C}\(screen.name)\u{201D} taken \(at.formatted(date: .omitted, time: .shortened))."
   }
 
+  /// When a picture of this screen (by its view's name, else its own) went to grndwrk this launch, for the menu's screen card.
+  static func takenAt(_ key: String) -> Date? { sentAt[key] }
+
   /// Take a picture of the screen now, as it is: for when the automatic one
   /// showed something else, or none was taken. Replaces the one before.
   static func takeNow(window: UIWindow?) {

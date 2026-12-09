@@ -285,10 +285,10 @@ enum Outbox {
   /// The screen the app shows, as the map has it: what it is for and who it is
   /// for (each persona's summary and jobs), in lines for the long-press menu.
   /// Only from grndwrk on this Mac or the Wi-Fi, never through the relay.
-  static func screenAbout(_ screen: Inspector.Screen) async -> String? {
+  static func screenAbout(_ screen: Inspector.Screen) async -> ScreenAbout? {
     // Away from the Mac: the screens the last status from the team's relay or store held.
     guard case .connected = Connection.state, let server = await Locator.url(), Connection.mayPost(server) else {
-      return TeamScreens.find(screen).map { aboutLines($0, name: screen.name) }
+      return TeamScreens.find(screen).map { ScreenAbout($0, name: screen.name) }
     }
     var ask: [String: String] = ["screen": screen.name]
     if let component = screen.component { ask["component"] = component }
@@ -301,7 +301,7 @@ enum Outbox {
     Pairing.sign(&request)
     guard let (body, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
       let found = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["screen"] as? [String: Any] else { return nil }
-    return aboutLines(found, name: screen.name)
+    return ScreenAbout(found, name: screen.name)
   }
 
   /// A screen as the map has it (`/api/feedback/screen`'s answer, or one from the team's status), in lines.

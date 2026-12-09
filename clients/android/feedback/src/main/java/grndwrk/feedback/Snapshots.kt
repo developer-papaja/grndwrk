@@ -29,7 +29,6 @@ internal object Snapshots {
   /** When a picture of each screen went to grndwrk this launch, by name. */
   private val sentAt = mutableMapOf<String, Date>()
 
-  /** Whether this screen has a picture yet, in words, for the long-press menu. */
   /**
    * What a picture is kept under: the screen's own name (a title in a toolbar, or a name given with
    * grndwrkScreen), else its activity or fragment. One activity often holds every screen of a Compose
@@ -37,6 +36,7 @@ internal object Snapshots {
    */
   fun keyOf(screen: Inspector.Screen): String = if (screen.named) screen.name else screen.component ?: screen.name
 
+  /** Whether this screen has a picture yet, in words. */
   fun status(activity: Activity?): String {
     if (!enabled) return "Pictures of screens are turned off in this app."
     activity ?: return ""
@@ -44,6 +44,12 @@ internal object Snapshots {
     val at = sentAt[keyOf(screen)]
       ?: return "No picture of “${screen.name}” yet. Stay on it a second, or take one now."
     return "Picture of “${screen.name}” taken ${DateFormat.getTimeFormat(activity).format(at)}."
+  }
+
+  /** The menu's screen card: "Picture taken 17:09" or "No picture yet". */
+  fun short(activity: Activity): String {
+    val at = sentAt[keyOf(Inspector.screen(activity))] ?: return "No picture yet"
+    return "Picture taken ${DateFormat.getTimeFormat(activity).format(at)}"
   }
 
   /** Take a picture of the screen now, as it is: for when the automatic one showed something else, or none was taken. Replaces the one before. */

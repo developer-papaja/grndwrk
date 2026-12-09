@@ -260,12 +260,12 @@ internal object Outbox {
 
   /**
    * The screen the app shows, as the map has it: what it is for and who it is
-   * for (each persona's summary and jobs), in lines for the long-press menu.
-   * Only from grndwrk on this Mac or the Wi-Fi, never through the relay.
+   * for (each persona's summary and jobs), for the long-press menu's screen card.
+   * From grndwrk on this Mac or the Wi-Fi; away from it, what the relay or store last sent.
    */
-  suspend fun screenAbout(screen: Inspector.Screen): String? {
+  suspend fun screenAbout(screen: Inspector.Screen): ScreenAbout? {
     // Away from grndwrk: what the team's relay or store last sent with the status.
-    if (Connection.state !is Connection.State.Connected) return TeamScreens.find(screen.name, screen.component)?.let { aboutLines(it, screen.name) }
+    if (Connection.state !is Connection.State.Connected) return TeamScreens.find(screen.name, screen.component)?.let { about(it, screen.name) }
     val server = Locator.url() ?: return null
     val ask = JSONObject().put("screen", screen.name)
     screen.component?.let { ask.put("component", it) }
@@ -276,18 +276,34 @@ internal object Outbox {
     } catch (_: Why) {
       return null
     }
-    return aboutLines(found, screen.name)
+    return about(found, screen.name)
   }
 
-  /** What the map says of a screen (`{ title, purpose, personas: [{ name, summary, jobs }] }`), in lines for the menu. */
+  /** What the map says of a screen, for the menu's screen card. */
+  data class ScreenAbout(val title: String, val purpose: String?, val personas: List<Persona>) {
+    data class Persona(val name: String, val summary: String?, val jobs: List<String>)
+  }
+
+  /** What the map says of a screen (`{ title, purpose, personas: [{ name, summary, jobs }] }`). */
+  fun about(found: JSONObject, name: String): ScreenAbout = ScreenAbout(
+    title = found.str("title")?.takeIf { it.isNotEmpty() } ?: name,
+    purpose = found.str("purpose")?.takeIf { it.isNotEmpty() },
+    personas = (found.optJSONArray("personas")?.objects() ?: emptyList()).mapNotNull { p ->
+      val n = p.str("name")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+      ScreenAbout.Persona(n, p.str("summary")?.takeIf { it.isNotEmpty() }, p.optJSONArray("jobs")?.strings()?.filter { it.isNotEmpty() } ?: emptyList())
+    },
+  )
+
+  /** What the map says of a screen, in lines. */
   fun aboutLines(found: JSONObject, name: String): String {
-    val lines = mutableListOf("This screen: ${found.str("title") ?: name}")
-    found.str("purpose")?.takeIf { it.isNotEmpty() }?.let { lines += it }
-    for (p in found.optJSONArray("personas")?.objects() ?: emptyList()) {
+    val about = about(found, name)
+    val lines = mutableListOf("This screen: ${about.title}")
+    about.purpose?.let { lines += it }
+    for (p in about.personas) {
       lines += ""
-      lines += "For ${p.str("name") ?: ""}"
-      p.str("summary")?.takeIf { it.isNotEmpty() }?.let { lines += it }
-      for (job in p.optJSONArray("jobs")?.strings() ?: emptyList()) lines += "• $job"
+      lines += "For ${p.name}"
+      p.summary?.let { lines += it }
+      for (job in p.jobs) lines += "• $job"
     }
     return lines.joinToString("\n")
   }

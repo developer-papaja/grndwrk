@@ -423,7 +423,7 @@ final class OverlayController: UIViewController {
       preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: Store.joined != nil ? "Keep using the store" : "Keep using the relay", style: .cancel) { [weak self] _ in
       Relay.setKeepsRelay(project, true)
-      self?.flash("Comments go to \(Connection.teamWay). Long press, Pair with the Mac, to change it.")
+      self?.flash("Comments go to \(Connection.teamWay). Long press, Settings, Pair with the Mac, to change it.")
     })
     alert.addAction(UIAlertAction(title: "Pair on the Wi-Fi", style: .default) { [weak self] _ in
       Relay.setKeepsRelay(project, false)
@@ -547,73 +547,52 @@ final class OverlayController: UIViewController {
 
   // MARK: Menu
 
-  /// Long press: the list of comments, sharing waiting ones as a file (for testers without grndwrk), or hiding the button.
+  /// Long press: a sheet of grndwrk's own (Menu.swift): the status line, what needs doing, Comment, Test and
+  /// meetings, what this screen is for in the map, the comments, and Settings behind the status line (n_itzhv9).
   @objc private func menu(_ press: UILongPressGestureRecognizer) {
-    guard press.state == .began else { return }
-    let count = Outbox.count
-    var lines = [status(), Connection.viaStore ? "" : Store.status.map { "\($0)." } ?? "", Connection.viaRelay || Store.joined != nil ? "" : Relay.status.map { "\($0)." } ?? "", Snapshots.status(window: appWindow())].filter { !$0.isEmpty }
-    if count > 0 { lines.append("\(count) \(count == 1 ? "comment waits" : "comments wait") to be sent.") }
-    if let mac = Meetings.joined { lines.append("Your Mac is recording \(mac.title.isEmpty ? "this meeting" : "\u{201C}\(mac.title)\u{201D}"); this phone adds what it shows.") }
-    if let m = Meetings.recording { lines.append("Recording a meeting on this phone: \(m.title).") }
-    let sheet = UIAlertController(title: "grndwrk", message: lines.joined(separator: "\n"), preferredStyle: .actionSheet)
-    if case .needsCode = Connection.state {
-      sheet.addAction(UIAlertAction(title: "Pair with the Mac", style: .default) { [weak self] _ in self?.pair() })
-      sheet.addAction(UIAlertAction(title: "Enter pairing code", style: .default) { [weak self] _ in self?.askForCode() })
-    }
-    // Nothing found by searching: no way to pair without an address. Type the one grndwrk prints.
-    if case .offline = Connection.state {
-      sheet.addAction(UIAlertAction(title: "Connect with the Mac's address", style: .default) { [weak self] _ in self?.askForAddress() })
-    }
-    let fixes = Guide.all.count
-    if fixes > 0 {
-      sheet.addAction(UIAlertAction(title: fixes == 1 ? "Test 1 fix" : "Test \(fixes) fixes", style: .default) { [weak self] _ in self?.showComments(.toTest) })
-    }
-    sheet.addAction(UIAlertAction(title: "Show comments", style: .default) { [weak self] _ in self?.showComments() })
-    if Meetings.isOn {
-      sheet.addAction(UIAlertAction(title: "Mark this moment", style: .default) { [weak self] _ in
-        Meetings.log("mark", title: self?.appWindow().map { Inspector.screen(of: $0).name })
-        self?.flash("Marked")
-      })
-      sheet.addAction(UIAlertAction(title: Meetings.joined != nil ? "Leave the meeting" : "Stop the meeting", style: .default) { [weak self] _ in self?.flash(Meetings.stop()) })
-    } else {
-      let missing = Meetings.missingKeys
-      sheet.addAction(UIAlertAction(title: missing.isEmpty ? "Start a meeting" : "Start a meeting (add \(missing.joined(separator: " and ")) to Info.plist)", style: .default) { [weak self] _ in self?.startMeeting() })
-      sheet.addAction(UIAlertAction(title: Meetings.transcriber == "phone" ? "Transcribe with: This phone" : "Transcribe with: My Mac's Whisper", style: .default) { [weak self] _ in self?.chooseTranscriber() })
-      if Meetings.transcriber == "phone" {
-        sheet.addAction(UIAlertAction(title: "Transcribe in: \(Meetings.name(Meetings.language))", style: .default) { [weak self] _ in self?.chooseLanguage() })
+    guard press.state == .began, presentedViewController == nil else { return }
+    let menu = MenuController(overlay: self, screen: appWindow().map { Inspector.screen(of: $0) })
+    let nav = UINavigationController(rootViewController: menu)
+    nav.modalPresentationStyle = .pageSheet
+    if let sheet = nav.sheetPresentationController {
+      if #available(iOS 16, *) {
+        sheet.detents = [
+          .custom(identifier: MenuController.fit) { [weak nav] context in
+            let wanted = nav?.topViewController?.preferredContentSize.height ?? 0
+            return min(context.maximumDetentValue, wanted > 0 ? wanted : 420)
+          },
+          .large(),
+        ]
+        sheet.selectedDetentIdentifier = MenuController.fit
+      } else {
+        sheet.detents = [.medium(), .large()]
       }
+      sheet.prefersGrabberVisible = true
     }
-    if Snapshots.enabled, case .connected = Connection.state {
-      sheet.addAction(UIAlertAction(title: "Take a picture of this screen", style: .default) { [weak self] _ in
-        Snapshots.takeNow(window: self?.appWindow())
-      })
+    present(nav, animated: true)
+  }
+
+  /// The connection in a few words, for the menu's status line: never the address (that is in Settings).
+  func statusKind() -> MenuText.Kind {
+    switch Connection.state {
+    case .connected: return .connected
+    case .needsCode, .offline:
+      if Connection.viaStore { return .store }
+      if Connection.viaRelay { return .relay }
+      if case .needsCode = Connection.state { return .notPaired }
+      return .offline
+    case .unknown: return .unknown
     }
-    if count > 0 {
-      sheet.addAction(UIAlertAction(title: "Share \(count) \(count == 1 ? "comment" : "comments") as a file", style: .default) { [weak self] _ in self?.share() })
+  }
+
+  /// "Connected to “Clinic” · 2 waiting".
+  func statusShort() -> String {
+    var project = ""
+    switch Connection.state {
+    case .connected(let p, _), .needsCode(let p, _): project = p
+    default: break
     }
-    if let store = Store.joined {
-      if store.refused != nil { sheet.addAction(UIAlertAction(title: "Join again with a store link", style: .default) { [weak self] _ in self?.joinRelay() }) }
-      sheet.addAction(UIAlertAction(title: "Leave your team's store", style: .default) { [weak self] _ in self?.leaveStore() })
-    }
-    if Relay.joined == nil {
-      if Store.joined == nil { sheet.addAction(UIAlertAction(title: "Join with a store link or invite", style: .default) { [weak self] _ in self?.joinRelay() }) }
-    } else if Relay.joined?.refused != nil {
-      sheet.addAction(UIAlertAction(title: "Show the digits to be allowed", style: .default) { [weak self] _ in self?.showDigits() })
-      sheet.addAction(UIAlertAction(title: "Leave the relay", style: .default) { [weak self] _ in self?.leaveRelay() })
-    } else {
-      sheet.addAction(UIAlertAction(title: "Leave the relay", style: .default) { [weak self] _ in self?.leaveRelay() })
-    }
-    sheet.addAction(UIAlertAction(title: "Hide the grndwrk button", style: .destructive) { [weak self] _ in self?.confirmHide() })
-    sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-    sheet.popoverPresentationController?.sourceView = button
-    present(sheet, animated: true)
-    // What this screen is for and who it is for, from the map, added once grndwrk answers.
-    guard let window = appWindow() else { return }
-    let screen = Inspector.screen(of: window)
-    Task { [weak sheet] in
-      guard let about = await Outbox.screenAbout(screen), let sheet else { return }
-      sheet.message = [sheet.message ?? "", about].filter { !$0.isEmpty }.joined(separator: "\n\n")
-    }
+    return MenuText.status(statusKind(), project: project, waiting: Outbox.count)
   }
 
   /// The connection in words.
@@ -812,7 +791,7 @@ final class OverlayController: UIViewController {
   }
 
   /// Hiding is until the app is opened again: say so before it is gone.
-  private func confirmHide() {
+  func confirmHide() {
     let alert = UIAlertController(
       title: "Hide the grndwrk button?",
       message: "It stays hidden until the app is opened again: swipe it away in the app switcher and open it, and the button is back. Comments that wait stay on the phone, and no pictures are taken while it is hidden.",
@@ -849,6 +828,11 @@ final class OverlayController: UIViewController {
 
   @objc func togglePicking() {
     setPicking(!picking)
+  }
+
+  /// The menu's Comment: start picking, as tapping the button does.
+  func startPicking() {
+    if !picking { setPicking(true) }
   }
 
   private func setPicking(_ on: Bool) {

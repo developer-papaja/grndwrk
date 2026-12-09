@@ -625,7 +625,7 @@ internal object Overlay {
       negative = null,
       neutral = Choice(if (Store.joined != null) "Keep using the store" else "Keep using the relay") {
         Relay.setKeepsRelay(project, true)
-        flash("Comments go to ${Connection.teamWay}. Long press, Pair with the Mac, to change it.")
+        flash("Comments go to ${Connection.teamWay}. Long press, Settings, Pair with the Mac, to change it.")
       },
     )
   }
@@ -725,68 +725,26 @@ internal object Overlay {
 
   // Menu
 
-  /** Long press: the list of comments, sharing waiting ones as a file (for testers without grndwrk), or hiding the button. */
+  /** Long press: the menu (Menu.kt), a sheet of its own with Settings behind it. */
   private fun menu() {
     val a = activity ?: return
-    val count = Outbox.count
-    val lines = listOf(
-      status(),
-      if (Connection.viaStore) "" else Store.status?.let { "$it." } ?: "",
-      if (Connection.viaRelay || Store.joined != null) "" else Relay.status?.let { "$it." } ?: "",
-      Snapshots.status(a),
-    ).filter { it.isNotEmpty() }.toMutableList()
-    if (count > 0) lines += "$count ${if (count == 1) "comment waits" else "comments wait"} to be sent."
-    if (Meetings.mac != null) lines += "Your Mac is recording this meeting; this phone adds what it shows."
-    else if (Meetings.running) lines += "Recording a meeting on this phone" + (Meetings.recordingTitle?.takeIf { it.isNotEmpty() }?.let { ": $it." } ?: ".")
-    val sheet = Choices(a, "grndwrk", lines.joinToString("\n"))
-    if (Connection.state is Connection.State.NeedsCode) {
-      sheet.add("Pair with the Mac") { pair() }
-      sheet.add("Enter pairing code") { askForCode() }
-    }
-    // Nothing found by searching: no way to pair without an address. Type the one grndwrk prints.
-    if (Connection.state is Connection.State.Offline) sheet.add("Connect with the Mac's address") { askForAddress() }
-    val fixes = Tests.count
-    if (fixes > 0) sheet.add(if (fixes == 1) "Test 1 fix" else "Test $fixes fixes") { showComments(CommentsList.Mode.TO_TEST) }
-    if (Meetings.running) {
-      sheet.add("Mark this moment") {
-        Meetings.mark(activity?.let { Inspector.screen(it).name })
-        flash("Marked")
-      }
-      sheet.add(if (Meetings.mac != null) "Leave the meeting" else "Stop the meeting") { stopMeeting() }
-    } else {
-      sheet.add(if (Meetings.microphoneDeclared) "Start a meeting" else "Start a meeting (add android.permission.RECORD_AUDIO to AndroidManifest.xml)") { startMeeting() }
-      sheet.add("Transcribe with: " + if (Meetings.way == Meetings.Way.PHONE) "This phone" else "My Mac's Whisper") { pickWay() }
-      if (Meetings.way == Meetings.Way.PHONE && Transcriber.possible(a)) {
-        sheet.add("Transcribe in: ${Meetings.language.getDisplayName(java.util.Locale.getDefault())}") { pickMeetingLanguage() }
-      }
-    }
-    sheet.add("Show comments") { showComments() }
-    if (Snapshots.enabled && Connection.state is Connection.State.Connected) {
-      sheet.add("Take a picture of this screen") { Snapshots.takeNow(activity) }
-    }
-    if (count > 0) sheet.add("Share $count ${if (count == 1) "comment" else "comments"} as a file") { share() }
-    Store.joined?.let { store ->
-      if (store.refused != null) sheet.add("Join again with a store link") { Join.present(a) { updateBadge() } }
-      sheet.add("Leave your team's store") { Join.leaveStore(a) }
-    }
-    val relay = Relay.joined
-    if (relay == null) {
-      if (Store.joined == null) sheet.add("Join with a store link or invite") { Join.present(a) { updateBadge() } }
-    } else if (relay.refused != null) {
-      sheet.add("Show the digits to be allowed") { Join.showDigits(a) }
-      sheet.add("Leave the relay") { Join.leaveRelay(a) }
-    } else {
-      sheet.add("Leave the relay") { Join.leaveRelay(a) }
-    }
-    sheet.add("Hide the grndwrk button", destructive = true) { confirmHide() }
-    sheet.show()
-    // What this screen is for and who it is for, from the map, added once grndwrk answers.
-    val screen = Inspector.screen(a)
-    Env.scope.launch {
-      val about = Outbox.screenAbout(screen) ?: return@launch
-      if (!sheet.showing) return@launch
-      sheet.setMessage(listOf(sheet.messageView.text.toString(), about).filter { it.isNotEmpty() }.joinToString("\n\n"))
-    }
+    Menu(a).show()
+  }
+
+  /** Comment, from the menu: start picking, as tapping the button does. */
+  fun startPicking() {
+    if (stashed != null) unstash()
+    if (!picking) setPicking(true)
+  }
+
+  /** Pair with the Mac, from Settings: when there is nothing to pair with, say how it stands. */
+  fun pairFromSettings() {
+    if (Connection.state is Connection.State.NeedsCode) pair() else flash(status())
+  }
+
+  /** Enter pairing code, from Settings: likewise. */
+  fun codeFromSettings() {
+    if (Connection.state is Connection.State.NeedsCode) askForCode() else flash(status())
   }
 
   // Meetings
@@ -798,7 +756,7 @@ internal object Overlay {
   private fun wayNow(): Meetings.Way = if (Meetings.way == Meetings.Way.PHONE && Transcriber.possible(Env.app)) Meetings.Way.PHONE else Meetings.Way.MAC
 
   /** Start a meeting: join the Mac's when it records one, else record on the phone. */
-  private fun startMeeting() {
+  fun startMeeting() {
     val a = activity ?: return
     if (!Meetings.microphoneDeclared) return flash("This app's manifest does not ask for the microphone: add android.permission.RECORD_AUDIO to it.")
     Env.scope.launch {
@@ -837,14 +795,14 @@ internal object Overlay {
     }
   }
 
-  private fun stopMeeting() {
+  fun stopMeeting() {
     val joined = Meetings.mac != null
     Meetings.stop()
     if (joined) flash("This phone stopped adding to the meeting. Your Mac still records it.")
   }
 
   /** Transcribe with: This phone, or My Mac's Whisper. Kept on the phone. */
-  private fun pickWay() {
+  fun pickWay() {
     val a = activity ?: return
     val sheet = Choices(a, "Transcribe with", "Only the transcript is kept: the sound is deleted once it is transcribed.")
     sheet.add((if (Meetings.way == Meetings.Way.PHONE) "✓ " else "") + "This phone") {
@@ -856,7 +814,7 @@ internal object Overlay {
   }
 
   /** The language to transcribe in on the phone: the phone's own, or one the recognizer offers. */
-  private fun pickMeetingLanguage() {
+  fun pickMeetingLanguage() {
     val a = activity ?: return
     Transcriber.languages(a) { list ->
       val now = Meetings.language.toLanguageTag()
@@ -918,7 +876,22 @@ internal object Overlay {
     tapWatcher = null
   }
 
-  /** The connection in words. */
+  /** How comments go now, for the menu's status line: the kind and the project's name. */
+  fun statusKind(): Pair<MenuWords.Kind, String> = when (val s = Connection.state) {
+    is Connection.State.Connected -> MenuWords.Kind.CONNECTED to s.project
+    else -> when {
+      Connection.viaStore -> MenuWords.Kind.STORE to ""
+      Connection.viaRelay -> MenuWords.Kind.RELAY to ""
+      s is Connection.State.NeedsCode -> MenuWords.Kind.NOT_PAIRED to s.project
+      s is Connection.State.Offline -> MenuWords.Kind.OFFLINE to ""
+      else -> MenuWords.Kind.UNKNOWN to ""
+    }
+  }
+
+  /** The menu's status line, without the address. */
+  fun statusShort(): String = statusKind().let { (kind, project) -> MenuWords.status(kind, project, Outbox.count) }
+
+  /** The connection in words, with the address: the footnote in Settings. */
   fun status(): String = when (val s = Connection.state) {
     is Connection.State.Connected -> "Connected to ${if (s.project.isEmpty()) "grndwrk" else "“${s.project}”"} at ${s.host}."
     is Connection.State.NeedsCode -> {
@@ -945,7 +918,7 @@ internal object Overlay {
   }
 
   /** Hiding is until the app is opened again: say so before it is gone. */
-  private fun confirmHide() {
+  fun confirmHide() {
     val a = activity ?: return
     alert(
       a, "Hide the grndwrk button?",
