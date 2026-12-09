@@ -55,6 +55,18 @@ Alpine.magic('trackHeight', (el) => (field: string) => {
   new ResizeObserver(set).observe(el)
 })
 
+// Text fields grow with what is typed (style.css, field-sizing). A browser without
+// field-sizing (Firefox) gets the same here, on each keystroke; max-height still caps it.
+if (!CSS.supports('field-sizing', 'content')) {
+  document.addEventListener('input', (event) => {
+    const el = event.target
+    if (!(el instanceof HTMLTextAreaElement) || !el.classList.contains('field') || el.id === 'prompt-text') return
+    const border = el.offsetHeight - el.clientHeight
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight + border}px`
+  })
+}
+
 bindKeys(() => document.querySelector<HTMLTextAreaElement>('#capture'), {
   layout: () => state.cycleLayout(),
 })
