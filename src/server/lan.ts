@@ -13,6 +13,9 @@ import { cleanText } from '../shared/text.js'
 
 /** A comment with its picture is well under this. */
 export const LAN_LIMIT = 4_000_000
+/** A test result may carry a picture of each step that did not work (at most 6, about 1.5 MB each, base64): that path only. The hourly budget still holds. */
+export const LAN_RESULT_LIMIT = 12_000_000
+const limitFor = (path: string) => (path === '/api/feedback/tested-steps' ? LAN_RESULT_LIMIT : LAN_LIMIT)
 /** What the whole network may send in an hour, so nobody can fill the disk. */
 const HOUR_BUDGET = 200_000_000
 /** Wrong codes one device may try in ten minutes. */
@@ -114,12 +117,12 @@ export function createLanServer(ctx: CommentsCtx, code: string, devices: Devices
     if (guessedTooOften() && !devices.byId(req.headers['x-grndwrk-device'])) return json(res, 429, { error: 'Too many wrong tries. Try again in ten minutes.' })
     const length = Number(req.headers['content-length'])
     if (!Number.isFinite(length)) return json(res, 411, { error: 'Send a Content-Length' })
-    if (length > LAN_LIMIT) return json(res, 413, { error: 'Too large' })
+    if (length > limitFor(path)) return json(res, 413, { error: 'Too large' })
     spent = spent.filter((s) => now - s.at < 3_600_000)
     if (spent.reduce((sum, s) => sum + s.bytes, 0) + length > HOUR_BUDGET) return json(res, 429, { error: 'Enough comments for this hour. Try again later.' })
     let body: Buffer
     try {
-      body = await readAll(req, LAN_LIMIT)
+      body = await readAll(req, limitFor(path))
     } catch {
       return json(res, 413, { error: 'Too large' })
     }

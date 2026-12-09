@@ -1,5 +1,5 @@
 import { personaNamed } from './personas.js'
-import { hiddenScreenIds, knownAs } from './screens.js'
+import { hiddenScreenIds, knownAs, matchNames } from './screens.js'
 import type { Persona, Screen } from './types.js'
 
 /**
@@ -91,4 +91,21 @@ export function contextOf(screen: Screen | null, personas: Persona[]): ScreenCon
       return { name: p?.name ?? name, summary: p?.summary ?? '', jobs: p ? lines(p.jobs ?? '').slice(0, 6) : [] }
     }),
   }
+}
+
+/**
+ * Each screen of the map, with the names the app may know it by and what the
+ * long-press menu shows for it: for a phone that is not near the Mac, in the
+ * status it reads from the relay or a team's store. It finds its screen by
+ * lowercasing the app's name for it (and that name without View, Screen,
+ * Controller or Page) and looking it up in `match`.
+ */
+export function screensForPhone(screens: Screen[], personas: Persona[]): { match: string[]; screen: ScreenContext }[] {
+  const hidden = hiddenScreenIds(screens)
+  return screens
+    .filter((s) => !s.error && !hidden.has(s.id))
+    .flatMap((s) => {
+      const screen = contextOf(s, personas)
+      return screen ? [{ match: matchNames(s), screen }] : []
+    })
 }

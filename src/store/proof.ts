@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { createReadStream } from 'node:fs'
-import { open, readdir, stat } from './fs.js'
+import { open, readdir, readFile, stat } from './fs.js'
 
 /**
  * What the agent recorded while it tried its own work (n_1mp8q0): videos and
@@ -14,13 +14,21 @@ const NAME = /^[A-Za-z0-9_-]{1,80}\.(webm|mp4|png|jpe?g)$/i
 
 export interface ProofFile {
   name: string
-  kind: 'video' | 'picture'
+  /** A clip, a picture (a step's picture is its poster: the moment the result was seen), or a step's result. */
+  kind: 'video' | 'picture' | 'result'
   /** The step it shows, 1 based, or null for the whole run. */
   step: number | null
   /** When it was written, ms: which round of testing it belongs to. */
   at: number
   size: number
+  /** A result (`step-<n>.json`): what the agent checked, what it saw, and whether that was what it should be. */
+  checking?: string
+  seen?: string
+  ok?: boolean
 }
+
+const RESULT = /^step-?(\d{1,2})\.json$/i
+const words = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '')
 
 const TYPES: Record<string, string> = { webm: 'video/webm', mp4: 'video/mp4', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' }
 
@@ -38,7 +46,7 @@ export async function listProof(gwDir: string, id: string): Promise<ProofFile[]>
   const dir = join(gwDir, 'proof', id)
   let names: string[]
   try {
-    names = (await readdir(dir)).filter((n) => NAME.test(n)).sort()
+    names = (await readdir(dir)).filter((n) => NAME.test(n) || RESULT.test(n)).sort()
   } catch {
     return []
   }
@@ -47,6 +55,14 @@ export async function listProof(gwDir: string, id: string): Promise<ProofFile[]>
     try {
       const s = await stat(join(dir, name))
       if (!s.isFile()) continue
+      const r = RESULT.exec(name)
+      if (r) {
+        // A step's result, as the agent wrote it beside its clip: shown as text, never run.
+        if (s.size > 20_000) continue
+        const data = JSON.parse(await readFile(join(dir, name), 'utf8')) as Record<string, unknown>
+        out.push({ name, kind: 'result', step: Number(r[1]), at: Math.round(s.mtimeMs), size: s.size, checking: words(data.checking, 300), seen: words(data.seen, 300), ok: data.result !== 'not seen' && data.ok !== false })
+        continue
+      }
       const ext = name.split('.').pop()!.toLowerCase()
       const step = /^step-?(\d{1,2})(?:\D|$)/i.exec(name)
       out.push({ name, kind: TYPES[ext].startsWith('video') ? 'video' : 'picture', step: step ? Number(step[1]) : null, at: Math.round(s.mtimeMs), size: s.size })

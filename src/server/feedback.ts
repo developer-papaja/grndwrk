@@ -475,12 +475,14 @@ export async function webTests(store: NodeStore, origin: string, screens: Screen
 }
 
 /** The person tested a built fix on the site it was made on: `{ id, works, note? }`. */
-export async function testedOnWeb(store: NodeStore, origin: string, body: unknown, screens: Screen[] = [], product = false): Promise<'fixed' | 'incoming' | null> {
+export async function testedOnWeb(store: NodeStore, origin: string, body: unknown, screens: Screen[] = [], product = false, gwDir?: string): Promise<'fixed' | 'incoming' | null> {
   const b = (body ?? {}) as Record<string, unknown>
   if (typeof b.id !== 'string' || typeof b.works !== 'boolean' || typeof b.round !== 'string') throw new BadInput('Send { id, round, works, note? }')
   const found = (await store.list()).find((x) => x.id === b.id)
   // A result for another round (the agent built again since), or one sent again later, settles nothing.
   if (!found || b.round !== fixRound(found.body)) return null
+  // Step by step, with a picture of each step marked No: written as the phones' results are.
+  if (gwDir && Array.isArray(b.steps) && (webTestOf(found, origin) || (product && thoughtTestOf(found, screens)))) return testedOnApp(gwDir, store, body, 'in the browser', true)
   const n = webTestOf(found, origin)
   if (n) return settle(store, n, b.works, b.note, 'in the browser')
   const t = product ? thoughtTestOf(found, screens) : null
@@ -542,4 +544,78 @@ function decodeImage(raw?: string): { type: string; data: Buffer } | null {
   if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { type: 'image/png', data }
   if (data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return { type: 'image/jpeg', data }
   return null
+}
+
+/**
+ * Everything ready to test that a phone guides the person through, one step at
+ * a time (n_exhy0w, on the phones): thoughts the agent built and fixes of
+ * comments made in an app (a web comment is tested on its site). Each with its
+ * round, the steps, how far the agent checked them, and where each happens
+ * (`places`: a screen of the app by its name and an element by its words), and
+ * the thought's screen by the names the app knows it by, to go there first.
+ * Only to a phone on this Mac or the Wi-Fi: it reads the whole map's work.
+ */
+export async function appTests(store: NodeStore, screens: Screen[] = []) {
+  const all = await store.list()
+  return all.flatMap((n) => {
+    if (isFeedback(n) ? feedbackState(n) !== 'ready' || !!addressOf(n) : progressOfNode(n) !== 'ready') return []
+    const { fix, test, checks } = lastFix(n.body)
+    if (!test) return []
+    const screen = typeof n.extra?.screen === 'string' ? screens.find((sc) => sc.id === n.extra?.screen) : undefined
+    const names = screen ? [screen.title, ...(screen.seen_as ?? [])].filter(Boolean).slice(0, 6) : []
+    return [{ id: n.id, kind: isFeedback(n) ? 'comment' : 'thought', round: fixRound(n.body), title: n.title, ...(fix ? { fix } : {}), test, ...stepsOf(test, checks), ...(names.length ? { screen: names } : {}) }]
+  })
+}
+
+/**
+ * A phone's result for one round, step by step (n_exhy0w): `{ id, round, works,
+ * note?, steps?: [{ n, works, note?, image? }] }`. Each step marked No gets its
+ * note and, when sent, a picture of the screen (a JPEG data URL), kept in the
+ * thought's files; the steps that worked are named, as the map writes it. A
+ * result for another round, or for something not ready to test, settles nothing.
+ */
+export async function testedOnApp(gwDir: string, store: NodeStore, body: unknown, where = 'on the phone', web = false): Promise<'fixed' | 'incoming' | null> {
+  const b = (body ?? {}) as Record<string, unknown>
+  if (typeof b.id !== 'string' || typeof b.works !== 'boolean' || typeof b.round !== 'string') throw new BadInput('Send { id, round, works, note?, steps? }')
+  const n = (await store.list()).find((x) => x.id === b.id)
+  if (!n || b.round !== fixRound(n.body)) return null
+  // A web comment is tested on its site (the caller checked it is this one); a phone never settles one.
+  if (isFeedback(n) ? feedbackState(n) !== 'ready' || (!web && !!addressOf(n)) : progressOfNode(n) !== 'ready') return null
+  const { test } = lastFix(n.body)
+  const words = test ? testSteps(`To test:\n${test}`).steps : []
+  const steps = Array.isArray(b.steps) ? b.steps.slice(0, 20) : []
+  const lines: string[] = []
+  const worked: number[] = []
+  let pictures = 0
+  for (const raw of steps) {
+    if (!raw || typeof raw !== 'object') continue
+    const s = raw as Record<string, unknown>
+    const num = typeof s.n === 'number' && Number.isInteger(s.n) && s.n >= 1 && s.n <= words.length ? s.n : 0
+    if (!num) continue
+    if (s.works === true) {
+      worked.push(num)
+      continue
+    }
+    if (s.works !== false) continue
+    lines.push(`Step ${num} does not work: ${words[num - 1]}`)
+    const note = typeof s.note === 'string' ? cleanText(s.note, true).trim().slice(0, 1000) : ''
+    if (note) lines.push(note)
+    const m = typeof s.image === 'string' ? /^data:image\/jpeg;base64,([A-Za-z0-9+/=\s]+)$/.exec(s.image) : null
+    if (m && pictures < 6) {
+      const data = Buffer.from(m[1], 'base64')
+      // A JPEG starts with FF D8 FF; anything else is dropped, never kept.
+      if (data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff && data.length <= 3_000_000) {
+        const saved = await saveImage(gwDir, n.id, 'image/jpeg', data)
+        lines.push(saved.markdown.replace('![]', `![Step ${num}]`))
+        pictures++
+      }
+    }
+    lines.push('')
+  }
+  const general = typeof b.note === 'string' ? cleanText(b.note, true).trim().slice(0, 2000) : ''
+  if (general) lines.push(general, '')
+  if (worked.length && !b.works) lines.push(`Steps that work: ${[...new Set(worked)].sort((x, y) => x - y).join(', ')}.`)
+  const note = lines.join('\n').trim()
+  const fresh = await store.get(n.id)
+  return isFeedback(fresh) ? settle(store, fresh, b.works, note, where) : testedInMap(store, fresh.id, { works: b.works, note }, where)
 }

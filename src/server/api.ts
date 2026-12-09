@@ -18,14 +18,14 @@ import { listShots, readShot } from '../store/shots.js'
 import { changeOwnEntry, EntryRefused, removeOwnEntry } from '../store/threads.js'
 import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../store/local.js'
 import { listProof, openProof } from '../store/proof.js'
-import { applyMeeting, listMeetings } from '../store/meetings.js'
+import { applyMeeting, listMeetings, readTranscript } from '../store/meetings.js'
 import { addAudio, addLog, currentMeeting, meetingInfo, setTranscriberModel, startMeeting, stopMeeting, transcribe, transcriber } from './meeting.js'
 import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
 import { docOnDisk, listDocs, readDoc } from './docs.js'
 import { PERSONA_CHOICES, PERSONA_LISTS, PERSONA_SECTIONS, type NodeInput, type PersonaInSegment } from '../shared/types.js'
 import { broadcast, noteTab, subscribe, type NodeSync } from './events.js'
-import { readWaiting, setPersonalInfo, setWaiting } from '../store/waiting.js'
+import { readDiscuss, readWaiting, setAnswerBy, setDiscuss, setPersonalInfo, setWaiting } from '../store/waiting.js'
 import type { Pairings } from './pairing.js'
 import type { Sites } from './sites.js'
 import type { Tailnet } from './tailnet.js'
@@ -142,6 +142,25 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       const change = await ctx.store.markSeen(decodeURIComponent(seenMatch[1]))
       if (change.upserted.length) await ctx.nodes.sync()
       return send(res, 200, { seen: change.upserted.length > 0 })
+    }
+
+    // Who typed an answer, when a group answered together (n_j9etd3).
+    const byMatch = url.pathname.match(/^\/api\/threads\/((?:n|p|pe|sg|f)_[A-Za-z0-9_-]{1,60})\/(\d{9,13}-[a-z0-9]{2})\/by$/)
+    if (byMatch && method === 'POST') {
+      const [, owner, run] = byMatch
+      const input = (await readBody(req)) as { by?: unknown }
+      if (input.by !== null && (typeof input.by !== 'string' || input.by.length > 60)) throw new BadInput('by must be a name, or null')
+      const kind = await threadOwner(ctx, owner)
+      if (!kind) throw new NotFound(owner)
+      try {
+        const out = await setAnswerBy(ctx.gwDir, owner, run, input.by as string | null)
+        if (kind === 'node') await ctx.nodes.sync()
+        broadcast({ type: 'file:change', path: 'waiting/' })
+        return send(res, 200, out)
+      } catch (err) {
+        if (err instanceof EntryRefused) return send(res, 409, { error: err.message })
+        throw err
+      }
     }
 
     // The person's own answer in a thread: taken back just after (undo), or changed later.
@@ -451,15 +470,22 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     }
     // What was said in a meeting, waiting to be picked (n_izim2g): on this machine only, written by the agent's /meeting.
     if (url.pathname === '/api/meetings' && method === 'GET') return send(res, 200, await listMeetings(ctx.gwDir))
+    const transcriptMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/transcript$/)
+    if (transcriptMatch && method === 'GET') return send(res, 200, await readTranscript(ctx.gwDir, transcriptMatch[1]))
     const meetingMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/apply$/)
     if (meetingMatch && method === 'POST') {
-      const b = (await readBody(req)) as { add?: unknown; drop?: unknown }
+      const b = (await readBody(req)) as { add?: unknown; drop?: unknown; reopen?: unknown }
+      const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
       const add = Array.isArray(b.add)
-        ? b.add.slice(0, 200).flatMap((x) => (x && typeof x === 'object' && typeof (x as { id?: unknown }).id === 'string' ? [{ id: (x as { id: string }).id, title: (x as { title?: unknown }).title as string | undefined, text: (x as { text?: unknown }).text as string | undefined }] : []))
+        ? b.add.slice(0, 200).flatMap((x) => {
+            if (!x || typeof x !== 'object' || typeof (x as { id?: unknown }).id !== 'string') return []
+            const o = x as Record<string, unknown>
+            return [{ id: o.id as string, title: str(o.title), text: str(o.text), as: str(o.as) }]
+          })
         : []
-      const drop = Array.isArray(b.drop) ? b.drop.filter((x): x is string => typeof x === 'string').slice(0, 200) : []
+      const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 200) : [])
       const me = await gitUser(ctx.gwDir)
-      const meeting = await applyMeeting(ctx.gwDir, ctx.store, meetingMatch[1], { add, drop }, me ?? undefined)
+      const meeting = await applyMeeting(ctx.gwDir, ctx.store, meetingMatch[1], { add, drop: ids(b.drop), reopen: ids(b.reopen) }, me ?? undefined)
       await ctx.nodes.sync()
       return send(res, 200, meeting)
     }
@@ -652,6 +678,21 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       const out = await setWaiting(ctx.gwDir, { on, question: input.question, for: input.for as string | null | undefined, clear: input.clear === true })
       // Names kept on this Mac change no file in the map: other tabs are told here.
       broadcast({ type: 'file:change', path: 'waiting/' })
+      return send(res, 200, out)
+    }
+    // Questions marked For a discussion (n_j9etd3).
+    if (url.pathname === '/api/discuss' && method === 'GET') return send(res, 200, await readDiscuss(ctx.gwDir))
+    if (url.pathname === '/api/discuss' && method === 'POST') {
+      const input = (await readBody(req)) as { on?: unknown; question?: unknown; clear?: unknown }
+      if (typeof input.on !== 'string' || !/^(?:n|p|pe)_[A-Za-z0-9_]{1,60}$/.test(input.on)) throw new BadInput('on must be the id of a thought, a screen or a persona')
+      if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > 5000) throw new BadInput('question must be the question asked')
+      const on = input.on
+      const known = (await ctx.store.get(on).then(() => true, () => false)) ||
+        (await listScreens(ctx.gwDir)).some((s) => s.id === on) ||
+        (await listPersonas(ctx.gwDir)).some((p) => p.id === on)
+      if (!known) throw new NotFound(on)
+      const out = await setDiscuss(ctx.gwDir, { on, question: input.question, clear: input.clear === true })
+      broadcast({ type: 'file:change', path: 'discuss/' })
       return send(res, 200, out)
     }
     if (url.pathname === '/api/waiting/personal-info' && method === 'POST') {

@@ -37,6 +37,8 @@ export interface Waiting {
   question: string
   since: string
   for?: string
+  /** Not understood in a meeting: the agent should ask it again in plainer words (n_izim2g). */
+  reask?: boolean
 }
 
 /** Whether the map may hold people's names: yes, no, or not said yet (null, and names stay on this Mac). */

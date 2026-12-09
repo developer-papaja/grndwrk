@@ -18,6 +18,9 @@ import { mkdir as mkdirPlain, readdir as readdirPlain, rm as rmPlain, writeFile 
 import { basename, dirname, join } from 'node:path'
 import { commentRequest, type CommentsCtx } from '../server/comments.js'
 import { feedbackStatus } from '../server/feedback.js'
+import { listScreens } from '../store/screens.js'
+import { listPersonas } from '../store/personas.js'
+import { screensForPhone } from '../shared/screen-context.js'
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from '../store/fs.js'
 import { keepOutOfGit } from '../store/gitignore.js'
 import { BadInput } from '../store/nodes.js'
@@ -596,10 +599,13 @@ export class StoreSync {
       if (typeof c !== 'string' || !COMMENTER.test(c) || typeof n.extra?.key !== 'string') continue
       by.set(c, [...(by.get(c) ?? []), { id: n.id, key: String(n.extra.key) }])
     }
+    const [allScreens, personas] = by.size ? await Promise.all([listScreens(this.ctx.gwDir), listPersonas(this.ctx.gwDir)]) : [[], []]
+    const phoneScreens = screensForPhone(allScreens, personas)
     for (const [commenter, own] of by) {
       const keys = new Map(own.map((o) => [o.id, o.key]))
       const status = await feedbackStatus(this.ctx.store, { comments: own })
-      const bytes = Buffer.from(`${JSON.stringify({ comments: status.map((s) => ({ ...s, key: keys.get(s.id) })) })}\n`)
+      // The screens too, for the long-press menu away from the Mac (screensForPhone).
+      const bytes = Buffer.from(`${JSON.stringify({ comments: status.map((s) => ({ ...s, key: keys.get(s.id) })), screens: phoneScreens })}\n`)
       const hash = hashOf(bytes)
       if (this.statusSent.get(commenter) === hash) continue
       const path = `status/${commenter}.json`

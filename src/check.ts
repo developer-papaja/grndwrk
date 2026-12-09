@@ -1,4 +1,5 @@
 import { join, relative } from 'node:path'
+import { handsOverTest } from './shared/thread.js'
 import { readdir, readFile } from './store/fs.js'
 import { readMatter } from './store/matter.js'
 import { entryFileTime } from './store/threads.js'
@@ -72,7 +73,8 @@ export async function checkMap(gwDir: string): Promise<Finding[]> {
       const who = String(m?.data.who ?? '').trim().toLowerCase()
       if (who === 'claude-asks') open++
       else if (who === 'you') open = 0
-      else if (who === 'claude' && open) {
+      // Steps to test what was built close nothing, so they hide nothing either.
+      else if (who === 'claude' && open && !handsOverTest(m?.content ?? '')) {
         findings.push({ file: rel(join(gwDir, 'threads', owner, file)), kind: 'question', message: `A plain claude entry right after ${open} open question${open > 1 ? 's' : ''} closes ${open > 1 ? 'them' : 'it'}. If ${open > 1 ? 'they are' : 'it is'} still open, make this entry claude-asks or put it in the question.` })
         open = 0
       }

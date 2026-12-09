@@ -52,28 +52,30 @@ export class NodeStore {
     } catch {
       return { nodes: [], own: new Map(), bodies: new Map() }
     }
-    const nodes: GNode[] = []
     // The body each card's own file holds, without the entries kept in files of their own.
     const bodies = new Map<string, string>()
-    for (const file of files) {
-      if (!file.endsWith('.md')) continue
+    // Every card and its thread read at once, not one after another: a map of a few hundred
+    // files took seconds in a row. Each read still goes through the link checks in fs.ts.
+    const read = async (file: string): Promise<GNode | null> => {
       const id = file.slice(0, -3)
-      if (!isValidId(id)) continue
       try {
         const path = join(this.dir, file)
-        const node = parseNode(id, await readFile(path, 'utf8'))
-        node.modified = (await stat(path)).mtime.toISOString()
+        const [text, info, entries] = await Promise.all([readFile(path, 'utf8'), stat(path), readEntryFiles(this.gwDir, id)])
+        const node = parseNode(id, text)
+        node.modified = info.mtime.toISOString()
         if (!node.error) {
           bodies.set(id, node.body)
-          node.body = withEntries(node.body, await readEntryFiles(this.gwDir, id))
+          node.body = withEntries(node.body, entries)
         }
-        nodes.push(node)
+        return node
       } catch (err) {
         // A link (from a pull request) shows as unreadable, with why, never followed and never hidden.
-        if (err instanceof LinkRefused) nodes.push({ ...parseNode(id, ''), error: err.message })
+        if (err instanceof LinkRefused) return { ...parseNode(id, ''), error: err.message }
         // Otherwise deleted between readdir and readFile.
+        return null
       }
     }
+    const nodes = (await Promise.all(files.filter((f) => f.endsWith('.md') && isValidId(f.slice(0, -3))).map(read))).filter((n): n is GNode => n !== null)
     const own = new Map(nodes.map((n) => [n.id, [...n.links]]))
     return { nodes: mergeLinks(nodes), own, bodies }
   }

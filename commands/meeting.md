@@ -1,7 +1,7 @@
 ---
 description: Turn what was said in a meeting into proposals for the grndwrk map, which the person picks from in the Inbox
 ---
-Read the transcript of a meeting and propose what should go into this project's grndwrk map: comments on the screens that were talked about, answers to questions that are open in the map, new thoughts and decisions. You write proposals only. The person picks what goes into the map, in the Inbox under "From the meeting", and changes the words where they want; nothing you propose is written as theirs before that.
+Read the transcript of a meeting and propose what should go into this project's grndwrk map: comments on the screens that were talked about, answers to questions that are open in the map, new thoughts and decisions. You write proposals only. The person reviews them in the map (the Inbox shows the meeting in one line with Review), picks what goes in, changes the words and what each does to its question; nothing you propose is written as theirs before that.
 
 `$ARGUMENTS` is the transcript: a path to a file (a text or Markdown transcript, a subtitle file from a recording) or the text itself, pasted. A meeting grndwrk recorded itself names its folder instead: `.grndwrk/meetings/<id>/` with `transcript.md` (and `log.jsonl`, what was on screen when). Without an argument, ask for one.
 
@@ -11,7 +11,7 @@ Read the transcript of a meeting and propose what should go into this project's 
 
 ## Read
 
-1. The transcript. Note when each part was said (`12:40`, or the time a subtitle gives), and, when the meeting has a `log.jsonl`, what was on screen then (a screen, a path, a thought or a question that was open).
+1. The transcript. Note when each part was said (`12:40`, or the time a subtitle gives), and, when the meeting has a `log.jsonl`, what was on screen then (a screen, a path, a thought or a question that was open). When the people went through questions together, the transcript says `Question on <about> (<id>) [<key>]: "<question>"` each time one came up, and `Marked: Talked about: ...` when they talked it over without typing an answer: what was said until the next line is first of all about that question on that id (quote its first line as written in the map): an `answer` when it clearly settles it, `unclear` when they did not understand it, otherwise a `note`. A question they answered there and then is no longer open; skip it.
 2. The map: `.grndwrk/project.md`, `screens/` (their titles, `code:` routes and `seen_as` names, to know which screen a part is about), `features/`, `nodes/` and the open questions in their threads (a `claude-asks` entry that no `you` entry quoting it has answered yet), and `.grndwrk/CLAUDE.md` for the map's rules.
 
 ## Propose
@@ -19,7 +19,9 @@ Read the transcript of a meeting and propose what should go into this project's 
 One item for each thing worth keeping. Fewer, clear items beat many small ones; skip small talk and what was only repeated. Skip what the map already holds (a thought, a decision or an answer that says the same): name it in your report instead. Propose only what is new or changes something, and then name the thought it adds to in `text` (`Adds to n_abc123.`).
 
 - **comment**: something said about a screen (what is wrong, unclear or should change there). Give `screen` (its `p_` id) and, when clear, `feature` (as that screen lists it, or a feature across screens by its name).
-- **answer**: something said that answers a question open in the map. Give `on` (the thought's, screen's or feature's id) and `question` (the question's first line, exactly as it is written there). Only when it really answers it; a half answer is a `thought` that says what is still open.
+- **answer**: something said that settles a question open in the map. Give `on` (the thought's, screen's or feature's id) and `question` (the question's first line, exactly as it is written there). Adding it closes the question. Only when it really settles it.
+- **note**: something said about an open question that does not settle it (a half answer, a wish that comes with it, a worry), or something said about a thought already in the map. Give `on`, and `question` when it is about one; `text` says what was said and, for a question, what is still open. Adding it keeps the question open.
+- **unclear**: the people did not understand an open question. Give `on` and `question`; `text` says what was unclear, in a sentence. Never write this as an answer: adding it keeps the question open and marks it for you to ask again in plainer words.
 - **decision**: something the people in the meeting decided (a choice made, something ruled out). The person still confirms it by picking it.
 - **thought**: anything else worth keeping: an idea, a worry, a new question.
 
@@ -46,7 +48,7 @@ Item ids are `p1`, `p2` and on, unique in the file. Write only inside `.grndwrk/
 
 ## Report back
 
-Say how many proposals you wrote, of which kind, and that they wait in the map's Inbox under "From the meeting", where the person ticks what should go in, changes a title, or adds all or nothing. Name anything in the transcript you left out on purpose and why (unclear, already in the map, a name).
+Say how many proposals you wrote, of which kind, and that the meeting waits in the map's Inbox with Review, where the person goes through them one line each, ticks what should go in, changes the words or what an item does to its question (Settles it, Adds a note, Ask again), and adds them. Name anything in the transcript you left out on purpose and why (unclear, already in the map, a name).
 
 Write plainly and directly. Do not use the dash characters "–" or "—".
 

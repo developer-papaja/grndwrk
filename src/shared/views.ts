@@ -31,7 +31,7 @@ export interface ViewFilters {
   /** 0 for any level, else 1 to 5. */
   level: number
   who: string
-  /** '' every question, 'general' those waiting for anyone, '@<name>' one person's. */
+  /** '' every question, 'general' those waiting for anyone, '@<name>' one person's, 'discuss' those marked For a discussion. */
   waiting: string
   new: boolean
 }
@@ -65,7 +65,7 @@ export function cleanFilters(input: unknown): ViewFilters {
   const f = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
   const status = f.status === 'all' || (PROGRESS as unknown[]).includes(f.status) ? (f.status as string) : ''
   const level = typeof f.level === 'number' && Number.isInteger(f.level) && f.level >= 1 && f.level <= 5 ? f.level : 0
-  const waiting = f.waiting === 'general' ? 'general' : typeof f.waiting === 'string' && f.waiting.startsWith('@') ? `@${oneLine(f.waiting.slice(1), 120)}` : ''
+  const waiting = f.waiting === 'general' || f.waiting === 'discuss' ? f.waiting : typeof f.waiting === 'string' && f.waiting.startsWith('@') ? `@${oneLine(f.waiting.slice(1), 120)}` : ''
   return {
     status,
     type: (NODE_TYPES as readonly unknown[]).includes(f.type) ? (f.type as string) : '',

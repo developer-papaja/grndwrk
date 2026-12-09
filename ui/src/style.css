@@ -200,12 +200,11 @@ select.field option {
 }
 /* Node ids in a thread or a test step: click to open the thought. */
 .node-link {
-  @apply rounded font-mono text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent;
+  @apply rounded text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent;
 }
-/* Node ids in a document: click to open the thought. */
+/* A thought named in a text: its title as a link (the id on hover), read as words, not code. */
 .report .node-link {
-  @apply no-underline;
-  @apply rounded bg-tint/8 px-1 font-mono text-body text-accent hover:bg-accent/15;
+  @apply text-accent underline decoration-accent/30 underline-offset-2 hover:decoration-accent;
 }
 
 /* Documents: a heading a check found something about, and what it found, set as text under it. */

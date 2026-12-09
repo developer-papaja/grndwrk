@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from './fs.js'
 import { readProject, writeFields } from './project.js'
 import { today } from './frontmatter.js'
 import { stateDir } from '../root.js'
+import { byName, entriesWithBy, setEntryBy } from './threads.js'
 import { cleanName, personalInfo, questionLine, waitingKey, type PersonalInfo, type Waiting } from '../shared/waiting.js'
 
 /**
@@ -26,6 +27,8 @@ export function waitingFile(): string {
 interface Local {
   people: string[]
   for: Record<string, string>
+  /** Who typed an answer, by `<owner>/<run>`, when the map may not hold names (n_j9etd3). */
+  by?: Record<string, string>
 }
 type LocalFile = Record<string, Local>
 
@@ -36,8 +39,10 @@ async function readLocalFile(file: string): Promise<LocalFile> {
     const out: LocalFile = {}
     for (const [key, v] of Object.entries(data as Record<string, unknown>)) {
       if (!v || typeof v !== 'object') continue
-      const { people, for: names } = v as Record<string, unknown>
+      const { people, for: names, by } = v as Record<string, unknown>
+      const typed = Object.entries(by && typeof by === 'object' ? by : {}).filter(([k, n]) => /^[A-Za-z0-9_-]{1,64}\/\d{9,13}-[a-z0-9]{2}$/.test(k) && byName(n)).map(([k, n]) => [k, byName(n)!])
       out[key] = {
+        ...(typed.length ? { by: Object.fromEntries(typed) } : {}),
         people: Array.isArray(people) ? people.filter((p): p is string => typeof p === 'string').map(cleanName).filter(Boolean) : [],
         for: Object.fromEntries(Object.entries(names && typeof names === 'object' ? names : {}).filter(([, n]) => typeof n === 'string' && cleanName(n)).map(([k, n]) => [k, cleanName(n as string)])),
       }
@@ -57,7 +62,8 @@ async function writeLocal(gwDir: string, file: string, local: Local): Promise<vo
   // Nothing to change, nothing written: a project that never named anyone leaves no trace here.
   const before = JSON.stringify(all[resolve(gwDir)] ?? { people: [], for: {} })
   if (before === JSON.stringify(local)) return
-  if (!local.people.length && !Object.keys(local.for).length) delete all[resolve(gwDir)]
+  if (local.by && !Object.keys(local.by).length) delete local.by
+  if (!local.people.length && !Object.keys(local.for).length && !local.by) delete all[resolve(gwDir)]
   else all[resolve(gwDir)] = local
   await fsp.mkdir(join(file, '..'), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
@@ -79,6 +85,7 @@ async function readMarks(gwDir: string): Promise<Waiting[]> {
       const w: Waiting = { key: f.slice(0, -'.json'.length), on, question: String(data.question ?? ''), since: String(data.since ?? '') }
       const name = typeof data.for === 'string' ? cleanName(data.for) : ''
       if (name) w.for = name
+      if (data.reask === true) w.reask = true
       out.push(w)
     } catch {
       // Unreadable or removed while reading: left out.
@@ -89,7 +96,7 @@ async function readMarks(gwDir: string): Promise<Waiting[]> {
 
 async function writeMark(gwDir: string, w: Waiting): Promise<void> {
   const path = join(folder(gwDir), `${w.key}.json`)
-  const text = JSON.stringify({ on: w.on, question: w.question, since: w.since, ...(w.for ? { for: w.for } : {}) }, null, 2) + '\n'
+  const text = JSON.stringify({ on: w.on, question: w.question, since: w.since, ...(w.for ? { for: w.for } : {}), ...(w.reask ? { reask: true } : {}) }, null, 2) + '\n'
   // Only when what it says changed.
   if ((await readFile(path, 'utf8').catch(() => '')) === text) return
   await mkdir(folder(gwDir), { recursive: true })
@@ -108,6 +115,8 @@ export interface WaitingState {
   /** The names to pick from: the map's and this Mac's. */
   people: string[]
   items: Waiting[]
+  /** Who typed answers, by `<owner>/<run>`: the names kept on this Mac (the map's own are on the entries). */
+  by: Record<string, string>
 }
 
 /** Every question waiting for someone, with the name from the map or, failing that, from this Mac. */
@@ -118,7 +127,7 @@ export async function readWaiting(gwDir: string, file = waitingFile()): Promise<
   let people = projectPeople(data)
   for (const p of local.people) people = addName(people, p)
   for (const w of items) if (w.for) people = addName(people, w.for)
-  return { personal_info: personalInfo(data), people, items }
+  return { personal_info: personalInfo(data), people, items, by: local.by ?? {} }
 }
 
 /**
@@ -175,6 +184,11 @@ export async function setPersonalInfo(gwDir: string, value: 'yes' | 'no', file =
       await writeMark(gwDir, rest)
     }
     for (const p of projectPeople(data)) local.people = addName(local.people, p)
+    // Who typed answers: out of the entry files, onto this Mac.
+    for (const e of await entriesWithBy(gwDir)) {
+      local.by = { ...(local.by ?? {}), [`${e.owner}/${e.run}`]: e.by }
+      await setEntryBy(gwDir, e.owner, e.run, null)
+    }
     await writeFields(gwDir, { personal_info: 'no', people: '' })
     await writeLocal(gwDir, file, local)
   } else {
@@ -185,8 +199,99 @@ export async function setPersonalInfo(gwDir: string, value: 'yes' | 'no', file =
       if (!w.for && name) await writeMark(gwDir, { ...w, for: name })
     }
     for (const p of local.people) people = addName(people, p)
+    // Who typed answers: from this Mac into the entry files.
+    for (const [k, name] of Object.entries(local.by ?? {})) {
+      const [owner, run] = k.split('/')
+      await setEntryBy(gwDir, owner, run, name).catch(() => {})
+    }
     await writeFields(gwDir, { personal_info: 'yes', ...(people.length ? { people: people } : {}) })
     await writeLocal(gwDir, file, { people: [], for: {} })
   }
   return readWaiting(gwDir, file)
+}
+
+/**
+ * Questions marked "For a discussion" (n_j9etd3): they need a talk, not one
+ * person's answer. One file each in `.grndwrk/discuss/`, named like a waiting
+ * mark (`<owner>-<key>.json`, `{ on, question, since }`), never with a name,
+ * and the question's entry is never rewritten. Answering the question takes
+ * the mark away.
+ */
+const discussFolder = (gwDir: string) => join(gwDir, 'discuss')
+
+export interface Discuss { key: string; on: string; question: string; since: string }
+
+export async function readDiscuss(gwDir: string): Promise<Discuss[]> {
+  const files = (await readdir(discussFolder(gwDir)).catch(() => [] as string[])).filter((f) => FILE.test(f)).sort()
+  const out: Discuss[] = []
+  for (const f of files) {
+    try {
+      const data = JSON.parse(await readFile(join(discussFolder(gwDir), f), 'utf8'))
+      if (!data || typeof data !== 'object') continue
+      out.push({ key: f.slice(0, -'.json'.length), on: FILE.exec(f)![1], question: String(data.question ?? ''), since: String(data.since ?? '') })
+    } catch {
+      // Unreadable or removed while reading: left out.
+    }
+  }
+  return out
+}
+
+export async function setDiscuss(gwDir: string, input: { on: string; question: string; clear?: boolean }): Promise<Discuss[]> {
+  const key = waitingKey(input.on, input.question)
+  const path = join(discussFolder(gwDir), `${key}.json`)
+  if (input.clear) {
+    await rm(path, { force: true })
+    return readDiscuss(gwDir)
+  }
+  const before = (await readDiscuss(gwDir)).find((d) => d.key === key)
+  const text = JSON.stringify({ on: input.on, question: questionLine(input.question).slice(0, 500), since: before?.since || today() }, null, 2) + '\n'
+  if ((await readFile(path, 'utf8').catch(() => '')) !== text) {
+    await mkdir(discussFolder(gwDir), { recursive: true })
+    const tmp = join(discussFolder(gwDir), `.${key}.tmp`)
+    await writeFile(tmp, text, 'utf8')
+    await rename(tmp, path)
+  }
+  return readDiscuss(gwDir)
+}
+
+/**
+ * Say who typed an answer (n_j9etd3), or that no one is named (null): on the
+ * entry's own file when the map may hold names, otherwise on this Mac only.
+ */
+export async function setAnswerBy(gwDir: string, owner: string, run: string, by: string | null, file = waitingFile()): Promise<WaitingState> {
+  const { data } = await readProject(gwDir)
+  const name = by === null ? '' : (byName(cleanName(by)) ?? '')
+  const local = await readLocal(gwDir, file)
+  const key = `${owner}/${run}`
+  const had = !!local.by?.[key]
+  if (local.by) delete local.by[key]
+  if (personalInfo(data) === 'yes') {
+    await setEntryBy(gwDir, owner, run, name || null)
+    if (name) {
+      const people = projectPeople(data)
+      const next = addName(people, name)
+      if (next.length !== people.length) await writeFields(gwDir, { people: next })
+    }
+    if (had) await writeLocal(gwDir, file, local)
+  } else {
+    // Never in the map: make sure the file holds no name, then keep it here.
+    await setEntryBy(gwDir, owner, run, null)
+    if (name) {
+      local.by = { ...(local.by ?? {}), [key]: name }
+      local.people = addName(local.people, name)
+    }
+    if (name || had) await writeLocal(gwDir, file, local)
+  }
+  return readWaiting(gwDir, file)
+}
+
+/**
+ * A question nobody understood in a meeting (n_izim2g): it stays open and
+ * waits for the agent to ask it again in plainer words. The mark lives with
+ * the waiting marks; a question asked again in other words no longer matches it.
+ */
+export async function setReask(gwDir: string, on: string, question: string): Promise<void> {
+  const key = waitingKey(on, question)
+  const before = (await readMarks(gwDir)).find((w) => w.key === key)
+  await writeMark(gwDir, { key, on, question: questionLine(question).slice(0, 500), since: before?.since || today(), ...(before?.for ? { for: before.for } : {}), reask: true })
 }

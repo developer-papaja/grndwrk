@@ -29,7 +29,7 @@ import { createPersona as saveNewPersona, deletePersona as dropPersona, listPers
 import { createSegment as saveNewSegment, deleteSegment as dropSegment, listSegments, updateSegment as saveSegment } from '../../src/store/segments'
 import { createFeature as saveNewFeature, deleteFeature as dropFeature, listFeatures, updateFeature as saveFeature, type FeatureEdit } from '../../src/store/features'
 import { changeOwnEntry, removeOwnEntry } from '../../src/store/threads'
-import { readWaiting, setPersonalInfo, setWaiting } from '../../src/store/waiting'
+import { readDiscuss, readWaiting, setAnswerBy, setDiscuss, setPersonalInfo, setWaiting } from '../../src/store/waiting'
 import { today } from '../../src/store/frontmatter'
 import { createView as saveNewView, deleteView as dropView, listViews, updateView as saveView } from '../../src/store/views'
 import type { ViewSettings } from '../../src/shared/views'
@@ -735,11 +735,13 @@ export const placeShot = async (_file: string, _screen: string): Promise<Screen[
   throw new Error(ON_MAC)
 }
 export type ProofSetting = 'video' | 'pictures' | 'both' | 'none'
-export interface ProofFile { name: string; kind: 'video' | 'picture'; step: number | null; at: number; size: number }
+export interface ProofFile { name: string; kind: 'video' | 'picture' | 'result'; step: number | null; at: number; size: number; checking?: string; seen?: string; ok?: boolean }
 export const fetchRuntime = async () => ({ app: null as string | null, proxied: false, proof: null as ProofSetting | null })
 // A meeting's transcript and proposals stay on the Mac that made them: a store's page has none.
-export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string }
-export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean }
+export type MeetingOutcome = 'answer' | 'note' | 'unclear' | 'thought'
+export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer' | 'note' | 'unclear'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string; outcome?: MeetingOutcome | 'decision' | 'comment'; problem?: string }
+export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen' }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; problems?: { id: string; why: string }[] }
 export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string }
 export interface Transcriber { command: boolean; model: string | null }
 // Meetings are recorded and transcribed on a Mac, never through a store's page.
@@ -754,6 +756,7 @@ export const logMeeting = async (_id: string, _events: Record<string, unknown>[]
 export const saveTranscriberModel = (_model: string): Promise<Transcriber> => onMac()
 export const sendMeetingAudio = (_id: string, _piece: Blob): Promise<void> => onMac()
 export const fetchMeetings = async () => [] as Meeting[]
+export const fetchTranscript = async (_id: string) => [] as TranscriptLine[]
 export const applyMeeting = async (_id: string, _pick: unknown): Promise<Meeting> => {
   throw new Error('Meetings are kept on each Mac, not in the store')
 }
@@ -841,12 +844,24 @@ export const deleteNode = (id: string) =>
 
 // Questions waiting for someone's answer. Names the map may not hold stay in this tab only.
 const LOCAL_NAMES = '/local/waiting.json'
-export interface WaitingState { personal_info: 'yes' | 'no' | null; people: string[]; items: { key: string; on: string; question: string; since: string; for?: string }[] }
+export interface WaitingState { personal_info: 'yes' | 'no' | null; people: string[]; items: { key: string; on: string; question: string; since: string; for?: string; reask?: boolean }[]; by?: Record<string, string> }
 export const fetchWaiting = () => look(() => readWaiting(ROOT, LOCAL_NAMES)) as Promise<WaitingState>
 export const saveWaiting = (input: { on: string; question: string; for?: string | null; clear?: boolean }) =>
   change(async () => {
     if (!/^(?:n|p|pe)_[A-Za-z0-9_]{1,60}$/.test(input.on)) throw new Error('A question waits on a thought, a screen or a persona')
     return (await setWaiting(ROOT, input, LOCAL_NAMES)) as WaitingState
+  })
+export const saveAnswerBy = (owner: string, run: string, by: string | null) =>
+  change(async () => {
+    if (!/^(?:n|p|pe|sg|f)_[A-Za-z0-9_-]{1,60}$/.test(owner) || !/^\d{9,13}-[a-z0-9]{2}$/.test(run)) throw new Error('Not an answer in this map')
+    return (await setAnswerBy(ROOT, owner, run, by, LOCAL_NAMES)) as WaitingState
+  })
+export interface Discuss { key: string; on: string; question: string; since: string }
+export const fetchDiscuss = () => look(() => readDiscuss(ROOT)) as Promise<Discuss[]>
+export const saveDiscuss = (input: { on: string; question: string; clear?: boolean }) =>
+  change(async () => {
+    if (!/^(?:n|p|pe)_[A-Za-z0-9_]{1,60}$/.test(input.on)) throw new Error('A question is on a thought, a screen or a persona')
+    return (await setDiscuss(ROOT, input)) as Discuss[]
   })
 export const savePersonalInfo = (value: 'yes' | 'no') => change(async () => (await setPersonalInfo(ROOT, value, LOCAL_NAMES)) as WaitingState)
 

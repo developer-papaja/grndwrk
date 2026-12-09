@@ -111,14 +111,16 @@ export const fetchShots = () => request<Shot[]>('GET', '/api/shots').catch(() =>
 /** Put a picture on a screen, taking it off any other; an empty screen only takes it off. */
 export const placeShot = (file: string, screen: string) => request<Screen[]>('POST', '/api/shots/place', { file, screen })
 export type ProofSetting = 'video' | 'pictures' | 'both' | 'none'
-export interface ProofFile { name: string; kind: 'video' | 'picture'; step: number | null; at: number; size: number }
+export interface ProofFile { name: string; kind: 'video' | 'picture' | 'result'; step: number | null; at: number; size: number; checking?: string; seen?: string; ok?: boolean }
 export const fetchRuntime = () => request<{ app: string | null; proxied: boolean; proof?: ProofSetting | null }>('GET', '/api/runtime').catch(() => ({ app: null, proxied: false, proof: null }))
 // What the agent recorded of its own test runs, on this Mac only (n_1mp8q0).
 export const fetchProof = (id: string) => request<ProofFile[]>('GET', `/api/proof/${encodeURIComponent(id)}`).catch(() => [] as ProofFile[])
 export const saveProofSetting = (proof: ProofSetting) => request<{ proof: ProofSetting }>('PATCH', '/api/local', { proof })
 // What was said in a meeting, waiting to be picked (n_izim2g); on this Mac only.
-export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string }
-export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean }
+export type MeetingOutcome = 'answer' | 'note' | 'unclear' | 'thought'
+export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer' | 'note' | 'unclear'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string; outcome?: MeetingOutcome | 'decision' | 'comment'; problem?: string }
+export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen' }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; problems?: { id: string; why: string }[] }
 export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string }
 export interface Transcriber { command: boolean; model: string | null }
 // Recording a meeting on this Mac (n_izim2g step 2).
@@ -134,7 +136,8 @@ export async function sendMeetingAudio(id: string, piece: Blob): Promise<void> {
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'The sound was not kept')
 }
 export const fetchMeetings = () => request<Meeting[]>('GET', '/api/meetings').catch(() => [] as Meeting[])
-export const applyMeeting = (id: string, pick: { add: { id: string; title?: string; text?: string }[]; drop: string[] }) => request<Meeting>('POST', `/api/meetings/${encodeURIComponent(id)}/apply`, pick)
+export const applyMeeting = (id: string, pick: { add: { id: string; title?: string; text?: string; as?: MeetingOutcome }[]; drop: string[]; reopen?: string[] }) => request<Meeting>('POST', `/api/meetings/${encodeURIComponent(id)}/apply`, pick)
+export const fetchTranscript = (id: string) => request<TranscriptLine[]>('GET', `/api/meetings/${encodeURIComponent(id)}/transcript`).catch(() => [] as TranscriptLine[])
 export const fetchPairRequests = () => request<PairRequest[]>('GET', '/api/pair').catch(() => [] as PairRequest[])
 export const answerPairRequest = (id: string, allow: boolean) => request<{ ok: true }>('POST', `/api/pair/${encodeURIComponent(id)}`, { allow })
 export interface AllowedSite { origin: string; kept: boolean }
@@ -191,9 +194,13 @@ export function subscribe(handlers: {
 }
 
 // Questions waiting for someone's answer (src/store/waiting.ts).
-export interface WaitingState { personal_info: 'yes' | 'no' | null; people: string[]; items: { key: string; on: string; question: string; since: string; for?: string }[] }
+export interface WaitingState { personal_info: 'yes' | 'no' | null; people: string[]; items: { key: string; on: string; question: string; since: string; for?: string; reask?: boolean }[]; by?: Record<string, string> }
 export const fetchWaiting = () => request<WaitingState>('GET', '/api/waiting')
 export const saveWaiting = (input: { on: string; question: string; for?: string | null; clear?: boolean }) => request<WaitingState>('POST', '/api/waiting', input)
+export interface Discuss { key: string; on: string; question: string; since: string }
+export const saveAnswerBy = (owner: string, run: string, by: string | null) => request<WaitingState>('POST', `/api/threads/${owner}/${run}/by`, { by })
+export const fetchDiscuss = () => request<Discuss[]>('GET', '/api/discuss')
+export const saveDiscuss = (input: { on: string; question: string; clear?: boolean }) => request<Discuss[]>('POST', '/api/discuss', input)
 export const savePersonalInfo = (value: 'yes' | 'no') => request<WaitingState>('POST', '/api/waiting/personal-info', { value })
 
 /**

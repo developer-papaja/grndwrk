@@ -198,7 +198,8 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
     return reply(200, { screen: screenContext(path, screens, personas) })
   }
   if (req.method !== 'POST' || !(req.headers['content-type'] ?? '').startsWith('application/json')) return reply(415, { error: 'Send JSON' })
-  const body = JSON.parse((await readAll(req, 20_000)).toString('utf8'))
+  // A test result may carry a picture of each step that did not work: up to 6, about 1.5 MB each.
+  const body = JSON.parse((await readAll(req, name === 'tested' ? 12_000_000 : 20_000)).toString('utf8'))
   if (name === 'meeting-log') {
     const m = product ? await currentMeeting(ctx.gwDir) : null
     if (!m) return reply(404, { error: 'No meeting is recording' })
@@ -206,7 +207,7 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
     return reply(200, { logged: await addLog(ctx.gwDir, m.id, events) })
   }
   if (name === 'tested') {
-    const state = await testedOnWeb(ctx.store, site, body, await listScreens(ctx.gwDir), product)
+    const state = await testedOnWeb(ctx.store, site, body, await listScreens(ctx.gwDir), product, ctx.gwDir)
     if (!state) return reply(404, { error: 'No fix to test by that id' })
     await ctx.nodes.sync()
     return reply(200, { state })

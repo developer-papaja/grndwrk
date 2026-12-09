@@ -90,6 +90,16 @@ function names(entry: string): string[] {
   return out
 }
 
+/**
+ * Every name the app may know a screen by, lowercased, as `knownAs` compares
+ * them: its title, and its code and seen_as names with their file name and
+ * that name without View, Screen, Controller or Page. For a phone that matches
+ * the screen it shows by itself (through the relay or a team's store).
+ */
+export function matchNames(screen: Screen): string[] {
+  return [...new Set([screen.title.trim().toLowerCase(), ...known(screen).flatMap(names)].filter(Boolean))]
+}
+
 function overlaps(a: string[], b: string[]): boolean {
   const left = new Set(a.flatMap(names))
   return b.some((x) => names(x).some((n) => left.has(n)))

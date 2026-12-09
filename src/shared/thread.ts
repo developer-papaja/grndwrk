@@ -51,6 +51,8 @@ export interface Entry {
   afterClaude?: boolean
   /** A Claude entry that took up a changed answer: that answer's run. */
   takesUp?: string
+  /** Who typed this answer, when a group answered together (n_j9etd3). In the file only when the map may hold names. */
+  by?: string
   /** Replaced by a newer answer: shown crossed out, answers nothing. */
   superseded?: boolean
   /** Changed after Claude read it, and not taken up yet. */
@@ -62,7 +64,7 @@ export interface Entry {
  * line as an HTML comment: `**You** · 2026-11-09 <!-- run: 1762...-ab; replaces: ... -->`.
  * Only the map's merged body has it; files keep it in their frontmatter.
  */
-export type EntryMeta = Pick<Entry, 'run' | 'replaces' | 'changed' | 'afterClaude' | 'takesUp'>
+export type EntryMeta = Pick<Entry, 'run' | 'replaces' | 'changed' | 'afterClaude' | 'takesUp' | 'by'>
 
 export function metaComment(m: EntryMeta): string {
   const parts = [
@@ -71,6 +73,7 @@ export function metaComment(m: EntryMeta): string {
     m.changed && `changed: ${m.changed}`,
     m.afterClaude && 'after_claude: true',
     m.takesUp && `takes_up: ${m.takesUp}`,
+    m.by && `by: ${m.by}`,
   ].filter(Boolean)
   return parts.length ? ` <!-- ${parts.join('; ')} -->` : ''
 }
@@ -92,6 +95,7 @@ function readMeta(header: string): { date: string; meta: EntryMeta } {
     else if (key === 'takes_up' && RUN.test(value)) meta.takesUp = value
     else if (key === 'changed' && value) meta.changed = value
     else if (key === 'after_claude') meta.afterClaude = value === 'true'
+    else if (key === 'by' && value && !/[;>]|--/.test(value)) meta.by = value
   }
   return { date: header.slice(0, m.index).trim(), meta }
 }
@@ -176,6 +180,11 @@ export function questions(body: string): Question[] {
   return questionsIn(splitBody(body).entries)
 }
 
+/** An entry that hands work over to be tested: it has `To test:` steps, or marks steps checked. */
+export function handsOverTest(text: string): boolean {
+  return /^\s*(?:\*\*)?(?:To test|Checked)(?:\*\*)?:\s*$/im.test(text)
+}
+
 function questionsIn(entries: Entry[]): Question[] {
   const all: Question[] = []
   entries.forEach((e, i) => {
@@ -185,7 +194,9 @@ function questionsIn(entries: Entry[]): Question[] {
         all.push({ entry: i, index: j, date: e.date, ...q, open: true })
       })
     } else if (e.who === 'claude') {
-      // Claude moved on: what it asked before is no longer waiting.
+      // Claude moved on: what it asked before is no longer waiting. Steps to test what it
+      // built are not moving on: they leave every question open (2026-12-09, n_izim2g).
+      if (handsOverTest(e.text)) return
       for (const q of pending) q.open = false
     } else {
       // An answer the person changed since: the newer one counts.

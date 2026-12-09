@@ -22,6 +22,8 @@ function fitCapture(el: HTMLTextAreaElement) {
     el.style.width = `${Math.min(420, Math.max(260, Math.ceil(text) + 4))}px`
   }
   el.style.height = 'auto'
+  // Hidden (the map opened on another view), it measures nothing: leave its own height, fitted again once shown.
+  if (!el.scrollHeight || !el.offsetParent) return
   el.style.height = `${el.scrollHeight}px`
 }
 
@@ -181,6 +183,7 @@ const handlers = {
     void state.loadReleases()
     void state.loadShared()
     void state.loadWaiting()
+    void state.loadDiscuss()
     void state.loadShots()
     void state.loadRuntime()
     if (state.view === 'docs') void state.loadDocs()
@@ -226,6 +229,7 @@ const handlers = {
       if (id && state.selectedId === id) void state.loadProof(id)
     }
     else if (event.type === 'file:change' && event.path.startsWith('waiting/')) void state.loadWaiting()
+    else if (event.type === 'file:change' && event.path.startsWith('discuss/')) void state.loadDiscuss()
     else if (event.type === 'file:change' && event.path.startsWith('views/')) void state.loadViews()
     else if (event.type === 'file:change' && event.path.startsWith('releases/')) void state.loadReleases()
     // The team map's files, fetched into .grndwrk/shared/: principles, segments.

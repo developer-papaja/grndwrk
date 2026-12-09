@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BadInput, type NodeStore } from '../store/nodes.js'
 import { broadcast, clientCount, holdForTab, tabAround, type NodeSync } from './events.js'
 import type { ServerEvent } from '../shared/types.js'
-import { type CommentFrom, type CommentVia, createFeedback, feedbackStatus, ownComments, parseFeedback, removeFeedback, testedOnDevice } from './feedback.js'
+import { appTests, type CommentFrom, type CommentVia, createFeedback, feedbackStatus, ownComments, parseFeedback, removeFeedback, testedOnApp, testedOnDevice } from './feedback.js'
+import { currentMeeting, phoneAudio, phoneLog, phoneMeeting } from './meeting.js'
 import { saveAppShot, type AppPlatform, type ShotAbout } from '../store/shots.js'
 import { openTarget } from '../opener.js'
 import { listScreens } from '../store/screens.js'
@@ -36,6 +37,12 @@ export interface CommentsCtx {
  * - POST /api/feedback/tested: the person tested a proposed fix on the device: fixed, or back to incoming with a note
  * - POST /api/feedback/screen: the screen the app shows, by its name: its purpose and who it is for, for the long-press menu
  * - POST /api/screenshot: a picture of the screen the app shows, for the sitemap
+ * - POST /api/feedback/tests: everything ready to test, one step at a time, with where each step happens (Wi-Fi and this Mac only)
+ * - POST /api/feedback/tested-steps: the result of testing one of them, step by step, with pictures of steps marked No (Wi-Fi and this Mac only)
+ * - POST /api/feedback/meeting/current: the meeting this Mac records now, so the phone logs into it (Wi-Fi and this Mac only)
+ * - POST /api/feedback/meeting/log: what the phone showed and what was tapped, into that meeting (Wi-Fi and this Mac only)
+ * - POST /api/feedback/meeting: a meeting the phone recorded and transcribed itself (also through the relay)
+ * - POST /api/feedback/meeting/audio: the sound of a phone's meeting, in pieces, for this Mac's Whisper (Wi-Fi and this Mac only)
  * Returns false for anything else.
  */
 export async function handleComments(req: IncomingMessage, res: ServerResponse, ctx: CommentsCtx, read?: Buffer): Promise<boolean> {
@@ -58,11 +65,45 @@ export async function handleComments(req: IncomingMessage, res: ServerResponse, 
   }
 }
 
-export const COMMENT_PATHS = ['/api/feedback', '/api/feedback/status', '/api/feedback/remove', '/api/feedback/tested', '/api/feedback/show', '/api/feedback/screen', '/api/screenshot']
+/** Paths only a phone on this Mac or the Wi-Fi uses: they read the whole map's work, or need an answer at once. */
+export const NEAR_ONLY = ['/api/feedback/tests', '/api/feedback/tested-steps', '/api/feedback/meeting/current', '/api/feedback/meeting/log', '/api/feedback/meeting/audio']
+export const COMMENT_PATHS = ['/api/feedback', '/api/feedback/status', '/api/feedback/remove', '/api/feedback/tested', '/api/feedback/show', '/api/feedback/screen', '/api/screenshot', ...NEAR_ONLY, '/api/feedback/meeting']
 
 /** One request from a device, already read and checked: the same over localhost, `--lan` and the relay. */
 export async function commentRequest(path: string, body: unknown, ctx: CommentsCtx): Promise<{ status: number; body: Record<string, unknown> }> {
   if (path === '/api/feedback/status') return { status: 200, body: { comments: await feedbackStatus(ctx.store, body) } }
+  // Through the relay or a team's store nobody answers at once, and these read the whole map: a phone near the Mac only.
+  if (NEAR_ONLY.includes(path) && (ctx.via === 'relay' || ctx.via === 'store')) return { status: 404, body: { error: 'Only from a phone on this Mac or its Wi-Fi' } }
+  if (path === '/api/feedback/tests') return { status: 200, body: { tests: await appTests(ctx.store, await listScreens(ctx.gwDir)) } }
+  if (path === '/api/feedback/tested-steps') {
+    const platform = (body as { platform?: unknown })?.platform === 'android' ? 'on the Android phone' : 'on the phone'
+    const state = await testedOnApp(ctx.gwDir, ctx.store, body, platform)
+    await ctx.nodes.sync()
+    return { status: 200, body: { state } }
+  }
+  if (path === '/api/feedback/meeting/current') {
+    const m = await currentMeeting(ctx.gwDir)
+    return { status: 200, body: { meeting: m ? { id: m.id, title: m.title, started: m.started } : null } }
+  }
+  if (path === '/api/feedback/meeting/log') return { status: 200, body: { logged: await phoneLog(ctx.gwDir, body) } }
+  if (path === '/api/feedback/meeting') {
+    try {
+      const m = await phoneMeeting(ctx.gwDir, body)
+      broadcast({ type: 'file:change', path: `meetings/${m.id}/` })
+      return { status: 201, body: { id: m.id, state: m.state } }
+    } catch (err) {
+      throw new BadInput((err as Error).message)
+    }
+  }
+  if (path === '/api/feedback/meeting/audio') {
+    try {
+      const out = await phoneAudio(ctx.gwDir, body, () => broadcast({ type: 'file:change', path: 'meetings/' }))
+      broadcast({ type: 'file:change', path: 'meetings/' })
+      return { status: 200, body: out }
+    } catch (err) {
+      throw new BadInput((err as Error).message)
+    }
+  }
   if (path === '/api/feedback/screen') {
     // Reads the map only. Names come from the app: short strings, nothing more.
     const b = (body ?? {}) as { screen?: unknown; component?: unknown }

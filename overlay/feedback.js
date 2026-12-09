@@ -252,6 +252,7 @@
           <div class="t-step"></div>
           <div class="t-place muted"></div>
           <textarea class="t-step-note" style="display:none" placeholder="What is wrong in this step?"></textarea>
+          <label class="t-step-pic muted" style="display:none"><input type="checkbox" checked> Add a picture of the page</label>
           <div class="row t-step-row"><button class="b t-skip" title="Leave this step unmarked">Skip</button><span class="grow"></span><button class="b no t-sno">No</button><button class="b ok t-sok">Works</button></div>
         </div>
         <div class="t-end text" style="display:none"></div>
@@ -1260,6 +1261,14 @@
   // and testing again later carries on where it stopped.
   let run = null
   const RUN = (t) => `grndwrk.run:${t.id}:${t.round || ''}`
+  // Pictures of steps marked No, by run and step: in memory, and in the browser while it has room.
+  const stepPics = {}
+  let prefilled = ''
+  function stepPic(t, i) {
+    const k = `${RUN(t)}:${i}`
+    if (stepPics[k]) return stepPics[k]
+    try { return localStorage.getItem(`${RUN(t)}:pic:${i}`) || '' } catch { return '' }
+  }
   function saveRun() {
     if (!current || !run) return
     try { localStorage.setItem(RUN(current), JSON.stringify(run)) } catch {}
@@ -1305,6 +1314,7 @@
     $('.t-end').style.display = end ? 'block' : 'none'
     lastRow.style.display = end ? '' : 'none'
     $('.t-step-note').style.display = 'none'
+    $('.t-step-pic').style.display = 'none'
     marked = null
     if (end) {
       const bad = run.marks.filter((m) => m === 'bad').length
@@ -1315,6 +1325,7 @@
       note.value = steps.map((s, j) => (run.marks[j] === 'bad' ? `Step ${j + 1} (${s.length > 60 ? s.slice(0, 57) + '...' : s}): ${run.notes[j] || 'does not work'}` : '')).filter(Boolean).join('\n')
       const works = steps.map((_, j) => j + 1).filter((j) => run.marks[j - 1] === 'ok')
       if (bad && works.length) note.value += `\nSteps that work: ${works.join(', ')}.`
+      prefilled = note.value
       rejecting(bad > 0)
       mark.style.display = 'none'
       return
@@ -1391,11 +1402,24 @@
     if (how === 'bad' && $('.t-step-note').style.display === 'none') {
       // No: say what is wrong first, then No again moves on.
       $('.t-step-note').style.display = 'block'
+      $('.t-step-pic').style.display = relay ? 'none' : 'block'
       $('.t-step-note').value = run.notes[i] || ''
       $('.t-sno').textContent = 'Next'
       return $('.t-step-note').focus()
     }
-    if (how === 'bad') run.notes[i] = $('.t-step-note').value.trim()
+    if (how === 'bad') {
+      run.notes[i] = $('.t-step-note').value.trim()
+      // A picture of what the step was about (its element, else the page in view), kept with the run until sent.
+      if (!relay && $('.t-step-pic input').checked) {
+        const t = current
+        const rect = marked?.isConnected ? marked.getBoundingClientRect() : { left: 0, top: 0, width: innerWidth, height: innerHeight }
+        pictureOf(rect).then((jpeg) => {
+          if (!jpeg) return
+          stepPics[`${RUN(t)}:${i}`] = jpeg
+          try { localStorage.setItem(`${RUN(t)}:pic:${i}`, jpeg) } catch {}
+        }, () => {})
+      }
+    }
     run.marks[i] = how === 'skip' ? undefined : how
     $('.t-sno').textContent = 'No'
     run.at = i + 1
@@ -1433,7 +1457,10 @@
     Object.assign(mark.style, { display: 'block', left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px` })
   }
   function closeTest(done) {
-    if (done && current) try { localStorage.removeItem(RUN(current)) } catch {}
+    if (done && current) {
+      try { localStorage.removeItem(RUN(current)) } catch {}
+      for (let j = 0; j < 20; j++) try { localStorage.removeItem(`${RUN(current)}:pic:${j}`) } catch {}
+    }
     current = null
     run = null
     tcard.style.display = 'none'
@@ -1456,7 +1483,11 @@
       return showTestCount()
     }
     try {
-      const res = await fetch(`${base}/__grndwrk/tested`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: current.id, works, note: works ? '' : note.value, ...(current.round ? { round: current.round } : {}) }) })
+      // Step by step when it was gone through one step at a time: each No with its note and picture.
+      const marks = run && Array.isArray(current.steps) ? run.marks : []
+      const steps = current.steps && current.round ? current.steps.flatMap((_, j) => (marks[j] === 'ok' ? [{ n: j + 1, works: true }] : marks[j] === 'bad' ? [{ n: j + 1, works: false, note: run.notes[j] || '', ...(stepPic(current, j) ? { image: stepPic(current, j) } : {}) }] : [])) : []
+      const said = works ? '' : steps.length && note.value === prefilled ? '' : note.value
+      const res = await fetch(`${base}/__grndwrk/tested`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: current.id, works, note: said, ...(current.round ? { round: current.round } : {}), ...(steps.length ? { steps } : {}) }) })
       if (!res.ok) throw new Error()
       flash(works ? 'Approved. Marked fixed.' : 'Rejected. It goes back to your agent with your note.')
       closeTest(true)

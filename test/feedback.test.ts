@@ -198,6 +198,11 @@ describe('lan', () => {
       expect((await plain('/api/feedback', { text: 'Hi' }, { 'X-Grndwrk-Code': 'ABC234' })).status).toBe(401)
       expect((await signedPost(base, 'f'.repeat(64), '/api/feedback', { text: 'Hi' })).status).toBe(401)
       expect((await post('/api/feedback', { text: 'x'.repeat(5_000_000) })).status).toBe(413)
+      // A test result with pictures of the steps that did not work may be larger, on that path only.
+      const big = await post('/api/feedback/tested-steps', { id: 'n_none00', round: 'f'.repeat(16), works: false, steps: [{ n: 1, works: false, image: `data:image/jpeg;base64,${'A'.repeat(8_000_000)}` }] })
+      expect(big.status).toBe(200)
+      expect(await big.json()).toEqual({ state: null })
+      expect((await post('/api/feedback/tested-steps', { id: 'n_none00', note: 'x'.repeat(13_000_000) })).status).toBe(413)
       const sent = await post('/api/feedback', { text: 'From the phone', platform: 'iOS', screen: 'Home', key: 'K'.repeat(20) })
       expect(sent.status).toBe(201)
       const { id } = await sent.json()

@@ -15,6 +15,9 @@
 import { createHash } from 'node:crypto'
 import { BadInput } from '../store/nodes.js'
 import { feedbackStatus } from '../server/feedback.js'
+import { listScreens } from '../store/screens.js'
+import { listPersonas } from '../store/personas.js'
+import { screensForPhone } from '../shared/screen-context.js'
 import { COMMENT_PATHS, commentRequest, type CommentsCtx } from '../server/comments.js'
 import { inviteLink, projectRelay, readSeen, saveSeen, siteOrigin, type ProjectRelay } from './config.js'
 import { RelayClient } from './client.js'
@@ -189,7 +192,8 @@ export class RelaySync {
     if (typeof id !== 'string' || !/^[A-Za-z0-9-]{16,64}$/.test(id) || typeof at !== 'number') throw new BadInput('it has no id and time from the phone')
     if (seen[device]?.[id] || at < now - FRESH || at > now + 5 * 60_000) throw new BadInput('it was handled before, or is too old: the relay handed it over again')
     // A phone acts only on the comments it sent itself, whatever keys it knows.
-    let own = path === '/api/feedback' ? this.onSite(body) : await this.onlyOwn(body, device)
+    // A meeting the phone transcribed itself names no comments: it is taken as it is (n_izim2g).
+    let own = path === '/api/feedback' ? this.onSite(body) : path === '/api/feedback/meeting' ? body : await this.onlyOwn(body, device)
     // A test result sealed before the fix was built is about an earlier fix: a relay handing an old one over again settles nothing.
     if (path === '/api/feedback/tested') own = await this.builtBefore(own, at)
     await commentRequest(path, own, { ...this.ctx, via: 'relay', from: { name: phone.name, device } })
@@ -232,17 +236,25 @@ export class RelaySync {
     return { ...(body as object), comments: list.filter((c) => mine.has((c as { id?: unknown })?.id as string)) }
   }
 
+  /** The map's screens with the names the app knows them by, for a phone's long-press menu away from the Mac. */
+  private async phoneScreens() {
+    const [screens, personas] = await Promise.all([listScreens(this.ctx.gwDir), listPersonas(this.ctx.gwDir)])
+    return screensForPhone(screens, personas)
+  }
+
   /** Each phone gets the status of its own comments, sealed with its key, when it changed, with the time it was made so an older one is ignored. */
   private async sendStatus() {
     const nodes = await this.ctx.store.list()
+    const screens = this.phones.size ? await this.phoneScreens() : []
     for (const [id, phone] of this.phones) {
       const own = nodes.filter((n) => n.extra?.relay_device === id && typeof n.extra?.key === 'string')
       const keys = new Map(own.map((n) => [n.id, String(n.extra.key)]))
       const status = await feedbackStatus(this.ctx.store, { comments: own.map((n) => ({ id: n.id, key: keys.get(n.id) })) })
       const comments = status.map((s) => ({ ...s, key: keys.get(s.id) }))
-      const hash = createHash('sha256').update(JSON.stringify(comments)).digest('hex')
+      // The screens too, for the long-press menu away from the Mac: sent again when they change.
+      const hash = createHash('sha256').update(JSON.stringify({ comments, screens })).digest('hex')
       if (this.sent.get(id) === hash) continue
-      const payload = JSON.stringify({ comments, at: Date.now() })
+      const payload = JSON.stringify({ comments, screens, at: Date.now() })
       await this.client.request('PUT', `/outbox/${id}`, seal(phoneSealKey(phone.key), `outbox:${id}`, Buffer.from(payload)))
       this.sent.set(id, hash)
     }

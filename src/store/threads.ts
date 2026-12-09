@@ -53,7 +53,47 @@ function metaOf(file: string, data: Record<string, unknown>): EntryMeta {
     changed: changed && !/[;>]/.test(changed) ? changed : undefined,
     afterClaude: data.after_claude === true || data.after_claude === 'true' || undefined,
     takesUp: run(data.takes_up),
+    by: byName(data.by),
   }
+}
+
+/** A typist's name as an entry may carry it: one line, plain, never something that could close the comment it rides in. */
+export function byName(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const name = v.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60)
+  return name && !/[;<>]|--/.test(name) ? name : undefined
+}
+
+/**
+ * Write who typed an answer into its file's header (`by:`), or take it out
+ * (null). Only the person's own entries; the words stay as they are.
+ */
+export async function setEntryBy(gwDir: string, owner: string, run: string, by: string | null): Promise<void> {
+  if (!RUN.test(run)) throw new EntryRefused('Not an entry of this thread')
+  const path = join(folder(gwDir, owner), `${run}.md`)
+  const raw = await readFile(path, 'utf8').catch(() => '')
+  const m = /^---\n([\s\S]*?)\n---\n?/.exec(raw)
+  if (!m) throw new EntryRefused('That entry is gone')
+  const lines = m[1].split('\n')
+  if (!lines.some((l) => /^who:\s*you\s*$/.test(l))) throw new EntryRefused('Only your own answers say who typed them')
+  const name = by === null ? undefined : byName(by)
+  const head = [...lines.filter((l) => !/^by:/.test(l)), ...(name ? [`by: ${JSON.stringify(name)}`] : [])].join('\n')
+  const next = `---\n${head}\n---\n${raw.slice(m[0].length)}`
+  if (next === raw) return
+  const tmp = join(folder(gwDir, owner), `.${run}.md.tmp`)
+  await writeFile(tmp, next, 'utf8')
+  await rename(tmp, path)
+}
+
+/** Every answer in the map that says who typed it, by `<owner>/<run>`. */
+export async function entriesWithBy(gwDir: string): Promise<{ owner: string; run: string; by: string }[]> {
+  const owners = await readdir(join(gwDir, 'threads')).catch(() => [] as string[])
+  const out: { owner: string; run: string; by: string }[] = []
+  for (const owner of owners) {
+    if (!/^(?:n|p|pe|sg|f)_[A-Za-z0-9_-]{1,60}$/.test(owner)) continue
+    for (const e of await readEntryFiles(gwDir, owner)) if (e.who === 'you' && e.by && e.run) out.push({ owner, run: e.run, by: e.by })
+  }
+  return out
 }
 
 const folder = (gwDir: string, owner: string) => join(gwDir, 'threads', owner)
@@ -61,18 +101,21 @@ const folder = (gwDir: string, owner: string) => join(gwDir, 'threads', owner)
 /** The entry files of one card or screen, oldest first. Files that cannot be read are skipped. */
 export async function readEntryFiles(gwDir: string, owner: string): Promise<EntryFile[]> {
   const files = (await readdir(folder(gwDir, owner)).catch(() => [] as string[])).filter((f) => entryFileTime(f) !== null).sort(byTime)
-  const out: EntryFile[] = []
-  for (const file of files) {
-    try {
-      const { data, content } = readMatter(await readFile(join(folder(gwDir, owner), file), 'utf8'))
-      const who = String(data.who ?? '').trim().toLowerCase() as Who
-      if (!WHO.includes(who) || !content.trim()) continue
-      out.push({ file, who, date: String(data.date ?? '').trim(), text: fromEntryFile(content.trim()), ...metaOf(file, data) })
-    } catch {
-      // Unreadable or deleted while reading: left out, never shown half.
-    }
-  }
-  return out
+  // Read at once, kept in file-name order.
+  const read = await Promise.all(
+    files.map(async (file): Promise<EntryFile | null> => {
+      try {
+        const { data, content } = readMatter(await readFile(join(folder(gwDir, owner), file), 'utf8'))
+        const who = String(data.who ?? '').trim().toLowerCase() as Who
+        if (!WHO.includes(who) || !content.trim()) return null
+        return { file, who, date: String(data.date ?? '').trim(), text: fromEntryFile(content.trim()), ...metaOf(file, data) }
+      } catch {
+        // Unreadable or deleted while reading: left out, never shown half.
+        return null
+      }
+    }),
+  )
+  return read.filter((e): e is EntryFile => e !== null)
 }
 
 /** The body the map sees: the card's own body, then every entry file, as one thread in date order. */
@@ -192,9 +235,9 @@ export async function changeOwnEntry(gwDir: string, owner: string, run: string, 
   if (keep) {
     const newest = files.reduce((max, f) => Math.max(max, entryFileTime(f.file) ?? 0), 0)
     const next = `${Math.max(now.getTime(), newest + 1)}-${ALPHABET[randomInt(36)]}${ALPHABET[randomInt(36)]}`
-    await write(`${next}.md`, { who: 'you', date: changed.slice(0, 10), replaces: run, changed, after_claude: after ? 'true' : undefined })
+    await write(`${next}.md`, { who: 'you', date: changed.slice(0, 10), replaces: run, changed, after_claude: after ? 'true' : undefined, by: entry.by ? JSON.stringify(entry.by) : undefined })
     return next
   }
-  await write(entry.file, { who: 'you', date: /^\d{4}-\d{2}-\d{2}$/.test(entry.date) ? entry.date : changed.slice(0, 10), replaces: entry.replaces, changed, after_claude: after || entry.afterClaude ? 'true' : undefined })
+  await write(entry.file, { who: 'you', date: /^\d{4}-\d{2}-\d{2}$/.test(entry.date) ? entry.date : changed.slice(0, 10), replaces: entry.replaces, changed, after_claude: after || entry.afterClaude ? 'true' : undefined, by: entry.by ? JSON.stringify(entry.by) : undefined })
   return run
 }

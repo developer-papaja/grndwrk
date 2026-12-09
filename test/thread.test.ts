@@ -173,3 +173,16 @@ describe('answers from options', () => {
     expect(after.map((x) => [x.open, x.answer])).toEqual([[false, '- Today\n- Tomorrow\n\nBoth work.'], [true, undefined]])
   })
 })
+
+describe('handing over work to test (2026-12-09)', () => {
+  it('a Claude entry with steps to test, or checked steps, leaves open questions open; a plain one still closes them', async () => {
+    const { questions } = await import('../src/shared/thread.js')
+    const asked = '## Thread\n\n**Claude asks** · 2026-12-09\nWhich day?\n\n**Claude asks** · 2026-12-09\nWhich time?\n'
+    const steps = `${asked}\n**Claude** · 2026-12-09\nBuilt the booking.\n\nTo test:\n1. Open Booking.\n`
+    expect(questions(steps).filter((q) => q.open)).toHaveLength(2)
+    const checked = `${asked}\n**Claude** · 2026-12-09\nRan the tests.\n\nChecked:\n1. [automated: test/booking.test.ts]\n`
+    expect(questions(checked).filter((q) => q.open)).toHaveLength(2)
+    const plain = `${asked}\n**Claude** · 2026-12-09\nSettled in this session.\n`
+    expect(questions(plain).filter((q) => q.open)).toHaveLength(0)
+  })
+})
