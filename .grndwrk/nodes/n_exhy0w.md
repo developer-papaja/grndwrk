@@ -7,9 +7,9 @@ altitude: 2
 links: [n_q7w2rd]
 status: settled
 created: 2026-12-08
-built: 2026-12-08
+built: 2026-12-09
 by: Måns Brengesjö
-summary: "Phase 1 built, not committed: Test in the product on the website, one step at a time. Phones next. Yours to test."
+summary: "Built: one step at a time on the phones and pictures on No; yours to test on your phone after a release."
 ---
 Today the web Comment button has a Test mode only for fixes of comments made on that site: it goes to the comment's page, marks the element and shows the steps with Works and No. A thought the agent built (with To test steps, like the Features work) can only be tested from the map's panel, and you find the way to each step yourself.
 

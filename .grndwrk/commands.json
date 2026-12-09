@@ -21,11 +21,13 @@
   ".agents/skills/survey": "739d553783005ac3",
   "topics.md": "325c3c1733961197",
   ".agents/skills/topics": "e9b64abada74bf6f",
-  ".grndwrk/CLAUDE.md": "76b89aae03a73bcf",
-  ".grndwrk/AGENTS.md": "76b89aae03a73bcf",
-  ".agents/skills/grndwrk-map": "a2eee47825310639",
+  ".grndwrk/CLAUDE.md": "a9e40fcca4930a8e",
+  ".grndwrk/AGENTS.md": "a9e40fcca4930a8e",
+  ".agents/skills/grndwrk-map": "95b6d996ae945a16",
   "root:CLAUDE.md": "3ed65d1ec3173258",
-  "grndwrk": "0.5.0",
+  "grndwrk": "0.6.0",
   "release.md": "9a50bdcbdf5e43cb",
-  ".agents/skills/release": "e5b4fc9df68e84e8"
+  ".agents/skills/release": "e5b4fc9df68e84e8",
+  "meeting.md": "9f67b09fd7d82b23",
+  ".agents/skills/meeting": "571863ac49f3f91b"
 }

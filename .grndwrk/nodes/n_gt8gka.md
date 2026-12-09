@@ -9,9 +9,10 @@ feature: To test
 altitude: 2
 links: [n_1mp8q0]
 status: open
+built: 2026-12-09
 created: 2026-12-09
 by: Måns Brengesjö
-summary: "A design from Fable, not built: a viewer for the clips with the steps beside them, and the result shown before playing."
+summary: "Built: the result shows before playing, and clips open in a viewer with the steps beside them. Yours to test."
 ---
 "Expanding to full width is not as easy as it should be, and seeing the step it did is also not as good as it could be."
 
