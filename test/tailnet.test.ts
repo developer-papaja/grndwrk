@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { NodeStore } from '../src/store/nodes.js'
 import { NodeSync } from '../src/server/events.js'
@@ -16,7 +16,7 @@ const servers: Server[] = []
 beforeEach(async () => {
   gw = await mkdtemp(join(tmpdir(), 'gw-tailnet-'))
   for (const d of ['nodes', 'stories']) await mkdir(join(gw, d))
-  file = join(gw, '..', `${gw.split('/').pop()}-tailnet.json`)
+  file = join(gw, '..', `${basename(gw)}-tailnet.json`)
   store = new NodeStore(gw)
 })
 afterEach(async () => {
