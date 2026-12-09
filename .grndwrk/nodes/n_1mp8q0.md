@@ -4,12 +4,12 @@ type: idea
 title: See pictures, or a video, of an automated test that checked a step
 topic: working with Claude
 page: Product
-screen: p_dmnht1
-feature: To test
 altitude: 2
 links: [n_uvdxr1, n_exhy0w]
-status: open
+status: settled
 created: 2026-12-08
+screen: p_dmnht1
+feature: To test
 built: 2026-12-08
 by: Måns Brengesjö
 summary: "Rebuilt, not committed: one captioned clip per step, shown under that step. Yours to test."

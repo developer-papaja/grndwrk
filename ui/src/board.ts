@@ -126,13 +126,13 @@ export function buildBoard(
   nodes: GNode[],
   gaps: Gap[],
   stories: Story[],
-    /** keepEmpty: every screen given is a column, in the order given (working on a feature). */
-  options: { groupBy?: GroupBy; cardGroup?: CardGroup; screens?: Screen[]; scope?: Screen | null; features?: Feature[]; keepEmpty?: boolean } = {},
+    /** ordered: the screens' columns in the order given, not the sitemap's (working on a feature: the order a person meets them). */
+  options: { groupBy?: GroupBy; cardGroup?: CardGroup; screens?: Screen[]; scope?: Screen | null; features?: Feature[]; ordered?: boolean } = {},
 ): Board {
   const screens = options.screens ?? []
   const features = (options.features ?? []).filter((f) => !f.error)
   const cardGroup = options.cardGroup ?? 'level'
-  const groupBy: GroupBy = options.groupBy === 'page' && (screens.length || options.keepEmpty) ? 'page' : options.groupBy === 'feature' ? 'feature' : 'topic'
+  const groupBy: GroupBy = options.groupBy === 'page' && (screens.length || options.ordered) ? 'page' : options.groupBy === 'feature' ? 'feature' : 'topic'
   /** The names of the features across screens that touch a screen, for its sections. */
   const touching = (id: string | undefined) => (id ? features.filter((f) => f.screens.includes(id)).map((f) => f.name) : [])
   const open = gaps.filter((g) => !g.answered_by)
@@ -231,10 +231,10 @@ export function buildBoard(
     }
   }
   // Working on a feature, its screens in its own order: the order a person meets them.
-  const order = options.keepEmpty ? screens : screenTree(screens).map(({ screen }) => screen)
+  const order = options.ordered ? screens : screenTree(screens).map(({ screen }) => screen)
   const columns = [column('', 'General', ''), ...order.map((screen) => column(screen.id, screen.title, pathOf(screen)))]
-  // Screens with nothing on them yet stay out of the way; General always shows. Working on a feature, its screens all show.
-  return { groupBy, cardGroup, columns: columns.filter((c, i) => i === 0 || options.keepEmpty || c.items.length || c.stories.length) }
+  // Screens with nothing on them yet stay out of the way; General always shows.
+  return { groupBy, cardGroup, columns: columns.filter((c, i) => i === 0 || c.items.length || c.stories.length) }
 }
 
 export interface OutlineSection {

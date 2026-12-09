@@ -579,7 +579,7 @@ export const state = Alpine.reactive({
       if (this.narrowed) return counts
       const names = this.pageNames
       const list = this.scopeFeature
-        ? this.featureStories(this.scopeFeature)
+        ? this.scopeStories
         : this.scopeScreen
         ? storiesForScreen(this.scopeScreen, this.stories)
         : this.stories.filter((st) => {
@@ -1829,17 +1829,14 @@ export const state = Alpine.reactive({
   },
   /**
    * Ids of the thoughts about the part in view. A screen: marked with screen:, or
-   * comments made on it. A feature: those naming it, and those on its screens
-   * that name no feature (another feature's stay with that one).
+   * comments made on it. A feature: only those naming it, wherever they are
+   * (its screens hold much else, which a feature is not about).
    */
   get scopeIds(): Set<string> {
     return cached('scopeIds', () => {
       const f = this.scopeFeature
       if (f) {
-        const on = new Set(f.screens)
-        const own = this.thoughtsOfFeature(f)
-        const loose = [...on].flatMap((id) => this.aboutScreen(id)).filter((n) => !featureOf(n) && !isPrinciple(n))
-        return new Set([...own, ...loose].map((n) => n.id))
+        return new Set(this.thoughtsOfFeature(f).map((n) => n.id))
       }
       const s = this.scopeScreen
       if (!s) return new Set<string>()
@@ -1847,12 +1844,18 @@ export const state = Alpine.reactive({
       return new Set([...nodes.filter((n) => n.extra?.screen === s.id), ...commentsForScreen(s, nodes)].map((n) => n.id))
     })
   },
+  /** Working on a feature: the stories made from its own thoughts, not every story of the screens it touches. */
+  get scopeStories(): Story[] {
+    const ids = this.scopeIds
+    return this.stories.filter((st) => st.from.some((id) => ids.has(id)))
+  },
   inScope(n: GNode): boolean {
     return !this.scoped || this.scopeIds.has(n.id)
   },
   gapInScope(g: Gap): boolean {
     const f = this.scopeFeature
-    if (f) return !!g.screen && f.screens.includes(g.screen)
+    // A feature: only gaps next to its own thoughts, not every gap on the screens it touches.
+    if (f) return g.near.some((id) => this.scopeIds.has(id))
     return !this.scopeScreen || g.screen === this.scopeScreen.id
   },
   /** The thoughts and comments about a screen, whatever the filters say: what working on it gathers. */
@@ -2213,7 +2216,7 @@ export const state = Alpine.reactive({
       // Stories wait for no one: going through someone's questions leaves them out.
       if (this.narrowed) return []
       const wanted = (list: Story[]) => list.filter((st) => showsProgress(f, progressOfStory(st)))
-      if (this.scopeFeature) return wanted(this.featureStories(this.scopeFeature))
+      if (this.scopeFeature) return wanted(this.scopeStories)
       if (this.scopeScreen) return wanted(storiesForScreen(this.scopeScreen, this.stories))
       // A story only screens outside the variant in view cover belongs to the other variant.
       const hidden = this.hiddenScreens
@@ -3799,7 +3802,8 @@ export const state = Alpine.reactive({
         }))
       }
       const sf = this.scopeFeature
-      const screens = screenTree(this.screens).filter(({ screen }) => !screen.error && !this.hiddenIds.has(screen.id) && (!this.scope || (sf ? sf.screens.includes(screen.id) : screen.id === this.scope)))
+      // Working on a feature, its own questions and those on its thoughts; the screens it touches ask about much else.
+      const screens = screenTree(this.screens).filter(({ screen }) => !screen.error && !this.hiddenIds.has(screen.id) && (!this.scope || (!sf && screen.id === this.scope)))
       return [
         ...nodes.filter((n) => !guess(n)).flatMap((n) => items('question', n.id, n.title, n.topic, n.body)),
         ...screens.flatMap(({ screen }) => items('screen', screen.id, screen.title, this.screenPath(screen), screen.body)),
@@ -4336,7 +4340,7 @@ export const state = Alpine.reactive({
       // Inside one screen, its thoughts group by topic: the part's areas and features.
       // Inside one feature, a column per screen it touches, in its order, General first.
       const f = this.scopeFeature
-      if (f) return buildBoard(this.visibleNodes, this.visibleGaps, this.visibleStories, { groupBy: 'page', cardGroup: this.cardGroup, screens: this.featureScreens(f), features: this.features, keepEmpty: true })
+      if (f) return buildBoard(this.visibleNodes, this.visibleGaps, this.visibleStories, { groupBy: 'page', cardGroup: this.cardGroup, screens: this.featureScreens(f), features: this.features, ordered: true })
       const groupBy = this.scopeScreen ? 'topic' : this.groupBy
       return buildBoard(this.visibleNodes, this.visibleGaps, this.visibleStories, { groupBy, cardGroup: this.cardGroup, screens: this.viewScreens, scope: this.scopeScreen, features: this.features })
     })

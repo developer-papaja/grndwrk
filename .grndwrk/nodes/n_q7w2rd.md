@@ -4,12 +4,12 @@ type: idea
 title: See a screen's purpose and who it is for wherever the screen is looked at, above all while testing
 topic: working with Claude
 page: Feedback
-screen: p_40zs7s
-feature: This screen
 altitude: 3
 links: [n_kk4fxs]
-status: open
+status: settled
 created: 2026-11-16
+screen: p_40zs7s
+feature: This screen
 built: 2026-11-16
 ---
 I would like to read what a screen is for, and who it is for (its personas), when looking at different screens in grndwrk. It would help testing, and understanding feedback: knowing what you are looking at on a given page, and whether a comment or a fix fits what the screen is meant to do and for whom.

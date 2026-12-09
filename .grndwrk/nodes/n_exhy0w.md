@@ -5,7 +5,7 @@ title: Ready to test should have a button that takes you to the test in the prod
 topic: working with Claude
 altitude: 2
 links: [n_q7w2rd]
-status: open
+status: settled
 created: 2026-12-08
 built: 2026-12-08
 by: Måns Brengesjö

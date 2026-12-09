@@ -134,8 +134,8 @@ describe('features across screens on the board (n_hzef23)', () => {
     expect(booking.sections.map((s) => s.name)).toEqual(['Book a visit', 'Move a visit', 'No feature'])
   })
 
-  it('working on a feature, shows every screen it touches as a column, empty ones too', () => {
-    const b = buildBoard([node('a', '', 3, { feature: 'Book a visit', screen: 'p_book' })], [], [], { groupBy: 'page', screens: [screens[0], screens[1]], features, keepEmpty: true })
-    expect(b.columns.map((c) => c.name)).toEqual(['General', 'Search', 'Booking'])
+  it('working on a feature, keeps its screens in its own order and leaves out the empty ones', async () => {
+    const b = buildBoard([node('a', '', 3, { feature: 'Book a visit', screen: 'p_book' }), node('b', '', 3, { feature: 'Book a visit', screen: 'p_search' })], [], [], { groupBy: 'page', screens: [screens[1], screens[0], screens[2]], features, ordered: true })
+    expect(b.columns.map((c) => c.name)).toEqual(['General', 'Booking', 'Search'])
   })
 })
