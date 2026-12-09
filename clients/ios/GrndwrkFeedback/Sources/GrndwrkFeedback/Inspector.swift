@@ -335,5 +335,67 @@ enum Inspector {
     UIColor.secondarySystemBackground.setFill()
     for frame in fields { UIBezierPath(roundedRect: frame, cornerRadius: min(8, frame.height / 4)).fill() }
   }
+
+  /// The element a test step names, on the screen in view: by its accessibility identifier, or by its
+  /// words (its accessibility label, which for a button is its title; never what a field holds). An exact
+  /// match wins over one that only contains the words; of those, the smallest. Nil when it is not there.
+  static func find(text: String?, id: String?, in window: UIWindow) -> CGRect? {
+    let want = text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var best: (score: Int, frame: CGRect)?
+    var visited = 0
+    func visit(_ object: NSObject, depth: Int) {
+      visited += 1
+      guard depth < 60, visited < 8000 else { return }
+      if let view = object as? UIView, view.isHidden || view.alpha < 0.01 { return }
+      let frame = object.accessibilityFrame
+      if !frame.isEmpty, frame.intersects(window.bounds) {
+        var score = 0
+        if let id, identifier(of: object) == id { score = 3 }
+        if score == 0, let want, !want.isEmpty, object.isAccessibilityElement, let label = clean(object.accessibilityLabel)?.lowercased() {
+          if label == want { score = 2 } else if label.contains(want) { score = 1 }
+        }
+        if score > 0, best == nil || score > best!.score || (score == best!.score && frame.width * frame.height < best!.frame.width * best!.frame.height) {
+          best = (score, frame)
+        }
+      }
+      for child in children(of: object) { visit(child, depth: depth + 1) }
+    }
+    visit(window, depth: 0)
+    return best?.frame
+  }
+
+  /// The whole app window as it is now, its text fields drawn empty as in comment pictures. For a step marked No.
+  static func picture(of window: UIWindow, scale: CGFloat = 2) -> UIImage {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = min(scale, window.screen.scale)
+    let fields = textFields(in: window)
+    return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+      window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+      blank(fields)
+    }
+  }
+
+  /// A tap on a control, for a meeting's log: its accessibility label or title, never what a field holds.
+  /// Nil when what was tapped is no control (a text, a field, the background).
+  static func control(at point: CGPoint, in window: UIWindow) -> String? {
+    var best: (frame: CGRect, label: String)?
+    var visited = 0
+    func visit(_ object: NSObject, depth: Int) {
+      visited += 1
+      guard depth < 60, visited < 8000 else { return }
+      if let view = object as? UIView, view.isHidden || view.alpha < 0.01 { return }
+      let frame = object.accessibilityFrame
+      if object.isAccessibilityElement, !frame.isEmpty, frame.insetBy(dx: -4, dy: -4).contains(point), !isTextEntry(object) {
+        let traits = object.accessibilityTraits
+        if traits.contains(.button) || traits.contains(.link) || traits.contains(.tabBar) || traits.contains(.adjustable) || traits.contains(.selected) || object is UIControl,
+          let label = clean(object.accessibilityLabel), best == nil || frame.width * frame.height < best!.frame.width * best!.frame.height {
+          best = (frame, String(label.prefix(120)))
+        }
+      }
+      for child in children(of: object) { visit(child, depth: depth + 1) }
+    }
+    visit(window, depth: 0)
+    return best?.label
+  }
 }
 #endif

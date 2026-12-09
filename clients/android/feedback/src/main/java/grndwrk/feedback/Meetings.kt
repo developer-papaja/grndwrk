@@ -1,0 +1,550 @@
+package grndwrk.feedback
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
+import android.os.Build
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * Meetings on the phone (step 4 of n_izim2g). "It could be me standing by the
+ * coffee machine with only my phone, or me and my coworker by my computer."
+ *
+ * - When the Mac records a meeting (near, `api/feedback/meeting/current`), the
+ *   phone does not record: it joins it and logs what it shows (each screen, each
+ *   tap on a control, each Mark), sent every 2 seconds to `meeting/log`.
+ * - Otherwise the phone records itself (AAC, mono, 16 kHz, 32 kbps), logs the
+ *   same with ms from the start, and after Stop either transcribes on the phone
+ *   (Transcriber) and sends the transcript (`api/feedback/meeting`, near or
+ *   through the team's relay, kept until it goes), or sends the sound in pieces
+ *   to the Mac's Whisper (`meeting/audio`, near only). Either way only the
+ *   transcript is kept, and it leaves the phone once sent.
+ *
+ * Each meeting the phone recorded is a folder of its own under
+ * GrndwrkFeedback/meetings/<key>, with meeting.json and, until it is not needed,
+ * audio.m4a.
+ */
+internal object Meetings {
+  enum class Way { PHONE, MAC }
+
+  /** How meetings recorded on this phone are transcribed, kept on the device. */
+  var way: Way
+    get() = if (Env.prefs.getString("meeting.way", null) == "mac") Way.MAC else Way.PHONE
+    set(value) { Env.prefs.edit().putString("meeting.way", if (value == Way.MAC) "mac" else "phone").apply() }
+
+  /** The language to transcribe on the phone: the phone's own unless picked. */
+  var language: Locale
+    get() = Env.prefs.getString("meeting.language", null)?.let { Locale.forLanguageTag(it) } ?: Dictation.fallback
+    set(value) { Env.prefs.edit().putString("meeting.language", value.toLanguageTag()).apply() }
+
+  /** The person agreed once that the sound may go to the phone's speech service when there is no on-device recognizer. */
+  var onlineAllowed: Boolean
+    get() = Env.prefs.getBoolean("meeting.online", false)
+    set(value) { Env.prefs.edit().putBoolean("meeting.online", value).apply() }
+
+  /** Whether the app's manifest asks for the microphone (the package's manifest adds RECORD_AUDIO unless the app removed it). */
+  val microphoneDeclared: Boolean
+    get() = try {
+      val info = Env.app.packageManager.getPackageInfo(Env.app.packageName, PackageManager.GET_PERMISSIONS)
+      info.requestedPermissions?.contains(Manifest.permission.RECORD_AUDIO) == true
+    } catch (_: Exception) {
+      false
+    }
+
+  val microphoneAllowed: Boolean get() = Env.app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+  // The Mac's meeting, joined
+
+  data class MacMeeting(val id: String, val title: String, val started: Long)
+
+  var mac: MacMeeting? = null
+    private set
+  private val queue = mutableListOf<JSONObject>()
+  private var macLoop: Job? = null
+
+  // The phone's own
+
+  private class Recording(val key: String, val dir: File, val recorder: MediaRecorder, val started: Long)
+
+  private var recording: Recording? = null
+  private var stopLater: Runnable? = null
+
+  val running: Boolean get() = mac != null || recording != null
+  val recordingTitle: String? get() = recording?.let { read(it.dir)?.str("title") }
+  val startedAt: Long? get() = recording?.started ?: mac?.started
+
+  /** The meeting this Mac records now, when near: the phone then joins it instead of recording. */
+  suspend fun current(): MacMeeting? {
+    if (Connection.state !is Connection.State.Connected) return null
+    val server = Locator.current ?: return null
+    return try {
+      val a = Pairing.post(server, "api/feedback/meeting/current", "{}".toByteArray(), 5000)
+      if (a.status != 200) return null
+      val m = a.json?.optJSONObject("meeting") ?: return null
+      MacMeeting(m.str("id") ?: return null, m.str("title") ?: "", m.optLong("started", System.currentTimeMillis()))
+    } catch (_: Why) {
+      null
+    }
+  }
+
+  /** Join the Mac's meeting: log what the phone shows into it, until the Mac stops. */
+  fun join(m: MacMeeting, screen: String?) {
+    mac = m
+    queue.clear()
+    screen?.let { log("screen", it, null) }
+    lastScreen = screen
+    macLoop?.cancel()
+    macLoop = Env.scope.launch {
+      var ticks = 0
+      while (isActive && mac == m) {
+        delay(2000)
+        sendLog()
+        if (++ticks % 5 == 0) {
+          // Still recording on the Mac? When it stopped, so does the phone.
+          val now = current()
+          if (now?.id != m.id && Connection.state is Connection.State.Connected) {
+            sendLog()
+            mac = null
+            Bus.post(Bus.MEETING, mapOf("ended" to "mac"))
+          }
+        }
+      }
+    }
+    Bus.post(Bus.MEETING)
+  }
+
+  private suspend fun sendLog() {
+    val m = mac ?: return
+    if (queue.isEmpty()) return
+    val server = Locator.current ?: return
+    if (Connection.state !is Connection.State.Connected) return
+    val batch = queue.take(200)
+    // `sent`: the phone's clock now, so grndwrk moves every `at` onto its own clock (a phone a few seconds off).
+    val body = logBody(m.id, batch, System.currentTimeMillis())
+    try {
+      val a = Pairing.post(server, "api/feedback/meeting/log", body.toString().toByteArray(), 5000)
+      if (a.status == 200) queue.subList(0, batch.size).clear()
+    } catch (_: Why) {}
+    // Never more than a few hundred waiting: what the phone showed long ago says little.
+    if (queue.size > 500) queue.subList(0, queue.size - 500).clear()
+  }
+
+  /** The body of `api/feedback/meeting/log`: `{ id, events: [{ at, kind, title?, text? }], sent }`, times on the phone's clock. */
+  fun logBody(id: String, events: List<JSONObject>, sent: Long): JSONObject =
+    JSONObject().put("id", id).put("events", JSONArray(events)).put("sent", sent)
+
+  /** Record on the phone. Returns why not, or null once recording. The microphone starts off the main thread. */
+  suspend fun record(title: String, wayNow: Way): String? {
+    if (!microphoneAllowed) return "The microphone is off for this app."
+    if (running) return null
+    val key = UUID.randomUUID().toString().replace("-", "")
+    val dir = File(base, key).also { it.mkdirs() }
+    val audio = File(dir, "audio.m4a")
+    val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(Env.app) else @Suppress("DEPRECATION") MediaRecorder()
+    val problem = withContext(Dispatchers.IO) {
+      try {
+        r.setAudioSource(MediaRecorder.AudioSource.MIC)
+        r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+        r.setAudioChannels(1)
+        r.setAudioSamplingRate(16_000)
+        r.setAudioEncodingBitRate(32_000)
+        r.setOutputFile(audio.path)
+        r.prepare()
+        r.start()
+        null
+      } catch (e: Exception) {
+        gwLog.error("The microphone could not start: ${e.message}")
+        try { r.release() } catch (_: Exception) {}
+        "The microphone could not start."
+      }
+    }
+    if (problem != null) {
+      dir.deleteRecursively()
+      return problem
+    }
+    val started = System.currentTimeMillis()
+    write(dir, JSONObject().put("key", key).put("title", title.trim().take(80)).put("started", started).put("way", if (wayNow == Way.MAC) "mac" else "phone")
+      .put("language", language.toLanguageTag()).put("state", "recording").put("events", JSONArray()))
+    recording = Recording(key, dir, r, started)
+    lastScreen = null
+    Bus.post(Bus.MEETING)
+    return null
+  }
+
+  // What the phone shows
+
+  private var lastScreen: String? = null
+
+  /** The screen in view, every second while a meeting runs: logged when it changes. */
+  fun sawScreen(name: String) {
+    if (!running || name == lastScreen) return
+    lastScreen = name
+    log("screen", name, null)
+  }
+
+  /** A tap on a control: its words as TalkBack reads them, never what a field holds. */
+  fun tapped(text: String, screen: String) {
+    if (running) log("tap", screen, text)
+  }
+
+  fun mark(screen: String?) {
+    if (running) log("mark", screen, null)
+  }
+
+  private fun log(kind: String, title: String?, text: String?) {
+    val e = JSONObject().put("kind", kind)
+    title?.takeIf { it.isNotEmpty() }?.let { e.put("title", it.take(200)) }
+    text?.takeIf { it.isNotEmpty() }?.let { e.put("text", it.take(200)) }
+    if (mac != null) {
+      queue += e.put("at", System.currentTimeMillis())
+    }
+    val r = recording ?: return
+    val m = read(r.dir) ?: return
+    val events = m.optJSONArray("events") ?: JSONArray()
+    if (events.length() >= 5000) return
+    events.put(JSONObject(e.toString()).apply { remove("at") }.put("t", System.currentTimeMillis() - r.started))
+    write(r.dir, m.put("events", events))
+  }
+
+  /** Stop: leave the Mac's meeting, or stop recording and go on to transcribe or send. */
+  fun stop() {
+    stopLater?.let { Env.main.removeCallbacks(it) }
+    stopLater = null
+    if (mac != null) {
+      Env.scope.launch { sendLog() }
+      mac = null
+      macLoop?.cancel()
+      Bus.post(Bus.MEETING)
+      return
+    }
+    val r = recording ?: return
+    recording = null
+    Env.scope.launch {
+      val kept = withContext(Dispatchers.IO) {
+        try {
+          r.recorder.stop()
+          true
+        } catch (e: Exception) {
+          // Stopped at once: nothing was recorded.
+          gwLog.error("Recording stopped with nothing in it: ${e.message}")
+          false
+        } finally {
+          try { r.recorder.release() } catch (_: Exception) {}
+        }
+      }
+      stopped(r, kept)
+    }
+  }
+
+  private suspend fun stopped(r: Recording, kept: Boolean) {
+    val m = read(r.dir)
+    if (!kept || m == null) {
+      r.dir.deleteRecursively()
+      Bus.post(Bus.MEETING, mapOf("ended" to "empty"))
+      return
+    }
+    m.put("stopped", System.currentTimeMillis())
+    m.put("state", if (m.str("way") == "mac") "waiting" else "transcribing")
+    write(r.dir, m)
+    Bus.post(Bus.MEETING, mapOf("ended" to "phone"))
+    flush()
+  }
+
+  /** The app went to the back: recording stops after a minute away, keeping what was recorded. */
+  fun appLeft() {
+    if (recording == null) return
+    val later = Runnable { if (recording != null) { gwLog.info("The app was away for a minute: the meeting stopped"); stop() } }
+    stopLater = later
+    Env.main.postDelayed(later, 60_000)
+  }
+
+  fun appBack() {
+    stopLater?.let { Env.main.removeCallbacks(it) }
+    stopLater = null
+    Env.scope.launch { flush() }
+  }
+
+  // Meetings kept on the phone
+
+  private val base: File get() = File(Env.app.filesDir, "GrndwrkFeedback/meetings").also { it.mkdirs() }
+
+  private fun read(dir: File): JSONObject? = try { JSONObject(File(dir, "meeting.json").readText()) } catch (_: Exception) { null }
+
+  private fun write(dir: File, m: JSONObject) {
+    try {
+      val tmp = File(dir, "meeting.json.tmp")
+      tmp.writeText(m.toString())
+      tmp.renameTo(File(dir, "meeting.json"))
+    } catch (e: Exception) {
+      gwLog.error("A meeting could not be kept: ${e.message}")
+    }
+  }
+
+  data class Kept(val key: String, val title: String, val started: Long, val state: String, val way: Way, val why: String?, val sent: Long?) {
+    /** Where it stands, in words. */
+    val words: String
+      get() = when (state) {
+        "recording" -> "Recording"
+        "transcribing" -> "Transcribing on this phone…"
+        "waiting" -> if (way == Way.MAC) "Waiting to send to your Mac's Whisper" else "Waiting to send"
+        "sending" -> "Sending"
+        "sent" -> "Sent " + android.text.format.DateFormat.getTimeFormat(Env.app).format(java.util.Date(sent ?: 0L))
+        else -> why ?: "Could not be transcribed"
+      }
+  }
+
+  /** Every meeting on this phone, the newest first. Sent ones go after a day. */
+  val kept: List<Kept>
+    get() = (base.listFiles() ?: emptyArray()).mapNotNull { d ->
+      val m = read(d) ?: return@mapNotNull null
+      val sent = if (m.has("sent")) m.optLong("sent") else null
+      if (sent != null && System.currentTimeMillis() - sent > 24 * 3600_000L) {
+        d.deleteRecursively()
+        return@mapNotNull null
+      }
+      Kept(m.str("key") ?: d.name, m.str("title") ?: "", m.optLong("started"), m.str("state") ?: "failed", if (m.str("way") == "mac") Way.MAC else Way.PHONE, m.str("why"), sent)
+    }.sortedByDescending { it.started }
+
+  /** A meeting the phone could not transcribe: try again on the phone, or send it to the Mac's Whisper. */
+  fun retry(key: String, wayNow: Way) {
+    val dir = File(base, key)
+    val m = read(dir) ?: return
+    if (!File(dir, "audio.m4a").exists()) return
+    m.put("way", if (wayNow == Way.MAC) "mac" else "phone").put("state", if (wayNow == Way.MAC) "waiting" else "transcribing").remove("why")
+    m.remove("online")
+    write(dir, m)
+    Bus.post(Bus.MEETING)
+    Env.scope.launch { flush() }
+  }
+
+  fun delete(key: String) {
+    if (recording?.key == key) return
+    File(base, key).deleteRecursively()
+    Bus.post(Bus.MEETING)
+  }
+
+  /** Asked when a meeting needs the person's yes to transcribe online, with a way to answer. */
+  enum class Online { YES, MAC, NOT_NOW }
+  var askOnline: ((answer: (Online) -> Unit) -> Unit)? = null
+  private var asked = false
+  private var flushing = false
+
+  /** Transcribe what waits for it, and send what waits to be sent. */
+  suspend fun flush() {
+    if (flushing) return
+    flushing = true
+    try {
+      for (d in base.listFiles() ?: emptyArray()) {
+        val m = read(d) ?: continue
+        if (recording?.key == m.str("key")) continue
+        when (m.str("state")) {
+          "recording" -> {
+            // The app closed while recording: what was recorded may still read.
+            m.put("state", if (m.str("way") == "mac") "waiting" else "transcribing")
+            write(d, m)
+            process(d)
+          }
+          "transcribing", "waiting", "sending" -> process(d)
+        }
+      }
+    } finally {
+      flushing = false
+    }
+  }
+
+  private suspend fun process(dir: File) {
+    var m = read(dir) ?: return
+    if (m.str("state") == "transcribing") {
+      if (!transcribe(dir, m)) return
+      m = read(dir) ?: return
+    }
+    if (m.str("state") == "waiting" || m.str("state") == "sending") {
+      if (m.str("way") == "mac") sendAudio(dir, m) else sendTranscript(dir, m)
+    }
+  }
+
+  /** On the phone: the transcript, then the sound goes. False while it cannot go on yet. */
+  private suspend fun transcribe(dir: File, m: JSONObject): Boolean {
+    val audio = File(dir, "audio.m4a")
+    if (!Transcriber.possible(Env.app)) {
+      // Android 12 or earlier, or no speech recognition: the Mac's Whisper does it.
+      write(dir, m.put("way", "mac").put("state", "waiting"))
+      Bus.post(Bus.MEETING)
+      return true
+    }
+    // On the device unless it cannot (no recognizer of its own, or the language is not on it).
+    val onDevice = Transcriber.onDevice(Env.app) && !m.optBoolean("online")
+    if (!onDevice && !onlineAllowed) {
+      val ask = askOnline ?: return false
+      if (asked) return false
+      asked = true
+      ask { choice ->
+        when (choice) {
+          Online.YES -> onlineAllowed = true
+          Online.MAC -> write(dir, m.put("way", "mac").put("state", "waiting"))
+          // Asked once: it waits in the list, with Try again and Send to my Mac's Whisper.
+          Online.NOT_NOW -> write(dir, m.put("state", "failed").put("why", "Not transcribed yet: this phone cannot do it by itself right now."))
+        }
+        if (choice != Online.NOT_NOW) asked = false
+        Bus.post(Bus.MEETING)
+        Env.scope.launch { flush() }
+      }
+      return false
+    }
+    Bus.post(Bus.MEETING)
+    val locale = m.str("language")?.let { Locale.forLanguageTag(it) } ?: language
+    val lines = try {
+      Transcriber.transcribe(Env.app, audio, locale, onDevice)
+    } catch (e: Transcriber.Missing) {
+      // The language is downloading for next time; this one goes online, once the person agreed, or to the Mac.
+      gwLog.info("${e.words} Trying the phone's speech service online instead.")
+      write(dir, m.put("online", true))
+      return transcribe(dir, m)
+    } catch (e: Why) {
+      gwLog.error("A meeting could not be transcribed: ${e.words}")
+      write(dir, m.put("state", "failed").put("why", e.words))
+      Bus.post(Bus.MEETING)
+      return false
+    }
+    if (lines.isEmpty()) {
+      write(dir, m.put("state", "failed").put("why", "Nothing was heard in the recording."))
+      Bus.post(Bus.MEETING)
+      return false
+    }
+    val list = JSONArray()
+    lines.forEach { list.put(JSONObject().put("t", it.t).put("text", it.text)) }
+    write(dir, m.put("lines", list).put("state", "waiting"))
+    // Only the transcript is kept.
+    audio.delete()
+    Bus.post(Bus.MEETING)
+    return true
+  }
+
+  /** The body of `api/feedback/meeting`. */
+  fun transcriptBody(m: JSONObject): JSONObject = JSONObject()
+    .put("key", m.str("key")).put("title", m.str("title") ?: "").put("started", m.optLong("started"))
+    .put("platform", "android").put("transcriber", "android")
+    .put("lines", m.optJSONArray("lines") ?: JSONArray()).put("events", m.optJSONArray("events") ?: JSONArray())
+
+  /** Near, or through the team's relay when joined (a team's store does not take meetings): kept until it goes. */
+  private suspend fun sendTranscript(dir: File, m: JSONObject) {
+    val body = transcriptBody(m).toString().toByteArray()
+    val status: Int = if (Connection.state is Connection.State.Connected) {
+      val server = Locator.current ?: return
+      try { Pairing.post(server, "api/feedback/meeting", body, 30_000).let { a -> if (a.status == 400) { failed(dir, m, a.json?.str("error")); return }; a.status } } catch (_: Why) { 0 }
+    } else if (Relay.joined != null && Relay.joined?.refused == null) {
+      when (Relay.send("api/feedback/meeting", body)) {
+        Relay.Sent.LEFT -> 201
+        Relay.Sent.REFUSED -> 400
+        else -> 0
+      }
+    } else 0
+    if (status == 200 || status == 201) sent(dir, m)
+    else if (status == 400) failed(dir, m, null)
+  }
+
+  private fun sent(dir: File, m: JSONObject) {
+    // The transcript and what was on screen leave the phone once sent: only the row in the list stays, for a day.
+    for (f in dir.listFiles() ?: emptyArray()) if (f.name != "meeting.json") f.delete()
+    m.remove("lines")
+    m.remove("events")
+    write(dir, m.put("state", "sent").put("sent", System.currentTimeMillis()))
+    Bus.post(Bus.MEETING, mapOf("sent" to (m.str("title") ?: "")))
+  }
+
+  private fun failed(dir: File, m: JSONObject, why: String?) {
+    write(dir, m.put("state", "failed").put("why", why?.take(300) ?: "grndwrk did not take it."))
+    Bus.post(Bus.MEETING)
+  }
+
+  /** The sound in pieces of 2 MB, for the Mac's Whisper: only near, never through the relay or a store. */
+  private suspend fun sendAudio(dir: File, m: JSONObject) {
+    if (Connection.state !is Connection.State.Connected) return
+    val server = Locator.current ?: return
+    val audio = File(dir, "audio.m4a")
+    if (!audio.exists()) return failed(dir, m, "The recording is gone from the phone.")
+    val total = AudioPieces.count(audio.length())
+    var seq = 0
+    var restarts = 0
+    write(dir, m.put("state", "sending"))
+    Bus.post(Bus.MEETING)
+    while (true) {
+      val last = seq == total - 1
+      val body = JSONObject().put("key", m.str("key")).put("title", m.str("title") ?: "").put("started", m.optLong("started"))
+        .put("platform", "android").put("seq", seq).put("last", last).put("audio", java.util.Base64.getEncoder().encodeToString(AudioPieces.read(audio, seq)))
+      // What was on screen goes with the last piece, which grndwrk reads it from.
+      if (last) body.put("events", m.optJSONArray("events") ?: JSONArray())
+      val answer = try { Pairing.post(server, "api/feedback/meeting/audio", body.toString().toByteArray(), 60_000) } catch (e: Why) {
+        gwLog.error("A piece of a meeting's sound was not sent: ${e.words}")
+        write(dir, m.put("state", "waiting"))
+        Bus.post(Bus.MEETING)
+        return
+      }
+      if (answer.status == 400) return failed(dir, m, answer.json?.str("error"))
+      val json = answer.json
+      if (answer.status != 200 || json == null) {
+        write(dir, m.put("state", "waiting"))
+        Bus.post(Bus.MEETING)
+        return
+      }
+      when (val step = AudioPieces.next(json.optInt("next", -1), json.str("state") ?: "", total)) {
+        is AudioPieces.Step.Send -> seq = step.seq
+        AudioPieces.Step.Restart -> {
+          if (++restarts > 2) return failed(dir, m, "grndwrk lost the sound while it came in.")
+          seq = 0
+        }
+        AudioPieces.Step.Done -> {
+          audio.delete()
+          return sent(dir, m)
+        }
+      }
+    }
+  }
+}
+
+/** The sound of a meeting in pieces of 2 MB, and which piece to send after grndwrk's answer. */
+internal object AudioPieces {
+  const val SIZE = 2 * 1024 * 1024
+
+  fun count(bytes: Long): Int = maxOf(1, ((bytes + SIZE - 1) / SIZE).toInt())
+
+  fun read(file: File, seq: Int): ByteArray = RandomAccessFile(file, "r").use { r ->
+    val start = seq.toLong() * SIZE
+    val n = maxOf(0L, minOf(SIZE.toLong(), r.length() - start)).toInt()
+    val out = ByteArray(n)
+    r.seek(start)
+    r.readFully(out)
+    out
+  }
+
+  sealed class Step {
+    data class Send(val seq: Int) : Step()
+    object Restart : Step()
+    object Done : Step()
+  }
+
+  /**
+   * grndwrk answers `{ next, state }`: the piece it wants next (the same `next` for a piece sent twice
+   * or out of order), `missing` to start again from 0, and anything but `receiving` once the last
+   * piece was taken and it transcribes.
+   */
+  fun next(next: Int, state: String, total: Int): Step = when {
+    state == "missing" -> Step.Restart
+    state != "receiving" -> Step.Done
+    next in 0 until total -> Step.Send(next)
+    else -> Step.Restart
+  }
+}

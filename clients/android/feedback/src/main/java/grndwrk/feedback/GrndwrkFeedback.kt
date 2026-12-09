@@ -51,10 +51,15 @@ object GrndwrkFeedback {
     if (started || !Distribution.mayRun(allowOutsideDebug)) return
     started = true
     Locator.fixed = server?.trimEnd('/')
+    // Which languages the phone's speech recognition offers, for the default of Speak and Transcribe in.
+    Env.main.postDelayed({ try { Transcriber.languages(Env.app) {} } catch (_: Exception) {} }, 3000)
     val app = Env.app as Application
     app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
       override fun onActivityStarted(a: Activity) {
-        if (visible++ == 0) Connection.resume()
+        if (visible++ == 0) {
+          Connection.resume()
+          Meetings.appBack()
+        }
       }
       override fun onActivityResumed(a: Activity) {
         current = WeakReference(a)
@@ -62,7 +67,10 @@ object GrndwrkFeedback {
       }
       override fun onActivityPaused(a: Activity) { Overlay.detach(a) }
       override fun onActivityStopped(a: Activity) {
-        if (--visible == 0) Connection.pause()
+        if (--visible == 0) {
+          Connection.pause()
+          Meetings.appLeft()
+        }
       }
       override fun onActivityCreated(a: Activity, b: Bundle?) {}
       override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}

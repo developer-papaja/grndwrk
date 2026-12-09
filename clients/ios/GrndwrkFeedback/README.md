@@ -15,7 +15,7 @@ GrndwrkFeedback is for your own debug builds. It shows a button that sends what 
 - **Wrap both the import and `start()` in `#if DEBUG`**, as below. A Release build then never calls it, and nothing references it, so the linker leaves it out (check with `nm` below). For certainty, link the package to the Debug configuration only.
 - **In an App Store build it never runs,** even if `start()` is called: it finds the App Store receipt, logs a fault and does nothing.
 - **In any other build that is not Debug** (Ad Hoc, TestFlight) it does nothing unless you call `start(allowOutsideDebug: true)`, and Xcode shows a warning that it is compiled in. The private accessibility switch is compiled only into Debug builds.
-- **Keep the debug-only keys out of the shipping Info.plist:** `NSLocalNetworkUsageDescription`, `NSBonjourServices`, `NSAllowsLocalNetworking`, and the microphone and speech keys if they are only for comments. Put them in a debug-only Info.plist, or add them with a build setting for Debug.
+- **Keep the debug-only keys out of the shipping Info.plist:** `NSLocalNetworkUsageDescription`, `NSBonjourServices`, `NSAllowsLocalNetworking`, and the microphone and speech keys if they are only for comments and meetings. Put them in a debug-only Info.plist, or add them with a build setting for Debug.
 - **Check an archive:** `nm -gU <App>.app/<App> | grep -i grndwrk` should print nothing for an App Store build.
 
 ## Add it
@@ -69,7 +69,7 @@ Loading the library alone does nothing: it starts only with `GRNDWRK_FEEDBACK=1`
 
 What does not work this way:
 - **A real iPhone.** iOS does not allow injecting libraries there. Link the package and call `start()` (see Add it).
-- **Speak,** unless the app's Info.plist already has `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription`. Typed comments work, and so does the keyboard's own mic.
+- **Speak, and recording a meeting on the phone,** unless the app's Info.plist already has `NSMicrophoneUsageDescription` and `NSSpeechRecognitionUsageDescription`. Typed comments work, and so does the keyboard's own mic; joining a meeting the Mac records works too, since the phone records nothing then.
 
 ## Pictures of the screens
 
@@ -140,11 +140,13 @@ With `--lan`, paired devices can only add comments, and ask about or delete thei
 
 ## Your comments on the phone
 
-The long press also says what the screen in view is for and who it is for, as grndwrk's map has it (its sitemap and personas), once grndwrk answers on the Mac or the Wi-Fi. A screen is matched by its navigation title, `.grndwrkScreen`, or its view type in the screen's `code:`.
+The long press also says what the screen in view is for and who it is for, as grndwrk's map has it (its sitemap and personas), once grndwrk answers on the Mac or the Wi-Fi. Away from it, through your team's relay or store, it uses the map's screens that came with the last status from there (kept on the phone). A screen is matched by its navigation title, `.grndwrkScreen`, or its view type in the screen's `code:`.
 
 Long press the grndwrk button, then **Show comments**. It opens on an overview: the connection, and how many fixes are ready to test, comments wait to be sent, and comments were sent. Each opens its list, and each comment its own page, with the picture taken when it was made.
 
-**Testing fixes.** A fix is ready to test once Claude has built it (`/feedback` when you ask it to fix, `/decisions` after a commit, or the product's own Claude Code); a fix that is only proposed never shows up here. Claude writes what changed and, after **To test:**, the steps. When fixes are ready, the grndwrk button gets a second part after a thin line: the test icon and how many, **💬 grndwrk │ ✓ 2**. Tap that part (with one fix it starts testing it right away), or tap **Test** next to one in the list. The rest of the button is for commenting, as always. The list closes, the app goes to the screen when it can, and a card stays on top with what changed and the steps. The steps are a checklist: mark each **Works** or **No** as you go. Try it, then **Approve: it works** (fixed in grndwrk) or **Reject** (it goes back with what is still wrong, for the next `/feedback`; the note starts with the steps you marked No). Drag the card up or down to see what is under it (it stays there for the next test); the computer icon opens the comment in grndwrk on the Mac, with its whole thread; the arrow folds it to one line; the cross stops testing. **Show on my Mac** on a comment's page opens it in grndwrk with its thread.
+**Testing what your agent built, one step at a time.** Near grndwrk (on this Mac, or its Wi-Fi with `--lan`), the phone tests everything ready to test in the map: thoughts your agent built, and fixes of comments made in any app, not only this phone's own. Away from it (through your team's relay or store) only this phone's own comments whose fix is built. A fix only proposed never shows up. When something is ready, the grndwrk button gets a second part after a thin line: the test icon and how many, **💬 grndwrk │ ✓ 2**. Tap that part (with one, it starts testing it right away), or **Test** next to one in the list. The rest of the button is for commenting, as always.
+
+A card stays over the app with one step at a time: **Step 2 of 4**, the step's words, how far your agent checked it itself (an icon and its note), and **Works**, **No** and **Skip**. The dots go back to a step; **End** goes to the end. When a step says where it happens (`[at: Appointments · "Book"]` in the steps your agent writes), the app goes to that screen (see `openScreen` below) and the element is outlined in blue, found by its words or accessibility identifier within three seconds while the screen draws; if it is not there, the card says `Could not find "Book" on this screen` and keeps the step. A step on the Mac (`[at: terminal]`, `[at: map]`) says **This step happens on the Mac**; one on a web page says **This step happens in the browser**. **No** asks what is wrong (type it, or **Speak**, as in the comment sheet), with **Add a picture of the screen** on: a picture of the app as it was when you tapped No, text fields drawn empty as in comment pictures. At the end: **Approve** when nothing was marked No, else **Send**, and grndwrk writes which steps work and what does not, with the pictures (at most six). "Changed since; try again" means your agent built it again meanwhile: test the new round. How far you got is kept on the phone for each thing and round, so leaving the app, another screen or testing again carries on where you were. Drag the card up or down by its handle (it also moves off an outlined element by itself); the computer icon opens a comment of yours in grndwrk on the Mac; the arrow folds the card; the cross stops testing. **Show on my Mac** on a comment's page opens it in grndwrk with its thread.
 
 To go to the screen by itself, tell the package how the app opens screens by name:
 
@@ -162,7 +164,8 @@ Without it, the card says which screen to go to.
 The lists:
 - **The connection,** in words, and what to check when it is off.
 - **Waiting to be sent:** comments that have not reached grndwrk yet. The menu has Send now and Share as a file, and a swipe deletes one.
-- **Ready to test:** comments of yours whose fix is built, with what changed and how to test it. Swipe right to approve one quickly. A fixed comment can be reopened from its page.
+- **Ready to test:** what your agent built, from the map when near it, and comments of yours whose fix is built, with what changed and how to test it. Swipe right to approve one quickly. A fixed comment can be reopened from its page.
+- **Meetings:** each meeting on this phone that is recording, being transcribed, waiting to be sent, or sent (gone after a day). Tap one that failed to try again, send its sound to your Mac's Whisper, or delete it.
 - **Sent to grndwrk:** comments that arrived, as they are in grndwrk now: a title you changed there, its status, and the id, for example `n_usez`. A swipe deletes one here **and in grndwrk**. If grndwrk is not reachable, it is deleted there once it is. Comments deleted in grndwrk disappear here.
 
 Pull down to check the connection, send what waits and update the list.
@@ -172,6 +175,20 @@ Each comment carries a random key that only the phone knows. grndwrk keeps it wi
 Apps can open the same list from their own debug menu with `GrndwrkFeedback.showComments()`.
 
 Giving important elements an `.accessibilityIdentifier("book-button")` makes comments easier to trace back to the code. It helps UI tests and VoiceOver too.
+
+## Meetings
+
+For talking about the product with the phone in hand: by the coffee machine with only your phone, or with a colleague at your Mac. Long press the grndwrk button, **Start a meeting**, give it a title, and tell the others the line the dialog shows ("This is recorded and transcribed on my phone." or "...on my Mac."). While it runs the button has a red dot (its tab too), and the long press has **Mark this moment** and **Stop the meeting**. Only the transcript is kept, in grndwrk's Inbox, for `/meeting` to turn into proposals.
+
+- **Your Mac records it already** (Start meeting in the map): the phone records nothing. **Start a meeting** joins it ("Your Mac is recording this meeting; this phone adds what it shows.") and adds what the phone shows to the transcript: each screen, each tap on a button (its label, never what a field holds) and each mark. When the Mac stops, the red dot goes within ten seconds. The long press then has **Leave the meeting** instead of Stop the meeting: it only stops this phone adding to it.
+- **Otherwise the phone records** (AAC, mono, 16 kHz, about 15 MB an hour), and notes what it shows the same way. **Transcribe with** in the long press picks who turns it into text, kept on the phone:
+  - **This phone** (the default): after Stop, Apple's speech recognition transcribes it, on the phone when it has the language (**Transcribe in** picks it; the phone's own language first). When the phone cannot do that language by itself it asks once whether the sound may go to Apple's speech service, or to your Mac's Whisper instead. Then the transcript goes to grndwrk, near it or through your team's relay (not a store), and the sound is deleted; the transcript is deleted from the phone once sent.
+  - **My Mac's Whisper:** the sound waits on the phone until it is near grndwrk again, then goes in pieces of 2 MB, never through a relay or store, and is deleted once the Mac has it all. The Mac transcribes it as it does meetings it records itself (`whisper-cli` and a model there).
+- The app in the background more than a minute stops the meeting, keeping what was recorded. Shorter, and it goes on (the gap is left out of the times).
+
+Recording needs `NSMicrophoneUsageDescription` and, to transcribe on the phone, `NSSpeechRecognitionUsageDescription` in the debug Info.plist; without them the menu item says which key to add. In the Simulator, which records the Mac's microphone, `GRNDWRK_MEETING_FILE=<a recording>` in the scheme's environment (Debug builds, Simulator only) is transcribed or sent in place of what was recorded, to check it end to end.
+
+Not done yet: the phone does not record in the background, nor show the transcript itself; the Android package does the same with its own speech service.
 
 ## Without grndwrk running
 
@@ -248,3 +265,6 @@ When several Grndwrks are on the network, the phone tries each until one answers
 ## Working on the package
 
 The iOS and Android packages are kept the same: a change to one goes into the other. [clients/TESTING.md](../../TESTING.md) has the steps to test both, against a test map of their own.
+
+- **Unit tests** (requests of guided testing and meetings, the pieces of sound, the map's screens away from the Mac): `xcodebuild test -scheme GrndwrkFeedback -destination 'platform=iOS Simulator,name=iPhone 17e'` in this folder.
+- **The sample app**, `clients/ios/Sample`: Vet Clinic, with Appointments, a booking sheet with a text field, Patients, and `openScreen`, linked to this folder's package. `VetClinic.xcodeproj` is written by `ruby make-project.rb` (the xcodeproj gem, which comes with CocoaPods). Its UI tests walk guided testing and meetings against a throwaway grndwrk; the file's header says how to run them.

@@ -30,10 +30,40 @@ internal class Dictation(private val context: Context) {
         return (0 until list.size()).map { list[it] }.filter { seen.add(it.toLanguageTag()) }
       }
 
+    /**
+     * The phone's own language when nothing was picked. When the recognizer does not offer it in the
+     * phone's own region (English in Sweden, en-SE), the language's most likely region (en-US, sv-SE),
+     * not the first one alphabetically, as iOS does.
+     */
+    val fallback: Locale get() = preferred(languages.firstOrNull() ?: Locale.getDefault(), offered)
+
+    /** The language tags the phone's recognizer offers, as it last said (Transcriber.languages). Null until asked. */
+    var offered: Set<String>?
+      get() = Env.prefs.getString("speech.offered", null)?.split(",")?.filter { it.isNotEmpty() }?.toSet()?.ifEmpty { null }
+      set(value) { Env.prefs.edit().putString("speech.offered", value?.joinToString(",") ?: "").apply() }
+
+    /** The most likely region of a language: en to en-US, sv to sv-SE (ICU's likely subtags). */
+    fun likely(locale: Locale): Locale = try {
+      val full = android.icu.util.ULocale.addLikelySubtags(android.icu.util.ULocale.forLanguageTag(locale.language))
+      Locale.Builder().setLanguage(full.language).setRegion(full.country).build()
+    } catch (_: Throwable) {
+      locale
+    }
+
+    /** `locale` when the recognizer offers it (or nobody knows yet), else its language's likely region, else any region of it. */
+    fun preferred(locale: Locale, offered: Set<String>?, likelyOf: (Locale) -> Locale = ::likely): Locale {
+      if (offered.isNullOrEmpty()) return locale
+      val tags = offered.map { it.lowercase().replace('_', '-') }
+      if (locale.toLanguageTag().lowercase() in tags) return locale
+      val likely = likelyOf(locale)
+      if (likely.toLanguageTag().lowercase() in tags) return likely
+      return tags.firstOrNull { it.substringBefore('-') == locale.language.lowercase() }?.let { Locale.forLanguageTag(it) } ?: locale
+    }
+
     var language: Locale
       get() {
         val saved = Env.prefs.getString(LANGUAGE, null)
-        return languages.firstOrNull { it.toLanguageTag() == saved } ?: languages.firstOrNull() ?: Locale.getDefault()
+        return languages.firstOrNull { it.toLanguageTag() == saved } ?: fallback
       }
       set(value) { Env.prefs.edit().putString(LANGUAGE, value.toLanguageTag()).apply() }
   }

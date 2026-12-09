@@ -173,7 +173,13 @@ internal object Store {
     // Nothing filed yet.
     if (status == 404) return emptyList()
     if (answer(status, listOf(200)) != Relay.Sent.LEFT || data == null) return null
-    return try { JSONObject(String(data)).optJSONArray("comments")?.objects() } catch (_: Exception) { null }
+    return try {
+      val answer = JSONObject(String(data))
+      TeamScreens.keep(answer.optJSONArray("screens"))
+      answer.optJSONArray("comments")?.objects()
+    } catch (_: Exception) {
+      null
+    }
   }
 
   /** 401 or 403: the store no longer takes the link. Kept until it does again, or the person joins with a new one. */

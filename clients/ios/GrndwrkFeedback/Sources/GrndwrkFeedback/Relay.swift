@@ -157,6 +157,8 @@ enum Relay {
       now.statusAt = at
       joined = now
     }
+    // The map's screens, for the long-press menu away from the Mac.
+    if let screens = answer["screens"] as? [[String: Any]] { TeamScreens.keep(screens) }
     return list
   }
 

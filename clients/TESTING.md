@@ -6,7 +6,7 @@ GrndwrkFeedback exists twice: for iOS in `clients/ios/GrndwrkFeedback` (Swift) a
 
 - A change to one package is made in the other in the same piece of work: a behavior, a message's wording, a field in a request, a check on what comes back. When it cannot be (a platform has no such thing), say so in the commit and in the package's README, as the Android README does for the loader.
 - Requests, keys and lines are grndwrk's: `src/server/devices.ts` and `src/server/pairing.ts` (signing, pairing), `src/relay/keys.ts` (relay keys and sealing), `src/shared-store/http.ts` (the store). Both packages follow them byte for byte; the server is the reference, not the other package.
-- File for file, they line up: `Locator`, `Connection` (with `Pairing`), `Outbox`, `Relay`, `Store`, `Join`, `Inspector`, `Snapshots`, `ScreenName`, `Dictation`, `Distribution`, and the UI (`Overlay`, `Compose` / `ComposeSheet`, `CommentsList`). Look in the same file on the other side.
+- File for file, they line up: `Locator`, `Connection` (with `Pairing`), `Outbox`, `Relay`, `Store`, `Join`, `Inspector`, `Snapshots`, `ScreenName`, `Dictation`, `Distribution`, `Guide` (testing one step at a time), `Meeting` (meetings on the phone), and the UI (`Overlay`, `Compose` / `ComposeSheet`, `CommentsList`). Look in the same file on the other side.
 - The two READMEs have the same sections in the same order. A section added to one is added to the other.
 
 ## Automated
@@ -14,10 +14,10 @@ GrndwrkFeedback exists twice: for iOS in `clients/ios/GrndwrkFeedback` (Swift) a
 | | iOS | Android |
 | --- | --- | --- |
 | Build | `xcodebuild -scheme GrndwrkFeedback -destination 'generic/platform=iOS Simulator' build` from the repository root (uses the root `Package.swift`) | `./gradlew :feedback:assembleDebug :sample:assembleDebug` in `clients/android` |
-| Unit tests | none yet | `./gradlew :feedback:testDebugUnitTest` in `clients/android`: keys, sealing, signing, pairing digits and links, checked against values from grndwrk's TypeScript |
+| Unit tests | `xcodebuild test -scheme GrndwrkFeedback -destination 'platform=iOS Simulator,name=iPhone 17e'` in `clients/ios/GrndwrkFeedback`: the requests of guided testing and meetings, the pieces of sound, and the map's screens away from the Mac | `./gradlew :feedback:testDebugUnitTest` in `clients/android`: keys, sealing, signing, pairing digits and links, checked against values from grndwrk's TypeScript, and `PhoneWorkTest` for guided testing, meetings, the pieces of sound and the map's screens away from the Mac |
 | Server side | `npm test` (`test/shots.test.ts`, the comment, pairing, relay and store tests) | the same |
 
-Neither package is built in CI yet.
+Android is built and unit-tested in CI (`.github/workflows/android.yml`); iOS is not yet.
 
 ## A test map of its own
 
@@ -32,7 +32,7 @@ grndwrk --port 7790 --no-open --lan
 
 The map is at `http://localhost:7790`, the phone listener at port 7792 with the pairing code it prints.
 
-- **iOS Simulator:** the sample is any app with the package; start it with `GrndwrkFeedback.start(server: URL(string: "http://localhost:7790"))`, or the loader with `GRNDWRK_SERVER=http://localhost:7790`.
+- **iOS Simulator:** the sample is Vet Clinic, `clients/ios/Sample/VetClinic.xcodeproj` (Appointments, a Book sheet with a text field, Patients, and `openScreen`), linked to the local package; run it with `GRNDWRK_SERVER=http://localhost:7790`. Its UI tests (`VetClinicUITests`) walk steps 13 to 15 when given `TEST_RUNNER_GRNDWRK_SERVER`, `TEST_RUNNER_SHOTS` and `TEST_RUNNER_GRNDWRK_MEETING_FILE` (see the test file's header). Any other app works too: start it with `GrndwrkFeedback.start(server: URL(string: "http://localhost:7790"))`, or the loader with `GRNDWRK_SERVER=http://localhost:7790`.
 - **Android emulator:** `./gradlew :sample:installDebug -PgrndwrkServer=http://10.0.2.2:7790` in `clients/android`, then open Vet Clinic.
 
 ## The same steps on both
@@ -50,7 +50,13 @@ Do each on the Simulator and on the emulator. What should happen is the same on 
 9. **The list.** Long press, Show comments: connection, Ready to test, Waiting, Sent; a comment's page with its picture, Show on my Mac, Delete (deleted in the map too).
 10. **Pair over the network.** Point the app at the phone listener (`http://localhost:7792` in the Simulator, `http://10.0.2.2:7792` in the emulator). The dot turns yellow; long press, Enter pairing code, type the code: connected, and `.grndwrk/lan-devices.json` lists the device. Also try Pair with the Mac: the map shows four digits, the phone the same four; Allow.
 11. **The relay and the store** (needs a relay or a store of your own, see the main README): Join with a store link or invite, by pasting and by QR code. Comments go through, Show on my Mac is not offered, and the status of a comment comes back.
+13. **Testing one step at a time.** In the test map, add a built thought whose `To test:` steps end in `[at: <a screen> · "<a button>"]`, `[at: "<a text in a sheet>"]` and `[at: terminal]`. The button counts it. Test: the app goes to the screen and outlines the button; an element that is not there says `Could not find "…" on this screen` after 3 seconds and is outlined once it shows. No asks what is wrong (Speak works) with Add a picture of the screen on, a picture with the fields empty. Stop the app and Test again: it carries on at the same step. Send: the thread gets "Tested on the phone: does not work yet." with each step that did not work, its note and its picture, and "Steps that work: …". Build it again and send the old round: "Changed since; try again".
+14. **A meeting your Mac records.** Start a meeting in the map, then Start a meeting on the phone: it says the Mac records it. Open screens, tap, Mark this moment: `.grndwrk/meetings/<id>/log.jsonl` has screen, tap and mark lines (a tap names its control, never what a field holds). Leave the meeting on the phone, or stop it in the map: the red dot goes within 10 seconds.
+15. **A meeting on the phone.** Transcribe with: This phone, Start a meeting, speak (in the Simulator set `GRNDWRK_MEETING_FILE` to a recording; in the emulator, whose microphone gives silence, replace `files/GrndwrkFeedback/meetings/<key>/audio.m4a` with `run-as` by a recording made with `say` and `ffmpeg -ac 1 -ar 16000 -c:a aac -b:a 32k`, over 30 seconds, and press Try again; it may ask to download the language first), Stop the meeting. The transcript lands in `.grndwrk/meetings/` with what was on screen between what was said, and the Inbox shows it with /meeting. Again with My Mac's Whisper and a recording over 2 MB: it goes in pieces and the Mac transcribes it. Leave the app for over a minute while recording: the meeting stops and is kept.
+16. **Away from the Mac** (the relay or a store): the long press shows the screen's purpose from the map's screens; Test offers only your own fixes, and the result reads "Step N does not work: …".
 12. **Release builds.** iOS: an Archive's binary has no grndwrk symbols (`nm`, see the iOS README). Android: `./gradlew :sample:assembleRelease` holds no `grndwrk.feedback` classes (`apkanalyzer dex packages`), and a debuggable build installed by Google Play would refuse to start.
+
+**Emulator:** an AVD with a lock-screen PIN cannot start apps from adb; use one without a PIN.
 
 ## On real phones
 

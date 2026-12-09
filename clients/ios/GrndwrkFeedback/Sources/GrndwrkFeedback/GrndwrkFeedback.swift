@@ -35,6 +35,7 @@ public enum GrndwrkFeedback {
     guard Distribution.mayRun(allowOutsideDebug: allowOutsideDebug) else { return }
     Locator.fixed = server
     Connection.start()
+    Meetings.setUp()
     if attach() { return }
     // Before the first scene is active there is no window to float over yet.
     NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { _ in

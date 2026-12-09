@@ -56,6 +56,10 @@ internal object Outbox {
     val checks: List<Check?> = emptyList(),
     /** One line on it from grndwrk: "1 tested automatically, 1 left for you." */
     val checkSummary: String? = null,
+    /** Which round of fixing grndwrk last said it is in. */
+    val round: String? = null,
+    /** Where each step happens, when the agent wrote it (`[at: Screen · "Text"]`). */
+    val places: List<Tests.Place?> = emptyList(),
   )
 
   /** A check the agent made: `automated` (a test ran and passed), `agent` (it tried it) or `outdated` (the step no longer fits). */
@@ -247,12 +251,10 @@ internal object Outbox {
     return Item(
       file, node, text, parts.joinToString(" · "), parseIso(c.str("written")), c.str("state"), c.str("fix"), c.str("screen"), c.str("test"),
       c.optJSONArray("steps")?.strings() ?: emptyList(),
-      c.optJSONArray("checks")?.let { a ->
-        (0 until a.length()).map { i ->
-          a.optJSONObject(i)?.let { o -> o.str("kind")?.takeIf { it in setOf("automated", "agent", "outdated") }?.let { Check(it, (o.str("note") ?: "").take(200)) } }
-        }
-      } ?: emptyList(),
+      Tests.checks(c.optJSONArray("checks")),
       c.str("check_summary")?.take(200),
+      c.str("round"),
+      Tests.places(c.optJSONArray("places")),
     )
   }
 
@@ -262,7 +264,8 @@ internal object Outbox {
    * Only from grndwrk on this Mac or the Wi-Fi, never through the relay.
    */
   suspend fun screenAbout(screen: Inspector.Screen): String? {
-    if (Connection.state !is Connection.State.Connected) return null
+    // Away from grndwrk: what the team's relay or store last sent with the status.
+    if (Connection.state !is Connection.State.Connected) return TeamScreens.find(screen.name, screen.component)?.let { aboutLines(it, screen.name) }
     val server = Locator.url() ?: return null
     val ask = JSONObject().put("screen", screen.name)
     screen.component?.let { ask.put("component", it) }
@@ -273,7 +276,12 @@ internal object Outbox {
     } catch (_: Why) {
       return null
     }
-    val lines = mutableListOf("This screen: ${found.str("title") ?: screen.name}")
+    return aboutLines(found, screen.name)
+  }
+
+  /** What the map says of a screen (`{ title, purpose, personas: [{ name, summary, jobs }] }`), in lines for the menu. */
+  fun aboutLines(found: JSONObject, name: String): String {
+    val lines = mutableListOf("This screen: ${found.str("title") ?: name}")
     found.str("purpose")?.takeIf { it.isNotEmpty() }?.let { lines += it }
     for (p in found.optJSONArray("personas")?.objects() ?: emptyList()) {
       lines += ""
@@ -284,7 +292,7 @@ internal object Outbox {
     return lines.joinToString("\n")
   }
 
-  private val statusFields = listOf("title", "status", "state", "fix", "test", "steps", "checks", "check_summary", "round")
+  private val statusFields = listOf("title", "status", "state", "fix", "test", "steps", "checks", "check_summary", "round", "places")
 
   /**
    * Ask grndwrk what became of the sent comments: their title and status
@@ -330,7 +338,8 @@ internal object Outbox {
 
   /** The status of comments sent through the team's store or relay, by their key: their id in grndwrk once a grndwrk on the team took them, and what became of them. */
   private suspend fun syncTeam() {
-    if ((Relay.joined == null && Store.joined == null) || read(sentFile).none { it.optBoolean("relay") }) return
+    // Asked even without comments sent that way: the status also carries the map's screens, for the menu.
+    if (Relay.joined == null && Store.joined == null) return
     val fromStore = if (Store.joined != null) Store.statuses() else null
     val fromRelay = if (Relay.joined != null) Relay.statuses() else null
     if (fromStore == null && fromRelay == null) return

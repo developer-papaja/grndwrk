@@ -158,8 +158,10 @@ enum Store {
     let (status, data) = await call(j.url, j.token, "GET", "files/status/\(j.commenter).json")
     // Nothing filed yet.
     if status == 404 { return [] }
-    guard answer(status, ok: [200]) == .left, let data,
-      let list = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["comments"] as? [[String: Any]] else { return nil }
+    guard answer(status, ok: [200]) == .left, let data, let file = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+      let list = file["comments"] as? [[String: Any]] else { return nil }
+    // The map's screens, for the long-press menu away from the Mac.
+    if let screens = file["screens"] as? [[String: Any]] { TeamScreens.keep(screens) }
     return list
   }
 

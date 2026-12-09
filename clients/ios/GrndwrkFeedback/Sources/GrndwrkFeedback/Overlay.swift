@@ -18,15 +18,29 @@ final class OverlayController: UIViewController {
   private var snapshotTimer: Timer?
   /// Green when grndwrk answers, orange when comments wait on the phone.
   private let dot = UIView()
+  /// Red while a meeting runs, on the button and on its tab.
+  private let meetingDot = UIView()
+  private let tabMeetingDot = UIView()
   /// Above the grndwrk button when fixes are ready: "2 to test". Opens the list.
   private let testPill = UIButton()
   /// While testing a fix: what changed, how to test it, Approve and Reject, over the app.
-  private let testCard = UIView()
-  private let testStack = UIStackView()
-  private(set) var testing: Outbox.Item?
+  let testCard = UIView()
+  let testStack = UIStackView()
+  var testing: Outbox.Item?
+  /// How far the person got with it, kept on the device (Guide.Run).
+  var testRun: Guide.Run?
+  /// The step's element, outlined while it is on screen.
+  let guideBox = UIView()
+  var guideTimer: Timer?
+  var guideTarget: (text: String?, id: String?)?
+  /// Where the step happens, or that its element was not found, in words.
+  var placeLine: String?
+  var guideMoved = false
+  var stepStart = Date()
+  var cardOpen = true
   /// Where the card's top sits, from the top of the safe area. Dragged by the person, kept for the next test.
-  private var cardTop: NSLayoutConstraint?
-  private var cardOffset: CGFloat = 8
+  var cardTop: NSLayoutConstraint?
+  var cardOffset: CGFloat = 8
   private let grabber = UIView()
   /// Shown on the grndwrk button for a moment when a picture of the screen was taken.
   private let camera = UIImageView(image: UIImage(systemName: "camera.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold)))
@@ -39,7 +53,7 @@ final class OverlayController: UIViewController {
   /// Where the button stood before a keyboard pushed it up, to go back to when it closes.
   private var beforeKeyboard: CGFloat?
   /// The lowest point anything of grndwrk's may reach: the safe area, or the top of the keyboard.
-  private var floorY: CGFloat { min(view.bounds.height - view.safeAreaInsets.bottom, keyboardTop ?? .greatestFiniteMagnitude) }
+  var floorY: CGFloat { min(view.bounds.height - view.safeAreaInsets.bottom, keyboardTop ?? .greatestFiniteMagnitude) }
 
   // What is picked: everything under the finger, smallest first, and which one is chosen.
   private var candidates: [Inspector.Found] = []
@@ -85,6 +99,28 @@ final class OverlayController: UIViewController {
     dot.layer.borderColor = dark.cgColor
     dot.isUserInteractionEnabled = false
     button.addSubview(dot)
+    for red in [meetingDot, tabMeetingDot] {
+      red.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+      red.layer.cornerRadius = 5
+      red.layer.borderWidth = 1.5
+      red.layer.borderColor = dark.cgColor
+      red.backgroundColor = .systemRed
+      red.isUserInteractionEnabled = false
+      red.isHidden = true
+    }
+    meetingDot.accessibilityLabel = "A meeting runs"
+    button.addSubview(meetingDot)
+    NotificationCenter.default.addObserver(forName: Meetings.changed, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.updateBadge() }
+    }
+    NotificationCenter.default.addObserver(forName: Meetings.says, object: nil, queue: .main) { [weak self] note in
+      let text = note.userInfo?["text"] as? String
+      MainActor.assumeIsolated { if let text { self?.flash(text) } }
+    }
+    NotificationCenter.default.addObserver(forName: Meetings.asks, object: nil, queue: .main) { [weak self] note in
+      let key = note.userInfo?["key"] as? String
+      MainActor.assumeIsolated { if let key { self?.askOnline(key) } }
+    }
 
     camera.tintColor = .white
     camera.backgroundColor = blue
@@ -174,6 +210,7 @@ final class OverlayController: UIViewController {
       MainActor.assumeIsolated {
         guard let self, UIApplication.shared.applicationState == .active else { return }
         Snapshots.tick(window: self.appWindow(), busy: self.picking || self.presentedViewController != nil)
+        Meetings.tick(window: self.appWindow())
       }
     }
   }
@@ -186,6 +223,7 @@ final class OverlayController: UIViewController {
       button.frame = CGRect(x: view.bounds.width - size.width - 16, y: view.bounds.height - safe.bottom - size.height - 24, width: size.width, height: size.height)
     }
     dot.frame.origin = CGPoint(x: button.bounds.width - 12, y: 1)
+    meetingDot.frame.origin = CGPoint(x: 2, y: button.bounds.height - 11)
     camera.frame.origin = CGPoint(x: -4, y: -6)
     let hintSize = hint.intrinsicContentSize
     hint.frame = CGRect(x: (view.bounds.width - hintSize.width) / 2, y: view.safeAreaInsets.top + 8, width: hintSize.width, height: hintSize.height)
@@ -252,6 +290,8 @@ final class OverlayController: UIViewController {
     line.tag = 1
     line.isUserInteractionEnabled = false
     edgeTab.addSubview(line)
+    tabMeetingDot.frame.origin = CGPoint(x: 9, y: 50)
+    edgeTab.addSubview(tabMeetingDot)
     edgeTab.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(unstashTapped)))
     edgeTab.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(pullTab(_:))))
     view.addSubview(edgeTab)
@@ -513,6 +553,8 @@ final class OverlayController: UIViewController {
     let count = Outbox.count
     var lines = [status(), Connection.viaStore ? "" : Store.status.map { "\($0)." } ?? "", Connection.viaRelay || Store.joined != nil ? "" : Relay.status.map { "\($0)." } ?? "", Snapshots.status(window: appWindow())].filter { !$0.isEmpty }
     if count > 0 { lines.append("\(count) \(count == 1 ? "comment waits" : "comments wait") to be sent.") }
+    if let mac = Meetings.joined { lines.append("Your Mac is recording \(mac.title.isEmpty ? "this meeting" : "\u{201C}\(mac.title)\u{201D}"); this phone adds what it shows.") }
+    if let m = Meetings.recording { lines.append("Recording a meeting on this phone: \(m.title).") }
     let sheet = UIAlertController(title: "grndwrk", message: lines.joined(separator: "\n"), preferredStyle: .actionSheet)
     if case .needsCode = Connection.state {
       sheet.addAction(UIAlertAction(title: "Pair with the Mac", style: .default) { [weak self] _ in self?.pair() })
@@ -522,11 +564,25 @@ final class OverlayController: UIViewController {
     if case .offline = Connection.state {
       sheet.addAction(UIAlertAction(title: "Connect with the Mac's address", style: .default) { [weak self] _ in self?.askForAddress() })
     }
-    let fixes = Outbox.toTest.count
+    let fixes = Guide.all.count
     if fixes > 0 {
       sheet.addAction(UIAlertAction(title: fixes == 1 ? "Test 1 fix" : "Test \(fixes) fixes", style: .default) { [weak self] _ in self?.showComments(.toTest) })
     }
     sheet.addAction(UIAlertAction(title: "Show comments", style: .default) { [weak self] _ in self?.showComments() })
+    if Meetings.isOn {
+      sheet.addAction(UIAlertAction(title: "Mark this moment", style: .default) { [weak self] _ in
+        Meetings.log("mark", title: self?.appWindow().map { Inspector.screen(of: $0).name })
+        self?.flash("Marked")
+      })
+      sheet.addAction(UIAlertAction(title: Meetings.joined != nil ? "Leave the meeting" : "Stop the meeting", style: .default) { [weak self] _ in self?.flash(Meetings.stop()) })
+    } else {
+      let missing = Meetings.missingKeys
+      sheet.addAction(UIAlertAction(title: missing.isEmpty ? "Start a meeting" : "Start a meeting (add \(missing.joined(separator: " and ")) to Info.plist)", style: .default) { [weak self] _ in self?.startMeeting() })
+      sheet.addAction(UIAlertAction(title: Meetings.transcriber == "phone" ? "Transcribe with: This phone" : "Transcribe with: My Mac's Whisper", style: .default) { [weak self] _ in self?.chooseTranscriber() })
+      if Meetings.transcriber == "phone" {
+        sheet.addAction(UIAlertAction(title: "Transcribe in: \(Meetings.name(Meetings.language))", style: .default) { [weak self] _ in self?.chooseLanguage() })
+      }
+    }
     if Snapshots.enabled, case .connected = Connection.state {
       sheet.addAction(UIAlertAction(title: "Take a picture of this screen", style: .default) { [weak self] _ in
         Snapshots.takeNow(window: self?.appWindow())
@@ -604,11 +660,19 @@ final class OverlayController: UIViewController {
     testPill.addAction(UIAction { [weak self] _ in
       guard let self else { return }
       // One fix: straight to testing it. More: the list to choose from.
-      let ready = Outbox.toTest
+      let ready = Guide.all
       if ready.count == 1 { self.startTesting(ready[0]) } else { self.showComments(.toTest) }
     }, for: .touchUpInside)
     view.addSubview(testPill)
     view.addSubview(divider)
+
+    guideBox.layer.borderColor = blue.cgColor
+    guideBox.layer.borderWidth = 3
+    guideBox.layer.cornerRadius = 6
+    guideBox.backgroundColor = blue.withAlphaComponent(0.1)
+    guideBox.isUserInteractionEnabled = false
+    guideBox.isHidden = true
+    view.addSubview(guideBox)
 
     testCard.backgroundColor = dark
     testCard.layer.cornerRadius = 20
@@ -656,7 +720,7 @@ final class OverlayController: UIViewController {
   }
 
   func updateTestPill() {
-    let count = Outbox.toTest.count
+    let count = Guide.all.count
     testPill.configuration?.title = "\(count)"
     testPill.accessibilityLabel = count == 1 ? "1 fix to test" : "\(count) fixes to test"
     testPill.isHidden = count == 0 || testing != nil || picking || button.isHidden || stashed != nil
@@ -679,201 +743,6 @@ final class OverlayController: UIViewController {
     view.bringSubviewToFront(divider)
   }
 
-  /// Test one fix: the list closes, the app goes to the screen when it can,
-  /// and a card stays on top with what changed, the steps, Approve and Reject.
-  func startTesting(_ item: Outbox.Item) {
-    testing = item
-    stepMarks = [:]
-    dismiss(animated: true)
-    var opened = false
-    if let name = item.screen, let open = GrndwrkFeedback.openScreen { opened = open(name) }
-    buildCard(item, opened: opened)
-    updateTestPill()
-  }
-
-  private func stopTesting() {
-    testing = nil
-    testCard.isHidden = true
-    updateTestPill()
-  }
-
-  private var cardOpen = true
-  /// Each step of the fix being tested, marked works (true) or not (false) by the person.
-  private var stepMarks: [Int: Bool] = [:]
-
-  /// What to say when it does not work: the steps marked as not working, to add to.
-  private func failedSteps(_ item: Outbox.Item) -> String {
-    item.steps.enumerated().compactMap { i, s in
-      stepMarks[i] == false ? "Step \(i + 1) (\(s.count > 60 ? s.prefix(57) + "..." : s)): " : nil
-    }.joined(separator: "\n")
-  }
-
-  /// One step: its number (or a tick or a cross), the words, and Works and No.
-  private func stepRow(_ i: Int, _ step: String, item: Outbox.Item, opened: Bool, light: UIColor) -> UIView {
-    let mark = stepMarks[i]
-    let badge = UILabel()
-    badge.text = mark == true ? "✓" : mark == false ? "✕" : "\(i + 1)"
-    badge.font = .systemFont(ofSize: 12, weight: .semibold)
-    badge.textAlignment = .center
-    badge.textColor = mark == true ? .systemGreen : mark == false ? .systemRed : light.withAlphaComponent(0.7)
-    badge.backgroundColor = (mark == true ? UIColor.systemGreen : mark == false ? .systemRed : light).withAlphaComponent(0.18)
-    badge.layer.cornerRadius = 11
-    badge.clipsToBounds = true
-    badge.widthAnchor.constraint(equalToConstant: 22).isActive = true
-    badge.heightAnchor.constraint(equalToConstant: 22).isActive = true
-    let words = UILabel()
-    words.text = step
-    words.font = .systemFont(ofSize: 14)
-    words.textColor = mark == true ? light.withAlphaComponent(0.55) : light
-    words.numberOfLines = 0
-    words.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    func toggle(_ title: String, _ value: Bool, _ color: UIColor) -> UIButton {
-      var c: UIButton.Configuration = mark == value ? .filled() : .gray()
-      c.title = title
-      c.cornerStyle = .capsule
-      c.buttonSize = .small
-      c.baseBackgroundColor = mark == value ? color : nil
-      c.baseForegroundColor = mark == value ? .white : light
-      let b = UIButton(configuration: c, primaryAction: UIAction { [weak self] _ in
-        guard let self else { return }
-        self.stepMarks[i] = self.stepMarks[i] == value ? nil : value
-        self.buildCard(item, opened: opened)
-      })
-      b.accessibilityLabel = "Step \(i + 1) \(value ? "works" : "does not work")"
-      b.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
-      return b
-    }
-    let buttons = UIStackView(arrangedSubviews: [toggle("Works", true, .systemGreen), toggle("No", false, .systemRed)])
-    buttons.spacing = 4
-    buttons.setContentHuggingPriority(.required, for: .horizontal)
-    // How far the agent checked this step itself: an icon in a column of its own before Works and No, so the icons
-    // line up; a tap spells it out under the words. Still the person's to mark.
-    var middle: UIView = words
-    var slot: UIView?
-    if item.checks.contains(where: { $0 != nil }) {
-      let column = UIView()
-      column.widthAnchor.constraint(equalToConstant: 26).isActive = true
-      column.heightAnchor.constraint(equalToConstant: 26).isActive = true
-      slot = column
-    }
-    if let check = item.checks.indices.contains(i) ? item.checks[i] : nil, let slot {
-      let note = UILabel()
-      note.text = check.words
-      note.font = .systemFont(ofSize: 11)
-      note.textColor = check.color
-      note.numberOfLines = 3
-      note.isHidden = true
-      var c = UIButton.Configuration.plain()
-      c.image = UIImage(systemName: check.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
-      c.baseForegroundColor = check.color
-      c.contentInsets = .zero
-      let icon = UIButton(configuration: c, primaryAction: UIAction { _ in note.isHidden.toggle() })
-      icon.accessibilityLabel = check.words
-      icon.translatesAutoresizingMaskIntoConstraints = false
-      slot.addSubview(icon)
-      NSLayoutConstraint.activate([icon.topAnchor.constraint(equalTo: slot.topAnchor), icon.bottomAnchor.constraint(equalTo: slot.bottomAnchor), icon.leadingAnchor.constraint(equalTo: slot.leadingAnchor), icon.trailingAnchor.constraint(equalTo: slot.trailingAnchor)])
-      let column = UIStackView(arrangedSubviews: [words, note])
-      column.axis = .vertical
-      column.alignment = .leading
-      column.spacing = 2
-      column.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-      middle = column
-    }
-    let row = UIStackView(arrangedSubviews: [badge, middle] + (slot.map { [$0] } ?? []) + [buttons])
-    row.spacing = 8
-    row.alignment = .top
-    return row
-  }
-
-  private func buildCard(_ item: Outbox.Item, opened: Bool) {
-    testStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-    let light = UIColor(white: 0.91, alpha: 1)
-    func text(_ t: String, _ size: CGFloat, _ weight: UIFont.Weight, _ color: UIColor) -> UILabel {
-      let l = UILabel()
-      l.text = t
-      l.font = .systemFont(ofSize: size, weight: weight)
-      l.textColor = color
-      l.numberOfLines = 0
-      return l
-    }
-    func small(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> UIButton {
-      var c = UIButton.Configuration.plain()
-      c.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
-      c.baseForegroundColor = light
-      let b = UIButton(configuration: c, primaryAction: UIAction { _ in action() })
-      b.accessibilityLabel = label
-      b.widthAnchor.constraint(equalToConstant: 44).isActive = true
-      b.heightAnchor.constraint(equalToConstant: 44).isActive = true
-      return b
-    }
-    let title = text("Testing: \(item.text)", 15, .semibold, light)
-    title.numberOfLines = 2
-    let fold = small(cardOpen ? "chevron.up" : "chevron.down", cardOpen ? "Show less" : "Show the steps") { [weak self] in
-      guard let self else { return }
-      self.cardOpen.toggle()
-      self.buildCard(item, opened: opened)
-    }
-    let close = small("xmark", "Stop testing") { [weak self] in self?.stopTesting() }
-    // The comment in grndwrk on the Mac, with its whole thread and what changed.
-    let mac = small("desktopcomputer", "Show on my Mac") { [weak self] in
-      guard let node = item.node else { return }
-      Task {
-        let ok = await Outbox.showOnMac(node: node)
-        self?.flash(ok ? "Open on your Mac" : "grndwrk is not reachable. Try again when connected.")
-      }
-    }
-    // Through the store nobody's map is asked to open anything.
-    let top = UIStackView(arrangedSubviews: Connection.throughStore ? [title, fold, close] : [title, mac, fold, close])
-    top.alignment = .center
-    testStack.addArrangedSubview(top)
-
-    if cardOpen {
-      if !opened {
-        testStack.addArrangedSubview(text(item.screen.map { "Go to \($0) in the app." } ?? "Go to where the comment was made.", 14, .semibold, light))
-      }
-      if let fix = item.fix, !fix.isEmpty {
-        testStack.addArrangedSubview(text("What changed", 11, .semibold, light.withAlphaComponent(0.55)))
-        testStack.addArrangedSubview(text(fix, 14, .regular, light))
-      }
-      if item.steps.isEmpty {
-        testStack.addArrangedSubview(text("To test", 11, .semibold, light.withAlphaComponent(0.55)))
-        testStack.addArrangedSubview(text(item.test?.isEmpty == false ? item.test! : "Try what the comment was about, and see whether it is right now.", 14, .regular, light))
-      } else {
-        let works = item.steps.indices.filter { stepMarks[$0] == true }.count
-        testStack.addArrangedSubview(text("To test · \(works) of \(item.steps.count) work", 11, .semibold, light.withAlphaComponent(0.55)))
-        for (i, step) in item.steps.enumerated() { testStack.addArrangedSubview(stepRow(i, step, item: item, opened: opened, light: light)) }
-      }
-    }
-
-    func action(_ title: String, _ color: UIColor, filled: Bool, _ run: @escaping () -> Void) -> UIButton {
-      var c: UIButton.Configuration = filled ? .filled() : .tinted()
-      c.title = title
-      c.cornerStyle = .capsule
-      c.baseBackgroundColor = color
-      c.baseForegroundColor = filled ? .white : color
-      c.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
-      let b = UIButton(configuration: c, primaryAction: UIAction { _ in run() })
-      b.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-      return b
-    }
-    let failing = stepMarks.values.contains(false)
-    let reject = action(failing ? "Reject: send back" : "Reject", .systemRed, filled: failing) { [weak self] in self?.rejectTested(item) }
-    let approve = action("Approve: it works", .systemGreen, filled: !failing) { [weak self] in self?.sendTested(item, works: true) }
-    let row = UIStackView(arrangedSubviews: [reject, UIView(), approve])
-    row.alignment = .center
-    row.spacing = 8
-    if let last = testStack.arrangedSubviews.last { testStack.setCustomSpacing(16, after: last) }
-    testStack.addArrangedSubview(row)
-
-    testCard.isHidden = false
-    view.bringSubviewToFront(testCard)
-    // Folding or unfolding changes its height: keep it on the screen where it was put.
-    view.layoutIfNeeded()
-    let room = floorY - view.safeAreaInsets.top - testCard.bounds.height - 8
-    cardOffset = max(8, min(cardOffset, room))
-    cardTop?.constant = cardOffset
-  }
-
   @objc private func moveCard(_ pan: UIPanGestureRecognizer) {
     let move = pan.translation(in: view).y
     pan.setTranslation(.zero, in: view)
@@ -882,31 +751,64 @@ final class OverlayController: UIViewController {
     cardTop?.constant = cardOffset
   }
 
-  private func rejectTested(_ item: Outbox.Item) {
-    let alert = UIAlertController(title: "Reject", message: "What is still wrong? It goes back to grndwrk with the comment, for the next /feedback.", preferredStyle: .alert)
-    let start = failedSteps(item)
-    alert.addTextField { $0.placeholder = "Optional"; $0.text = start }
-    alert.addAction(UIAlertAction(title: "Reject", style: .destructive) { [weak self] _ in
-      self?.sendTested(item, works: false, note: alert.textFields?.first?.text ?? "")
-    })
-    // Rejects it now, and opens it in the map on the Mac to write what is still wrong there. Not through a store.
-    if !Connection.throughStore {
-      alert.addAction(UIAlertAction(title: "Reject and write on the Mac", style: .default) { [weak self] _ in
-        self?.sendTested(item, works: false, note: alert.textFields?.first?.text ?? "", onMac: true)
+  // MARK: Meetings
+
+  /// Start a meeting: join the one the Mac records, or record here with a title.
+  func startMeeting() {
+    Task {
+      if Outbox.isNear, await Meetings.onMac() != nil {
+        if case .joined = await Meetings.start(title: "") { flash("Your Mac is recording this meeting; this phone adds what it shows.") }
+        return
+      }
+      if let key = Meetings.missingKeys.first {
+        let alert = UIAlertController(title: "Start a meeting", message: "To record a meeting on this phone, add \(key) to the app's debug Info.plist, with a line saying why. NSMicrophoneUsageDescription records; NSSpeechRecognitionUsageDescription transcribes on the phone.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .cancel))
+        return present(alert, animated: true)
+      }
+      let alert = UIAlertController(title: "Start a meeting", message: "Tell the others: \u{201C}\(Meetings.tellOthers)\u{201D}", preferredStyle: .alert)
+      alert.addTextField { $0.placeholder = "What is it about?"; $0.autocapitalizationType = .sentences }
+      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+      alert.addAction(UIAlertAction(title: "Start", style: .default) { [weak self] _ in
+        let title = alert.textFields?.first?.text ?? ""
+        Task {
+          switch await Meetings.start(title: title) {
+          case .joined: self?.flash("Your Mac is recording this meeting; this phone adds what it shows.")
+          case .recording: self?.flash("Recording. Long press the grndwrk button to mark a moment or stop.")
+          case .failed(let why): self?.flash(why)
+          }
+        }
       })
+      present(alert, animated: true)
     }
-    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-    present(alert, animated: true)
   }
 
-  private func sendTested(_ item: Outbox.Item, works: Bool, note: String = "", onMac: Bool = false) {
-    guard let node = item.node else { return }
-    Task {
-      let ok = await Outbox.tested(node: node, works: works, note: note, onMac: onMac)
-      guard ok else { return flash("grndwrk is not reachable. Try again when connected.") }
-      stopTesting()
-      flash(works ? "Approved. It is fixed in grndwrk." : onMac ? "Rejected. Write what is still wrong on your Mac." : "Rejected. It is back in grndwrk with your note.")
+  func chooseTranscriber() {
+    let sheet = UIAlertController(title: "Transcribe with", message: "Only the transcript is kept, in grndwrk. My Mac's Whisper takes the sound once the phone is near the Mac again.", preferredStyle: .actionSheet)
+    for (value, title) in [("phone", "This phone"), ("mac", "My Mac's Whisper")] {
+      sheet.addAction(UIAlertAction(title: (Meetings.transcriber == value ? "\u{2713} " : "") + title, style: .default) { _ in Meetings.transcriber = value })
     }
+    sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    sheet.popoverPresentationController?.sourceView = button
+    present(sheet, animated: true)
+  }
+
+  func chooseLanguage() {
+    let nav = UINavigationController(rootViewController: LanguageController())
+    present(nav, animated: true)
+  }
+
+  /// This language is not on the phone for transcribing: the sound would go to Apple's speech service. Asked once.
+  func askOnline(_ key: String) {
+    var host: UIViewController = self
+    while let next = host.presentedViewController { host = next }
+    if host is UIAlertController { return }
+    let m = Meetings.list.first { $0.key == key }
+    let language = m.map { Meetings.name(Locale(identifier: $0.language)) } ?? "this language"
+    let alert = UIAlertController(title: "Transcribe online?", message: "This phone cannot transcribe \(language) by itself. To transcribe it here, the sound goes to Apple's speech service. Or send it to your Mac's Whisper.", preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "Use Apple's speech", style: .default) { _ in Meetings.allowOnline(key) })
+    alert.addAction(UIAlertAction(title: "Send to my Mac's Whisper", style: .default) { _ in Meetings.toMac(key) })
+    alert.addAction(UIAlertAction(title: "Not now", style: .cancel))
+    host.present(alert, animated: true)
   }
 
   /// Hiding is until the app is opened again: say so before it is gone.
@@ -1247,11 +1149,14 @@ final class OverlayController: UIViewController {
     case .unknown: dot.backgroundColor = .systemGray
     }
     button.accessibilityValue = status()
+    meetingDot.isHidden = !Meetings.isOn
+    tabMeetingDot.isHidden = !Meetings.isOn
     // Grow or shrink to the left, keeping the button where the person put it.
     guard button.frame != .zero else { return }
     let size = minimumTap(button.intrinsicContentSize)
     button.frame = CGRect(x: button.frame.maxX - size.width, y: button.frame.minY, width: size.width, height: size.height)
     dot.frame.origin = CGPoint(x: button.bounds.width - 12, y: 1)
+    meetingDot.frame.origin = CGPoint(x: 2, y: button.bounds.height - 11)
     camera.frame.origin = CGPoint(x: -4, y: -6)
     layoutTestPill()
   }
@@ -1270,7 +1175,7 @@ final class OverlayController: UIViewController {
   }
 
   /// The app's own window, not this overlay.
-  private func appWindow() -> UIWindow? {
+  func appWindow() -> UIWindow? {
     let windows = view.window?.windowScene?.windows ?? []
     return windows.first { $0 !== view.window && $0.isKeyWindow } ?? windows.first { $0 !== view.window && !$0.isHidden }
   }

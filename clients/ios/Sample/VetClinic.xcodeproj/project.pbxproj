@@ -1,0 +1,466 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7A3C85D408BB8607401A26A8 /* VetClinicApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41789AA125A88DF0FC24113C /* VetClinicApp.swift */; };
+		B8F2A1CBF342A3C2C6C98D40 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F25A59A81AA5742685AC18DE /* Foundation.framework */; };
+		CEDBDA01456BCC36343337FB /* VetClinicUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AA9B5C3B4256E658B901B2C /* VetClinicUITests.swift */; };
+		F97AAE4E9AC62A1A0308E986 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F25A59A81AA5742685AC18DE /* Foundation.framework */; };
+		FAACE33F89940B43099A31C1 /* GrndwrkFeedback in Frameworks */ = {isa = PBXBuildFile; productRef = 758E650494BCA570D3F2A1A7 /* GrndwrkFeedback */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		D1B4394ADE3BDF881F0B62B4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 642F9A94D50604C7DF50871C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5E3B3CD47478F0A00CA9398D;
+			remoteInfo = VetClinic;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		2AA9B5C3B4256E658B901B2C /* VetClinicUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VetClinicUITests.swift; sourceTree = "<group>"; };
+		41789AA125A88DF0FC24113C /* VetClinicApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VetClinicApp.swift; sourceTree = "<group>"; };
+		467D9BA3D8457C86D9466FD4 /* VetClinic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VetClinic.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8207C04F0C38E744FA58E756 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		EC7FDDD494D91BA23E30E4E7 /* VetClinicUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VetClinicUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F25A59A81AA5742685AC18DE /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1FACFB9E6163F6C311D132C7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B8F2A1CBF342A3C2C6C98D40 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B414B91CF376F58B88273BF8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F97AAE4E9AC62A1A0308E986 /* Foundation.framework in Frameworks */,
+				FAACE33F89940B43099A31C1 /* GrndwrkFeedback in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3E106371F4EA047009AC9377 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				F25A59A81AA5742685AC18DE /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		3FF1C2C4A4F89D9DA6634D3A /* VetClinic */ = {
+			isa = PBXGroup;
+			children = (
+				41789AA125A88DF0FC24113C /* VetClinicApp.swift */,
+				8207C04F0C38E744FA58E756 /* Info.plist */,
+			);
+			name = VetClinic;
+			path = VetClinic;
+			sourceTree = "<group>";
+		};
+		85F949FE4A4BE5C2E65026F8 /* VetClinicUITests */ = {
+			isa = PBXGroup;
+			children = (
+				2AA9B5C3B4256E658B901B2C /* VetClinicUITests.swift */,
+			);
+			name = VetClinicUITests;
+			path = VetClinicUITests;
+			sourceTree = "<group>";
+		};
+		ACFC60FD47C9F31C810B9F56 = {
+			isa = PBXGroup;
+			children = (
+				E9A7490765096A3C76B6C3B9 /* Products */,
+				BAF3B6CF112DEF7DDA6B7DC6 /* Frameworks */,
+				3FF1C2C4A4F89D9DA6634D3A /* VetClinic */,
+				85F949FE4A4BE5C2E65026F8 /* VetClinicUITests */,
+			);
+			sourceTree = "<group>";
+		};
+		BAF3B6CF112DEF7DDA6B7DC6 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				3E106371F4EA047009AC9377 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		E9A7490765096A3C76B6C3B9 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				467D9BA3D8457C86D9466FD4 /* VetClinic.app */,
+				EC7FDDD494D91BA23E30E4E7 /* VetClinicUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		5E3B3CD47478F0A00CA9398D /* VetClinic */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8538F38CFC1DF4C67472B69D /* Build configuration list for PBXNativeTarget "VetClinic" */;
+			buildPhases = (
+				0E65FA3C55F8E06385E0B7CC /* Sources */,
+				B414B91CF376F58B88273BF8 /* Frameworks */,
+				BE078459ECA917D9832DF479 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VetClinic;
+			packageProductDependencies = (
+				758E650494BCA570D3F2A1A7 /* GrndwrkFeedback */,
+			);
+			productName = VetClinic;
+			productReference = 467D9BA3D8457C86D9466FD4 /* VetClinic.app */;
+			productType = "com.apple.product-type.application";
+		};
+		8CB4531E1022EE60EF0D68B9 /* VetClinicUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 738FAF1D2DDCEEDD3A0D80FD /* Build configuration list for PBXNativeTarget "VetClinicUITests" */;
+			buildPhases = (
+				4FB1258C1A085AB1711DD40A /* Sources */,
+				1FACFB9E6163F6C311D132C7 /* Frameworks */,
+				4B696344B5C054B9B7978096 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				259297E4DD767E436D204D39 /* PBXTargetDependency */,
+			);
+			name = VetClinicUITests;
+			productName = VetClinicUITests;
+			productReference = EC7FDDD494D91BA23E30E4E7 /* VetClinicUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		642F9A94D50604C7DF50871C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 1C1DD0B5A9D54684DF24EA3F /* Build configuration list for PBXProject "VetClinic" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = ACFC60FD47C9F31C810B9F56;
+			minimizedProjectReferenceProxies = 0;
+			packageReferences = (
+				FA9D358D94567640E45208FC /* XCLocalSwiftPackageReference "GrndwrkFeedback" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = E9A7490765096A3C76B6C3B9 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5E3B3CD47478F0A00CA9398D /* VetClinic */,
+				8CB4531E1022EE60EF0D68B9 /* VetClinicUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4B696344B5C054B9B7978096 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BE078459ECA917D9832DF479 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0E65FA3C55F8E06385E0B7CC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7A3C85D408BB8607401A26A8 /* VetClinicApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4FB1258C1A085AB1711DD40A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CEDBDA01456BCC36343337FB /* VetClinicUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		259297E4DD767E436D204D39 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = VetClinic;
+			target = 5E3B3CD47478F0A00CA9398D /* VetClinic */;
+			targetProxy = D1B4394ADE3BDF881F0B62B4 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1FABB0E94669932A040D6A0F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		27456F9F4A1A33ED333FEA86 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VetClinic/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.grndwrk.VetClinic;
+				PRODUCT_NAME = VetClinic;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		35BBD3F13FD53045398481E8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VetClinic/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = dev.grndwrk.VetClinic;
+				PRODUCT_NAME = VetClinic;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		35EBFF85A7DF13EAD632B6C8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.grndwrk.VetClinicUITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = VetClinic;
+			};
+			name = Debug;
+		};
+		523B88533F0B7ECE365E98B0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		577C386E0EBC08E6A9E11E85 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.grndwrk.VetClinicUITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = VetClinic;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1C1DD0B5A9D54684DF24EA3F /* Build configuration list for PBXProject "VetClinic" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				523B88533F0B7ECE365E98B0 /* Debug */,
+				1FABB0E94669932A040D6A0F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		738FAF1D2DDCEEDD3A0D80FD /* Build configuration list for PBXNativeTarget "VetClinicUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				577C386E0EBC08E6A9E11E85 /* Release */,
+				35EBFF85A7DF13EAD632B6C8 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8538F38CFC1DF4C67472B69D /* Build configuration list for PBXNativeTarget "VetClinic" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				27456F9F4A1A33ED333FEA86 /* Release */,
+				35BBD3F13FD53045398481E8 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		FA9D358D94567640E45208FC /* XCLocalSwiftPackageReference "GrndwrkFeedback" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../GrndwrkFeedback;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		758E650494BCA570D3F2A1A7 /* GrndwrkFeedback */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FA9D358D94567640E45208FC /* XCLocalSwiftPackageReference "GrndwrkFeedback" */;
+			productName = GrndwrkFeedback;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 642F9A94D50604C7DF50871C /* Project object */;
+}

@@ -102,7 +102,8 @@ internal object Connection {
       // This Mac, from the emulator: nothing travels over the network, no key needed.
       if (isThisMac(server) && !first.has("paired")) {
         proven = server
-        return set(State.Connected(project, host))
+        set(State.Connected(project, host))
+        return nearChecked()
       }
       // Anything on the Wi-Fi can call itself grndwrk. Comments and pictures go
       // only to a grndwrk that proves it holds this phone's key; the key itself
@@ -111,7 +112,8 @@ internal object Connection {
       if (key != null) {
         Pairing.current = key
         proven = server
-        return set(State.Connected(project, host))
+        set(State.Connected(project, host))
+        return nearChecked()
       }
       Pairing.current = null
       set(State.NeedsCode(project, host))
@@ -122,6 +124,12 @@ internal object Connection {
     }
   }
 
+  /** Near grndwrk, at every check: what is ready to test in the map, and meetings that wait to be sent. */
+  private suspend fun nearChecked() {
+    Tests.refresh()
+    Meetings.flush()
+  }
+
   /** Away from grndwrk's Wi-Fi, with the team's store or relay joined: what waits goes there, and the status of what went comes back. */
   private suspend fun throughTeam() {
     if (Relay.joined == null && Store.joined == null) return
@@ -129,6 +137,8 @@ internal object Connection {
     if (Relay.joined != null) Relay.check()
     Outbox.flush()
     Outbox.sync()
+    Tests.refresh()
+    Meetings.flush()
   }
 
   /** The key this phone keeps for the project, if the grndwrk at this address proves it holds it too. */

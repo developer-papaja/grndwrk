@@ -294,6 +294,21 @@ internal object Inspector {
     return texts to ids
   }
 
+  /**
+   * An element of the screen in view by its words (as TalkBack reads them) or its test tag or view id,
+   * for a step to test (`[at: Screen · "Book"]`). The same words first, then words that hold them;
+   * of several, the smallest. Null when the screen shows none.
+   */
+  fun find(activity: Activity, text: String?, id: String?): Found? {
+    val nodes = read(activity).nodes
+    val pick = { list: List<Node> -> list.minByOrNull { area(it.frame) }?.let { Found(Rect(it.frame), it.label, it.identifier, it.role) } }
+    if (!id.isNullOrEmpty()) pick(nodes.filter { it.identifier == id })?.let { return it }
+    val want = text?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+    val labelled = nodes.filter { it.element && it.label != null }
+    pick(labelled.filter { it.label!!.trim().lowercase() == want })?.let { return it }
+    return pick(labelled.filter { it.label!!.lowercase().contains(want) })
+  }
+
   /** An area the person framed by hand: what TalkBack reads inside it, top to bottom, and the first id there. */
   fun area(activity: Activity, frame: Rect): Found {
     val grown = Rect(frame).apply { inset(-2, -2) }

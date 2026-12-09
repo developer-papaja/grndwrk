@@ -121,11 +121,18 @@ Elements are read the way TalkBack reads them: Compose semantics (text, content 
 
 ## Out of the way
 
-Drag the grndwrk button anywhere. Flick it against the left or right side and it tucks away into a small tab on that edge; tap the tab, or pull it out, to bring it back. Long press it for the menu: where comments go, this screen as the map has it, Test N fixes, Show comments, Pair with the Mac, Join with an invite, and Hide.
+Drag the grndwrk button anywhere. Flick it against the left or right side and it tucks away into a small tab on that edge; tap the tab, or pull it out, to bring it back. Long press it for the menu: where comments go, this screen as the map has it (away from the Mac, from what the team's relay or store last sent), Test N fixes, Start a meeting, Show comments, Pair with the Mac, Join with an invite, and Hide.
 
-## Testing fixes
+## Testing, one step at a time
 
-When your agent built a fix for a comment made on this phone, the button gets a second part, the test icon and how many. Tap it: the app goes to the screen the comment was made on (when you set `GrndwrkFeedback.openScreen`), and a card shows what changed and the steps to test, each with Works and No. **Approve** marks it fixed in the map. **Reject** asks what is still wrong and sends it back to your agent. **Reject and write on the Mac** opens it in the map with the reply box ready.
+Near grndwrk (the emulator on this Mac, or a phone paired over `--lan`), the button's second part counts everything ready to test in the map: thoughts your agent built and fixes of comments made in an app, not only this phone's own. Away from it (through the team's relay or store) it counts this phone's own fixes only.
+
+Tap it (or **Ready to test** in Show comments, then **Test**). A card goes through the steps one at a time: "Step 2 of 4", the step, how far your agent checked it, and **Works**, **No** and **Skip**, with a dot per step to go back and **End**.
+
+- A step written with a place (`[at: Settings · "Allow online booking"]`, or `#a_test_tag`) opens that screen through `GrndwrkFeedback.openScreen`, finds the element by its words or test tag within three seconds, and outlines it; the card moves to the half of the screen away from it. Not found: `Could not find "…" on this screen`. Steps on the Mac or in the browser say so.
+- **No** asks what is wrong (type it, or Speak), with **Add a picture of the screen** on by default: the screen as it was when No was tapped, text fields drawn empty, never of a secure window.
+- At the end: "2 work, 1 does not, 1 not tried.", then **Approve** or **Send**. Near, each step's result and picture goes to grndwrk; away, this phone's own comments only, the notes folded into one, without pictures. A result for an older round settles nothing: "Changed since; try again".
+- The run is kept on the phone per test and round, so leaving the app or Test again carries on where it was.
 
 ```kotlin
 GrndwrkFeedback.openScreen = { name ->
@@ -135,6 +142,19 @@ GrndwrkFeedback.openScreen = { name ->
   }
 }
 ```
+
+## Meetings
+
+Long press, **Start a meeting**. Tell the others what the alert says ("This is recorded and transcribed on my phone." or "...on my Mac.").
+
+- **Your Mac records already** (a meeting started in the map): the phone does not record. It adds what it shows: each screen, each tap on a control (its label, never what a field holds) and each **Mark this moment**, sent every two seconds. **Leave the meeting** stops adding; the Mac goes on recording.
+- **Otherwise the phone records** (AAC, mono, 16 kHz). **Transcribe with: This phone** (the default) transcribes with Android's own speech recognition, on the device when the phone has it (Android 13 or later; a language not on the phone yet is downloaded, and meanwhile it asks once whether to use Google's speech online or your Mac's Whisper). **My Mac's Whisper** keeps the sound until the phone is near the Mac and sends it in pieces. **Transcribe in** picks the language. Only the transcript is kept: the sound is deleted once transcribed, and the transcript once it reached grndwrk. A transcript goes near the Mac or through the team's relay, never through a team's store; the sound goes near the Mac only.
+- A red dot on the button (and its tab) while a meeting runs. Leaving the app for more than a minute stops the meeting and keeps what was recorded.
+- Show comments, **Meetings**: each meeting on this phone and where it stands; a failed one offers Try again, Send to my Mac's Whisper, Delete.
+
+The microphone is `android.permission.RECORD_AUDIO`, which the package's manifest already adds to debug builds; it is asked for the first time a meeting starts. If the app's manifest removes it, the menu says so.
+
+Not done yet: taps inside the app's own dialogs and bottom sheets are not logged (only the screen behind them); before Android 13 a meeting is always sent to the Mac's Whisper.
 
 ## Without grndwrk running
 

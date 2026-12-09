@@ -64,6 +64,8 @@ internal object Overlay {
   private lateinit var testPart: TextView
   private lateinit var dot: View
   private lateinit var camera: View
+  /** Red while a meeting runs: on the button, and on its tab when tucked away. */
+  private lateinit var recDot: View
   /** Where the button's right edge and top sit in the activity's window, kept from one screen to the next. */
   private var right = -1
   private var top = -1
@@ -88,16 +90,23 @@ internal object Overlay {
   /** The comment sheet is open: no pictures of the screen meanwhile. */
   private var composing = false
 
-  // Testing a fix.
-  var testing: Outbox.Item? = null
+  // Testing, one step at a time.
+  var testing: Tests.Item? = null
     private set
+  private var testRun: Tests.Run? = null
+  /** Every step was gone through, or End tapped: Approve or Send. */
+  private var ending = false
+  /** Where the step happens, when it is not here: "This step happens on the Mac", "Could not find ...". */
+  private var placeNote: String? = null
+  /** Looking for the step's element while the screen draws; a newer look replaces it. */
+  private var seeking: Any? = null
   private var card: DragFrame? = null
   private var cardParams: WindowManager.LayoutParams? = null
   private var cardOffset = -1
   private var cardOpen = true
-  /** Each step of the fix being tested, marked works (true) or not (false) by the person. */
-  private var stepMarks = mutableMapOf<Int, Boolean>()
-  private var testOpened = false
+  /** The outline of the step's element, a panel that takes no touches. */
+  private var mark: PickLayer? = null
+  private var markParams: WindowManager.LayoutParams? = null
 
   // Messages and the keyboard.
   private var toast: TextView? = null
@@ -116,6 +125,8 @@ internal object Overlay {
       Snapshots.tick(a, busy = picking || composing || dialogs > 0 || Windows.above(a).isNotEmpty())
       follow()
       checkKeyboard()
+      // While a meeting runs, the screen in view is logged when it changes.
+      if (Meetings.running && dialogs == 0) Meetings.sawScreen(Inspector.screen(a).name)
       Env.main.postDelayed(this, 1000)
     }
   }
@@ -193,13 +204,20 @@ internal object Overlay {
     // A dialog or sheet takes the focus when it opens and gives it back when it closes: follow it then, once it is laid out.
     focusListener = ViewTreeObserver.OnWindowFocusChangeListener { Env.main.postDelayed({ follow() }, 150) }
     decor.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+    watchTaps(a)
+    Meetings.askOnline = { answer -> askOnline(answer) }
     updateBadge()
-    testing?.let { buildCard(it, testOpened) }
+    if (testing != null) {
+      buildCard()
+      // A new screen (the step opened it): look for the step's element there.
+      if (!ending) testRun?.let { r -> goToStepAgain(r.step) }
+    }
     Env.main.removeCallbacks(ticker)
     Env.main.postDelayed(ticker, 1000)
   }
 
   private fun removeWindows() {
+    activity?.let { unwatchTaps(it) }
     attached = false
     anchor = null
     Env.main.removeCallbacks(ticker)
@@ -211,7 +229,10 @@ internal object Overlay {
     }
     layoutListener = null
     focusListener = null
-    for (v in listOf<View?>(buttonRoot, tab, card, toast, layer)) remove(v)
+    for (v in listOf<View?>(buttonRoot, tab, card, toast, layer, mark)) remove(v)
+    mark = null
+    markParams = null
+    seeking = null
     buttonRoot = null
     tab = null
     card = null
@@ -264,7 +285,7 @@ internal object Overlay {
     // grndwrk's own sheet or menu is up: everything stays where it is under it.
     if (!attached || dialogs > 0) return
     val front = Windows.front(a) ?: return
-    val ours = listOf(buttonRoot to buttonParams, tab to tabParams, card to cardParams, layer to layerParams)
+    val ours = listOf(buttonRoot to buttonParams, tab to tabParams, mark to markParams, card to cardParams, layer to layerParams)
     if (front === anchor && ours.all { (v, p) -> v == null || p == null || v.isAttachedToWindow }) return
     anchor = front
     gwLog.info(if (front === a.window?.decorView) "The button is back on the screen" else "The button moved above a dialog or sheet in front")
@@ -325,6 +346,8 @@ internal object Overlay {
         updateBadge()
       },
       Bus.on(Bus.TOOK_PICTURE) { blinkCamera() },
+      Bus.on(Bus.TESTS) { updateBadge() },
+      Bus.on(Bus.MEETING) { info -> meetingChanged(info) },
     )
   }
 
@@ -363,11 +386,17 @@ internal object Overlay {
     // The right part of the same capsule: the test icon and how many.
     testPart = a.pill("0", Glyph.TEST, Color.TRANSPARENT, Colors.light) {
       // One fix: straight to testing it. More: the list to choose from.
-      val ready = Outbox.toTest
+      val ready = Tests.all
       if (ready.size == 1) startTesting(ready[0]) else showComments(CommentsList.Mode.TO_TEST)
     }
     testPart.background = null
     testPart.setPadding(a.dp(12), a.dp(10), a.dp(16), a.dp(10))
+    recDot = View(a).apply {
+      background = circle(Colors.red)
+      visibility = View.GONE
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    capsule.addView(recDot, LinearLayout.LayoutParams(a.dp(9), a.dp(9)).apply { marginStart = a.dp(14); marginEnd = -a.dp(8) })
     capsule.addView(main)
     capsule.addView(divider, LinearLayout.LayoutParams(a.dp(1), a.dp(22)))
     capsule.addView(testPart)
@@ -486,6 +515,11 @@ internal object Overlay {
     val line = View(a).apply { background = rounded(0x99FFFFFF.toInt(), a.dp(2).toFloat()) }
     t.addView(line, FrameLayout.LayoutParams(a.dp(4), a.dp(28), Gravity.CENTER_VERTICAL or (if (side == Side.RIGHT) Gravity.START else Gravity.END)).apply {
       if (side == Side.RIGHT) marginStart = a.dp(7) else marginEnd = a.dp(7)
+    })
+    if (Meetings.running) t.addView(View(a).apply { background = circle(Colors.red) }, FrameLayout.LayoutParams(a.dp(8), a.dp(8), Gravity.TOP or (if (side == Side.RIGHT) Gravity.START else Gravity.END)).apply {
+      topMargin = a.dp(6)
+      if (side == Side.RIGHT) marginStart = a.dp(5) else marginEnd = a.dp(5)
+      t.contentDescription = "grndwrk, recording a meeting. Brings the grndwrk button back"
     })
     t.setOnClickListener { unstash() }
     // Pulling the tab away from the edge brings the button out.
@@ -702,6 +736,8 @@ internal object Overlay {
       Snapshots.status(a),
     ).filter { it.isNotEmpty() }.toMutableList()
     if (count > 0) lines += "$count ${if (count == 1) "comment waits" else "comments wait"} to be sent."
+    if (Meetings.mac != null) lines += "Your Mac is recording this meeting; this phone adds what it shows."
+    else if (Meetings.running) lines += "Recording a meeting on this phone" + (Meetings.recordingTitle?.takeIf { it.isNotEmpty() }?.let { ": $it." } ?: ".")
     val sheet = Choices(a, "grndwrk", lines.joinToString("\n"))
     if (Connection.state is Connection.State.NeedsCode) {
       sheet.add("Pair with the Mac") { pair() }
@@ -709,8 +745,21 @@ internal object Overlay {
     }
     // Nothing found by searching: no way to pair without an address. Type the one grndwrk prints.
     if (Connection.state is Connection.State.Offline) sheet.add("Connect with the Mac's address") { askForAddress() }
-    val fixes = Outbox.toTest.size
+    val fixes = Tests.count
     if (fixes > 0) sheet.add(if (fixes == 1) "Test 1 fix" else "Test $fixes fixes") { showComments(CommentsList.Mode.TO_TEST) }
+    if (Meetings.running) {
+      sheet.add("Mark this moment") {
+        Meetings.mark(activity?.let { Inspector.screen(it).name })
+        flash("Marked")
+      }
+      sheet.add(if (Meetings.mac != null) "Leave the meeting" else "Stop the meeting") { stopMeeting() }
+    } else {
+      sheet.add(if (Meetings.microphoneDeclared) "Start a meeting" else "Start a meeting (add android.permission.RECORD_AUDIO to AndroidManifest.xml)") { startMeeting() }
+      sheet.add("Transcribe with: " + if (Meetings.way == Meetings.Way.PHONE) "This phone" else "My Mac's Whisper") { pickWay() }
+      if (Meetings.way == Meetings.Way.PHONE && Transcriber.possible(a)) {
+        sheet.add("Transcribe in: ${Meetings.language.getDisplayName(java.util.Locale.getDefault())}") { pickMeetingLanguage() }
+      }
+    }
     sheet.add("Show comments") { showComments() }
     if (Snapshots.enabled && Connection.state is Connection.State.Connected) {
       sheet.add("Take a picture of this screen") { Snapshots.takeNow(activity) }
@@ -738,6 +787,135 @@ internal object Overlay {
       if (!sheet.showing) return@launch
       sheet.setMessage(listOf(sheet.messageView.text.toString(), about).filter { it.isNotEmpty() }.joinToString("\n\n"))
     }
+  }
+
+  // Meetings
+
+  /** The line to tell the others, by how the meeting is transcribed. */
+  private fun meetingLine(way: Meetings.Way) = if (way == Meetings.Way.PHONE) "This is recorded and transcribed on my phone." else "This is recorded and transcribed on my Mac."
+
+  /** How a meeting recorded now is transcribed: on the phone only from Android 13 with speech recognition. */
+  private fun wayNow(): Meetings.Way = if (Meetings.way == Meetings.Way.PHONE && Transcriber.possible(Env.app)) Meetings.Way.PHONE else Meetings.Way.MAC
+
+  /** Start a meeting: join the Mac's when it records one, else record on the phone. */
+  private fun startMeeting() {
+    val a = activity ?: return
+    if (!Meetings.microphoneDeclared) return flash("This app's manifest does not ask for the microphone: add android.permission.RECORD_AUDIO to it.")
+    Env.scope.launch {
+      val onMac = Meetings.current()
+      if (onMac != null) {
+        alert(
+          a, "Start a meeting", "Your Mac is recording this meeting; this phone adds what it shows." + (if (onMac.title.isEmpty()) "" else "\n\n“${onMac.title}”"),
+          positive = Choice("Start") { _ ->
+            Meetings.join(onMac, activity?.let { Inspector.screen(it).name })
+            flash("Your Mac is recording this meeting; this phone adds what it shows.")
+          },
+        )
+        return@launch
+      }
+      if (!Meetings.microphoneAllowed) {
+        val asked = Env.prefs.getBoolean("askedMicrophone", false)
+        if (asked && !a.shouldShowRequestPermissionRationale(android.Manifest.permission.RECORD_AUDIO)) {
+          return@launch flash("The microphone is off for this app. Turn it on in Settings > Apps > ${Env.appName} > Permissions.")
+        }
+        Env.prefs.edit().putBoolean("askedMicrophone", true).apply()
+        a.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 0x6778)
+        return@launch flash("Allow the microphone, then start the meeting again.")
+      }
+      val way = wayNow()
+      val older = if (Meetings.way == Meetings.Way.PHONE && way == Meetings.Way.MAC) "\n\nThis phone cannot transcribe a recording (that needs Android 13 or later), so your Mac's Whisper will." else ""
+      alert(
+        a, "Start a meeting", "Tell the others: “${meetingLine(way)}”$older",
+        positive = Choice("Start") { title ->
+          Env.scope.launch {
+            val problem = Meetings.record(title, way)
+            flash(problem ?: "Recording. Long press the grndwrk button to mark a moment or stop.")
+          }
+        },
+        field = "What is it about?" to "",
+      )
+    }
+  }
+
+  private fun stopMeeting() {
+    val joined = Meetings.mac != null
+    Meetings.stop()
+    if (joined) flash("This phone stopped adding to the meeting. Your Mac still records it.")
+  }
+
+  /** Transcribe with: This phone, or My Mac's Whisper. Kept on the phone. */
+  private fun pickWay() {
+    val a = activity ?: return
+    val sheet = Choices(a, "Transcribe with", "Only the transcript is kept: the sound is deleted once it is transcribed.")
+    sheet.add((if (Meetings.way == Meetings.Way.PHONE) "✓ " else "") + "This phone") {
+      Meetings.way = Meetings.Way.PHONE
+      if (!Transcriber.possible(Env.app)) flash("This phone cannot transcribe a recording (that needs Android 13 or later), so your Mac's Whisper will.")
+    }
+    sheet.add((if (Meetings.way == Meetings.Way.MAC) "✓ " else "") + "My Mac's Whisper") { Meetings.way = Meetings.Way.MAC }
+    sheet.show()
+  }
+
+  /** The language to transcribe in on the phone: the phone's own, or one the recognizer offers. */
+  private fun pickMeetingLanguage() {
+    val a = activity ?: return
+    Transcriber.languages(a) { list ->
+      val now = Meetings.language.toLanguageTag()
+      val sheet = Choices(a, "Transcribe in", "What the meeting is transcribed in, on this phone.")
+      for (l in list) sheet.add((if (l.toLanguageTag() == now) "✓ " else "") + l.getDisplayName(java.util.Locale.getDefault())) { Meetings.language = l }
+      sheet.show()
+    }
+  }
+
+  /** No recognizer on the phone itself, or not in this language yet: ask once whether the sound may go to Google's speech. */
+  private fun askOnline(answer: (Meetings.Online) -> Unit) {
+    val a = activity ?: return answer(Meetings.Online.NOT_NOW)
+    alert(
+      a, "Transcribe online?",
+      "This phone cannot transcribe the meeting by itself right now (no speech recognition of its own, or not in this language yet), so transcribing it here sends the sound to Google's speech service. Or send it to your Mac's Whisper, which keeps it on your Mac.",
+      positive = Choice("Use Google's speech") { answer(Meetings.Online.YES) },
+      neutral = Choice("Send to my Mac's Whisper") { answer(Meetings.Online.MAC) },
+      negative = "Not now",
+      onCancel = { answer(Meetings.Online.NOT_NOW) },
+    )
+  }
+
+  private fun meetingChanged(info: Map<String, Any?>) {
+    updateBadge()
+    if (stashed != null) showTab(stashed!!, top + (buttonRoot?.height ?: 0) / 2)
+    when (info["ended"]) {
+      "mac" -> flash("Your Mac stopped recording the meeting.")
+      "phone" -> flash(if (wayNow() == Meetings.Way.PHONE) "Stopped. Transcribing on this phone…" else "Recorded. It goes to your Mac's Whisper once the phone is near it.")
+      "empty" -> flash("Stopped. Nothing was recorded.")
+    }
+    (info["sent"] as? String)?.let { flash("The meeting went to grndwrk. It is in the Inbox on the Mac.") }
+  }
+
+  // Taps, logged while a meeting runs
+
+  private var tapWatcher: TapWatcher? = null
+
+  /** Wraps the activity window's callback to see taps on the app (grndwrk's own windows are not in it), passing everything on. */
+  private fun watchTaps(a: Activity) {
+    val w = a.window ?: return
+    val now = w.callback
+    if (now is TapWatcher) return
+    val watcher = TapWatcher(now, ViewConfiguration.get(a).scaledTouchSlop) { x, y ->
+      if (!Meetings.running || picking) return@TapWatcher
+      val act = activity ?: return@TapWatcher
+      // Before the app acts on the tap: what was under the finger, as TalkBack reads it. Never what a field holds.
+      val found = Inspector.candidates(act, x, y).firstOrNull { it.role != "area" && it.role != "spot" } ?: return@TapWatcher
+      val label = found.label ?: return@TapWatcher
+      Meetings.tapped(label, Inspector.screen(act).name)
+    }
+    w.callback = watcher
+    tapWatcher = watcher
+  }
+
+  private fun unwatchTaps(a: Activity) {
+    val w = a.window ?: return
+    val now = w.callback
+    if (now is TapWatcher && now === tapWatcher) w.callback = now.inner
+    tapWatcher = null
   }
 
   /** The connection in words. */
@@ -1063,9 +1241,10 @@ internal object Overlay {
         Connection.State.Unknown -> Colors.gray
       },
     )
-    main.contentDescription = "${main.text}. ${status()}"
+    recDot.visibility = if (Meetings.running) View.VISIBLE else View.GONE
+    main.contentDescription = (if (Meetings.running) "Recording a meeting. " else "") + "${main.text}. ${status()}"
     // The test part: how many fixes are ready to test.
-    val fixes = Outbox.toTest.size
+    val fixes = Tests.count
     testPart.text = "$fixes"
     testPart.contentDescription = if (fixes == 1) "1 fix to test" else "$fixes fixes to test"
     val showTest = fixes > 0 && testing == null && !picking && stashed == null
@@ -1108,124 +1287,287 @@ internal object Overlay {
     return keyboardTop?.let { it - h - a.dp(12) } ?: (wh - safe().bottom - h - a.dp(80))
   }
 
-  // Testing a fix
+  // Testing, one step at a time
 
-  /** Test one fix: the app goes to the screen when it can, and a card stays on top with what changed, the steps, Approve and Reject. */
-  fun startTesting(item: Outbox.Item) {
+  /**
+   * Test one thing: the card goes through the steps one at a time ("Step 2 of 4"), going to
+   * the screen a step names and outlining its element, with Works, No and Skip, dots to go
+   * back, and End. The run is kept on the phone, so Test again carries on where it was.
+   */
+  fun startTesting(item: Tests.Item) {
+    val run = Tests.run(item)
     testing = item
-    stepMarks = mutableMapOf()
+    testRun = run
     cardOpen = true
-    var opened = false
-    val open = GrndwrkFeedback.openScreen
-    if (item.screen != null && open != null) opened = try { open(item.screen) } catch (_: Exception) { false }
-    testOpened = opened
-    // Opening a screen may start another activity: the card follows it there.
-    Env.main.postDelayed({ testing?.let { if (it === item) buildCard(item, opened) } }, if (opened) 400 else 0)
+    ending = run.step >= item.steps.size && item.steps.isNotEmpty()
+    run.step = run.step.coerceIn(0, maxOf(0, item.steps.size - 1))
     updateBadge()
+    if (ending) buildCard() else goToStep(run.step)
+  }
+
+  /** The same, for one of this phone's own comments from the list. */
+  fun startTesting(item: Outbox.Item) {
+    val found = Tests.all.firstOrNull { it.id == item.node } ?: return flash("Nothing to test there right now.")
+    startTesting(found)
   }
 
   private fun stopTesting() {
     testing = null
+    testRun = null
+    ending = false
+    placeNote = null
+    clearMark()
     remove(card)
     card = null
     updateBadge()
   }
 
-  /** What to say when it does not work: the steps marked as not working, to add to. */
-  private fun failedSteps(item: Outbox.Item): String = item.steps.mapIndexedNotNull { i, s ->
-    if (stepMarks[i] == false) "Step ${i + 1} (${if (s.length > 60) s.take(57) + "..." else s}): " else null
-  }.joinToString("\n")
+  /** Go to a step: its screen first when it names one, then its element, outlined. */
+  /** On a new screen while a step is in view: look for its element there, without opening anything again. */
+  private fun goToStepAgain(i: Int) = goToStep(i, navigate = false)
 
-  /** One step: its number (or a tick or a cross), the words, and Works and No. */
-  private fun stepRow(a: Activity, i: Int, step: String, item: Outbox.Item, opened: Boolean): View {
-    val mark = stepMarks[i]
-    val color = when (mark) { true -> Colors.green; false -> Colors.red; null -> Colors.light }
-    val badge = a.label(when (mark) { true -> "✓"; false -> "✕"; null -> "${i + 1}" }, 12f, if (mark == null) Colors.alpha(Colors.light, 0.7f) else color, bold = true).apply {
-      gravity = Gravity.CENTER
-      background = circle(Colors.alpha(color, 0.18f))
-      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+  private fun goToStep(i: Int, navigate: Boolean = true) {
+    val item = testing ?: return
+    val run = testRun ?: return
+    run.step = i
+    ending = false
+    Tests.save(run)
+    clearMark()
+    placeNote = null
+    val place = item.places.getOrNull(i)
+    when (place?.kind) {
+      "web" -> placeNote = "This step happens in the browser"
+      "terminal", "map" -> placeNote = "This step happens on the Mac"
     }
-    val text = a.label(step, 14f, if (mark == true) Colors.alpha(Colors.light, 0.55f) else Colors.light)
-    // How far the agent checked this step itself: an icon in a column of its own before Works and No, so the icons
-    // line up; a tap spells it out under the words. Still the person's to mark.
-    val check = item.checks.getOrNull(i)
-    val note = check?.let { a.label(it.words, 11f, it.color, lines = 3).apply { visibility = View.GONE } }
-    val words: View = if (note == null) text else LinearLayout(a).apply {
-      orientation = LinearLayout.VERTICAL
-      addView(text)
-      addView(note)
+    buildCard()
+    if (place?.kind == "web" || place?.kind == "terminal" || place?.kind == "map") return
+    // The screen: the step's own, or for step 1 without a place, the screen the test is about.
+    val screens = when {
+      place?.kind == "screen" && place.screen != null -> listOf(place.screen)
+      i == 0 && place == null -> item.screens
+      else -> emptyList()
     }
-    val slot: View? = if (item.checks.none { it != null }) null else FrameLayout(a).apply {
-      if (check != null && note != null) addView(ImageView(a).apply {
-        setImageDrawable(Icon(check.glyph, check.color, a.dp(15)))
-        contentDescription = check.words
-        scaleType = ImageView.ScaleType.CENTER
-        setOnClickListener { note.visibility = if (note.visibility == View.GONE) View.VISIBLE else View.GONE }
-      }, FrameLayout.LayoutParams(a.dp(28), a.dp(28)))
+    val moved = if (navigate) goToScreen(screens) else null
+    if (moved == false) placeNote = "Go to ${screens.first()} in the app."
+    val wanted = place?.text ?: place?.id?.let { "#$it" }
+    if (place == null || (place.text == null && place.id == null)) {
+      if (moved == false) buildCard()
+      return
     }
-    fun toggle(title: String, value: Boolean, c: Int): TextView {
-      val on = mark == value
-      return a.pill(title, null, if (on) c else 0x26FFFFFF, if (on) 0xFFFFFFFF.toInt() else Colors.light, "Step ${i + 1} ${if (value) "works" else "does not work"}", sp = 13f) {
-        if (stepMarks[i] == value) stepMarks.remove(i) else stepMarks[i] = value
-        buildCard(item, opened)
-      }.apply {
-        minHeight = a.dp(40)
-        setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6))
+    // Find the element while the screen draws: three seconds at most.
+    val token = Any()
+    seeking = token
+    val started = System.currentTimeMillis()
+    fun look() {
+      if (seeking !== token || testing !== item || testRun?.step != i) return
+      val a = activity
+      val found = if (a != null && attached) Inspector.find(a, place.text, place.id) else null
+      if (found != null) {
+        showMark(found)
+        if (placeNote != null && moved != false) { placeNote = null; buildCard() }
+        return
       }
+      if (System.currentTimeMillis() - started < 3000) {
+        Env.main.postDelayed({ look() }, 250)
+        return
+      }
+      placeNote = "Could not find \"${wanted ?: ""}\" on this screen"
+      buildCard()
     }
-    val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
-    row.addView(badge, LinearLayout.LayoutParams(a.dp(22), a.dp(22)).apply { topMargin = a.dp(2) })
-    row.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = a.dp(8); marginEnd = a.dp(8) })
-    slot?.let { row.addView(it, LinearLayout.LayoutParams(a.dp(28), a.dp(28)).apply { topMargin = a.dp(6); marginEnd = a.dp(4) }) }
-    row.addView(horizontal(a, a.dp(4), toggle("Works", true, Colors.green), toggle("No", false, Colors.red)))
-    return row
+    Env.main.postDelayed({ look() }, if (moved == true) 600 else 50)
   }
 
-  private fun buildCard(item: Outbox.Item, opened: Boolean) {
+  /** True when the app was asked to open one of the screens, null when it shows one already or none is named, false when it cannot. */
+  private fun goToScreen(names: List<String>): Boolean? {
+    if (names.isEmpty()) return null
+    val a = activity ?: return false
+    val here = Inspector.screen(a)
+    val now = listOfNotNull(here.name, here.component).map { it.lowercase() }
+    if (names.any { it.lowercase() in now }) return null
+    val open = GrndwrkFeedback.openScreen ?: return false
+    for (name in names) {
+      val ok = try { open(name) } catch (_: Exception) { false }
+      if (ok) return true
+    }
+    return false
+  }
+
+  private fun showMark(found: Inspector.Found) {
+    val a = activity ?: return
+    if (!attached) return
+    val l = mark ?: PickLayer(a, object : PickLayer.Events {
+      override fun tapped(x: Float, y: Float) {}
+      override fun framed(box: RectF, done: Boolean) {}
+      override fun step(by: Int) {}
+      override fun close() {}
+      override fun comment() {}
+    }).also { l ->
+      l.marking = true
+      val p = params(a, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+      mark = l
+      markParams = p
+      add(l, p)
+      // The card above it: panels added later sit on top.
+      card?.let { c -> cardParams?.let { cp -> remove(c); add(c, cp) } }
+    }
+    l.post {
+      val at = IntArray(2).also { l.getLocationOnScreen(it) }
+      val d = IntArray(2).also { a.window.decorView.getLocationOnScreen(it) }
+      val f = found.frame
+      l.show(RectF((f.left - at[0] + d[0]).toFloat(), (f.top - at[1] + d[1]).toFloat(), (f.right - at[0] + d[0]).toFloat(), (f.bottom - at[1] + d[1]).toFloat()), "", false, false)
+      l.announceForAccessibility("Outlined: ${found.describe()}")
+    }
+    // The card moves to the half of the screen away from the element.
+    // Once the card is laid out: on a screen just opened it may not be yet.
+    card?.post {
+      val c = card ?: return@post
+      val (_, h) = size()
+      // Low on the screen, but above the grndwrk button, which would cover End and Approve.
+      val buttonTop = buttonParams?.takeIf { stashed == null }?.let { it.y + a.dp(8) } ?: floorY()
+      val room = min(floorY(), buttonTop) - safe().top - c.height - a.dp(8)
+      cardOffset = if (found.frame.centerY() < h / 2) room else a.dp(8)
+      placeCard()
+    }
+  }
+
+  private fun clearMark() {
+    seeking = null
+    remove(mark)
+    mark = null
+    markParams = null
+  }
+
+  /** Works, No or Skip on the step in view. No asks what is wrong, with a picture of the screen as it is now. */
+  private fun markStep(value: Tests.Mark) {
+    val item = testing ?: return
+    val run = testRun ?: return
+    val i = run.step
+    if (value != Tests.Mark.NO) {
+      run.marks[i] = value
+      run.notes.remove(i)
+      run.pictures.remove(i)?.let { File(it).delete() }
+      return next(item, run)
+    }
+    val a = activity ?: return
+    Env.scope.launch {
+      // The picture first: the card, the outline and the sheet are windows of their own, never in it.
+      val decor = a.window?.decorView
+      val shot = if (decor == null) null else Inspector.capture(a, Rect(0, 0, decor.width, decor.height))
+      val sheet = NoteSheet(a, i, run.notes[i] ?: "", shot)
+      sheet.onDone = { text, withPicture ->
+        run.marks[i] = Tests.Mark.NO
+        if (text.isEmpty()) run.notes.remove(i) else run.notes[i] = text
+        run.pictures.remove(i)?.let { File(it).delete() }
+        if (withPicture && shot != null) {
+          val f = Tests.pictureFile(run, i)
+          try {
+            f.outputStream().use { jpeg(shot).let { bytes -> it.write(bytes) } }
+            run.pictures[i] = f.path
+          } catch (e: Exception) {
+            gwLog.error("The picture of step ${i + 1} could not be kept: ${e.message}")
+          }
+        }
+        next(item, run)
+      }
+      sheet.show()
+    }
+  }
+
+  /** A picture of the screen as a JPEG for grndwrk: at most 1600 pixels high, about 1.5 MB at the very most. */
+  private fun jpeg(bitmap: android.graphics.Bitmap): ByteArray {
+    val scale = minOf(1f, 1600f / bitmap.height)
+    val b = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).toInt()), maxOf(1, (bitmap.height * scale).toInt()), true) else bitmap
+    var quality = 75
+    while (true) {
+      val out = java.io.ByteArrayOutputStream().use {
+        b.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, it)
+        it.toByteArray()
+      }
+      if (out.size <= 1_500_000 || quality <= 30) return out
+      quality -= 15
+    }
+  }
+
+  /** The next step not marked yet, or the end once every step is. */
+  private fun next(item: Tests.Item, run: Tests.Run) {
+    val after = (run.step + 1 until item.steps.size).firstOrNull { it !in run.marks }
+      ?: (0 until item.steps.size).firstOrNull { it !in run.marks }
+    if (after == null) {
+      run.step = item.steps.size
+      Tests.save(run)
+      ending = true
+      clearMark()
+      placeNote = null
+      return buildCard()
+    }
+    goToStep(after)
+  }
+
+  private fun buildCard() {
+    val item = testing ?: return
+    val run = testRun ?: return
     val a = activity ?: return
     if (!attached) return
     val stack = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
     fun add(v: View, gap: Int = 8) = stack.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (stack.childCount > 0) topMargin = a.dp(gap) })
     fun small(glyph: Glyph, label: String, run: () -> Unit) = a.pill(null, glyph, 0, Colors.light, label, onClick = run)
+    val total = item.steps.size
 
-    val title = a.label("Testing: ${item.text}", 15f, Colors.light, bold = true, lines = 2)
+    val title = a.label("Testing: ${item.title}", 15f, Colors.light, bold = true, lines = 2)
     val fold = small(if (cardOpen) Glyph.UP else Glyph.DOWN, if (cardOpen) "Show less" else "Show the steps") {
       cardOpen = !cardOpen
-      buildCard(item, opened)
+      buildCard()
     }
     val close = small(Glyph.CLOSE, "Stop testing") { stopTesting() }
-    // The comment in grndwrk on the Mac, with its whole thread and what changed.
-    val mac = small(Glyph.MAC, "Show on my Mac") {
-      val node = item.node ?: return@small
+    // Only this phone's own comments can be opened on the Mac by their key; not through a store.
+    val mac = if (item.own && !Connection.throughStore) small(Glyph.MAC, "Show on my Mac") {
       Env.scope.launch {
-        val ok = Outbox.showOnMac(node)
+        val ok = Outbox.showOnMac(item.id)
         flash(if (ok) "Open on your Mac" else "grndwrk is not reachable. Try again when connected.")
       }
-    }
-    // Through the store nobody's map is asked to open anything.
-    val top = if (Connection.throughStore) horizontal(a, 0, title.fill(), fold, close) else horizontal(a, 0, title.fill(), mac, fold, close)
-    add(top)
+    } else null
+    add(horizontal(a, 0, *listOfNotNull(title.fill(), mac, fold, close).toTypedArray()))
 
-    if (cardOpen) {
-      if (!opened) add(a.label(item.screen?.let { "Go to $it in the app." } ?: "Go to where the comment was made.", 14f, Colors.light, bold = true))
-      if (!item.fix.isNullOrEmpty()) {
+    if (ending) {
+      add(a.label(Tests.summary(run, total), 11f, Colors.alpha(Colors.light, 0.55f), bold = true))
+      if (cardOpen) item.steps.forEachIndexed { i, s -> add(endRow(a, i, s, run.marks[i]), 6) }
+      add(dots(a, item, run), 12)
+      val failing = !Tests.works(run)
+      val send = if (failing) a.pill("Send", Glyph.SEND, Colors.red, 0xFFFFFFFF.toInt(), "Send: what is still wrong") { sendRun(item, run) }
+      else a.pill("Approve", Glyph.CHECK, Colors.green, 0xFFFFFFFF.toInt()) { sendRun(item, run) }
+      // Nothing tried: nothing to approve or send yet.
+      if (failing || run.marks.values.any { it == Tests.Mark.WORKS }) add(horizontal(a, a.dp(8), spacer(a), send), 12)
+    } else {
+      val i = run.step
+      add(a.label("Step ${i + 1} of $total", 11f, Colors.alpha(Colors.light, 0.55f), bold = true))
+      if (cardOpen && i == 0 && !item.fix.isNullOrEmpty() && run.marks.isEmpty()) {
         add(a.label("What changed", 11f, Colors.alpha(Colors.light, 0.55f), bold = true))
-        add(a.label(item.fix, 14f, Colors.light), 4)
+        add(a.label(item.fix, 13f, Colors.alpha(Colors.light, 0.85f), lines = 4), 2)
       }
-      if (item.steps.isEmpty()) {
-        add(a.label("To test", 11f, Colors.alpha(Colors.light, 0.55f), bold = true))
-        add(a.label(if (!item.test.isNullOrEmpty()) item.test else "Try what the comment was about, and see whether it is right now.", 14f, Colors.light), 4)
-      } else {
-        val works = item.steps.indices.count { stepMarks[it] == true }
-        add(a.label("To test · $works of ${item.steps.size} work", 11f, Colors.alpha(Colors.light, 0.55f), bold = true))
-        item.steps.forEachIndexed { i, s -> add(stepRow(a, i, s, item, opened)) }
+      add(a.label(item.steps.getOrNull(i) ?: "", 16f, Colors.light), 6)
+      // How far the agent checked this step itself, as on the checklist before: the icon and its note.
+      item.checks.getOrNull(i)?.let { c ->
+        add(horizontal(a, a.dp(6), ImageView(a).apply {
+          setImageDrawable(Icon(c.glyph, c.color, a.dp(15)))
+          importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, a.label(c.words, 12f, c.color, lines = 3).fill()), 4)
       }
+      placeNote?.let { add(a.label(it, 13f, Colors.yellow, bold = true), 6) }
+      if (run.marks[i] == Tests.Mark.NO) {
+        add(a.label(if (run.pictures.containsKey(i)) "Marked No. With a picture of the screen." else "Marked No.", 12f, Colors.red, bold = true), 4)
+      }
+      run.notes[i]?.let { add(a.label("Your note: $it", 12f, Colors.alpha(Colors.light, 0.7f), lines = 3), 4) }
+      val mark = run.marks[i]
+      fun choice(words: String, value: Tests.Mark, color: Int): TextView {
+        val on = mark == value
+        return a.pill(words, null, if (on) color else 0x26FFFFFF, if (on) 0xFFFFFFFF.toInt() else Colors.light, "Step ${i + 1}: $words", sp = 14f) { markStep(value) }.apply {
+          setPadding(a.dp(14), a.dp(8), a.dp(14), a.dp(8))
+        }
+      }
+      add(horizontal(a, a.dp(8), choice("Works", Tests.Mark.WORKS, Colors.green), choice("No", Tests.Mark.NO, Colors.red), choice("Skip", Tests.Mark.SKIP, Colors.gray)), 12)
+      add(dots(a, item, run), 10)
     }
-
-    val failing = stepMarks.values.contains(false)
-    val reject = a.pill(if (failing) "Reject: send back" else "Reject", null, if (failing) Colors.red else Colors.alpha(Colors.red, 0.2f), if (failing) 0xFFFFFFFF.toInt() else Colors.red) { rejectTested(item) }
-    val approve = a.pill("Approve: it works", null, if (failing) Colors.alpha(Colors.green, 0.2f) else Colors.green, if (failing) Colors.green else 0xFFFFFFFF.toInt()) { sendTested(item, works = true) }
-    add(horizontal(a, a.dp(8), reject, spacer(a), approve), 16)
 
     val (w, h) = size()
     val scroll = MaxHeightScroll(a, (h * 0.6).toInt() - a.dp(40))
@@ -1233,14 +1575,13 @@ internal object Overlay {
     val frame = card ?: DragFrame(a, vertical = true).also { f ->
       f.background = rounded(Colors.dark, a.dp(20).toFloat())
       f.elevation = a.dp(8).toFloat()
-      f.contentDescription = "Testing a fix. Drag to move it up or down"
+      f.contentDescription = "Testing. Drag to move it up or down"
       f.onDrag = { _, dy ->
         cardOffset += dy.toInt()
         placeCard(clampOnly = true)
       }
     }
     frame.removeAllViews()
-    // The grab handle: dragged up or down by the person, so it never sits on what they are testing.
     val grabber = View(a).apply { background = rounded(0x4DFFFFFF, a.dp(2.5f).toFloat()) }
     frame.addView(grabber, FrameLayout.LayoutParams(a.dp(36), a.dp(5), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = a.dp(6) })
     frame.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1255,8 +1596,56 @@ internal object Overlay {
       cardParams = p
       add(frame, p)
     }
-    // Folding or unfolding changes its height: keep it on the screen where it was put.
     frame.post { placeCard() }
+  }
+
+  /** A dot per step, in its mark's color, to go back to it; then End. */
+  private fun dots(a: Activity, item: Tests.Item, run: Tests.Run): View {
+    val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    item.steps.indices.forEach { i ->
+      val color = when (run.marks[i]) { Tests.Mark.WORKS -> Colors.green; Tests.Mark.NO -> Colors.red; Tests.Mark.SKIP -> Colors.gray; null -> 0x40FFFFFF }
+      val here = !ending && run.step == i
+      val dot = FrameLayout(a).apply {
+        val size = if (here) a.dp(14) else a.dp(10)
+        addView(View(a).apply { background = circle(color).apply { if (here) setStroke(a.dp(2), Colors.light) } }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+        contentDescription = "Step ${i + 1}" + when (run.marks[i]) { Tests.Mark.WORKS -> ", works"; Tests.Mark.NO -> ", does not work"; Tests.Mark.SKIP -> ", skipped"; null -> "" }
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { goToStep(i) }
+      }
+      row.addView(dot, LinearLayout.LayoutParams(a.dp(28), a.dp(40)))
+    }
+    row.addView(spacer(a))
+    if (!ending) row.addView(a.pill("End", null, 0x26FFFFFF, Colors.light, "End: see what to send", sp = 13f) {
+      ending = true
+      run.step = item.steps.size
+      Tests.save(run)
+      clearMark()
+      placeNote = null
+      buildCard()
+    }.apply { setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(6)) })
+    return row
+  }
+
+  private fun endRow(a: Activity, i: Int, step: String, mark: Tests.Mark?): View {
+    val (sign, color) = when (mark) {
+      Tests.Mark.WORKS -> "✓" to Colors.green
+      Tests.Mark.NO -> "✕" to Colors.red
+      Tests.Mark.SKIP -> "–" to Colors.gray
+      null -> "${i + 1}" to Colors.alpha(Colors.light, 0.7f)
+    }
+    val badge = a.label(sign, 12f, color, bold = true).apply {
+      gravity = Gravity.CENTER
+      background = circle(Colors.alpha(color, 0.18f))
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    val words = a.label(step, 13f, Colors.light, lines = 2)
+    val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+    row.addView(badge, LinearLayout.LayoutParams(a.dp(22), a.dp(22)))
+    row.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = a.dp(8) })
+    row.isClickable = true
+    row.setOnClickListener { goToStep(i) }
+    return row
   }
 
   private fun placeCard(clampOnly: Boolean = false) {
@@ -1270,24 +1659,23 @@ internal object Overlay {
     if (clampOnly) return
   }
 
-  private fun rejectTested(item: Outbox.Item) {
-    val a = activity ?: return
-    alert(
-      a, "Reject", "What is still wrong? It goes back to grndwrk with the comment, for the next /feedback.",
-      positive = Choice("Reject") { note -> sendTested(item, works = false, note = note) },
-      // Rejects it now, and opens it in the map on the Mac to write what is still wrong there. Not through a store.
-      neutral = if (Connection.throughStore) null else Choice("Reject and write on the Mac") { note -> sendTested(item, works = false, note = note, onMac = true) },
-      field = "Optional" to failedSteps(item),
-    )
-  }
-
-  private fun sendTested(item: Outbox.Item, works: Boolean, note: String = "", onMac: Boolean = false) {
-    val node = item.node ?: return
+  private fun sendRun(item: Tests.Item, run: Tests.Run) {
     Env.scope.launch {
-      val ok = Outbox.tested(node, works, note, onMac)
-      if (!ok) return@launch flash("grndwrk is not reachable. Try again when connected.")
-      stopTesting()
-      flash(if (works) "Approved. It is fixed in grndwrk." else if (onMac) "Rejected. Write what is still wrong on your Mac." else "Rejected. It is back in grndwrk with your note.")
+      when (Tests.send(item, run)) {
+        Tests.Sent.FIXED -> {
+          stopTesting()
+          flash("Approved. It is done in grndwrk.")
+        }
+        Tests.Sent.BACK -> {
+          stopTesting()
+          flash("Sent back to grndwrk with your notes.")
+        }
+        Tests.Sent.OTHER_ROUND -> {
+          stopTesting()
+          flash("Changed since; try again")
+        }
+        Tests.Sent.UNREACHABLE -> flash("grndwrk is not reachable. Try again when connected.")
+      }
     }
   }
 }

@@ -1,0 +1,36 @@
+# The Android package (clients/android): its unit tests, which check keys,
+# sealing, signing and links against grndwrk's TypeScript, and a build of the
+# library and the sample app, on every push and pull request that touches it.
+# The emulator and a real phone are tried by hand (clients/TESTING.md).
+name: Android
+
+on:
+  push:
+    paths:
+      - 'clients/android/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'clients/android/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/android
+    steps:
+      # Actions pinned by commit, so a moved tag cannot change what runs here.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - run: ./gradlew --no-daemon :feedback:testDebugUnitTest :feedback:assembleDebug :sample:assembleDebug

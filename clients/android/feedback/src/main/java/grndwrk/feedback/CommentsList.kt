@@ -24,11 +24,13 @@ import kotlinx.coroutines.launch
  * The refresh button checks again.
  */
 internal class CommentsList(private val activity: Activity, private val start: Mode) {
-  enum class Mode { OVERVIEW, TO_TEST, WAITING, SENT }
+  enum class Mode { OVERVIEW, TO_TEST, WAITING, SENT, MEETINGS }
 
   private sealed class Page {
     data class List(val mode: Mode) : Page()
     data class One(var item: Outbox.Item) : Page()
+    /** Something ready to test that is not this phone's own comment: a thought, or another app's comment. */
+    data class Test(val item: Tests.Item) : Page()
   }
 
   private val a = activity
@@ -50,9 +52,9 @@ internal class CommentsList(private val activity: Activity, private val start: M
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
       setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4))
-      addView(headLeft, LinearLayout.LayoutParams(a.dp(110), ViewGroup.LayoutParams.WRAP_CONTENT))
+      addView(headLeft, LinearLayout.LayoutParams(a.dp(132), ViewGroup.LayoutParams.WRAP_CONTENT))
       addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-      addView(headRight, LinearLayout.LayoutParams(a.dp(110), ViewGroup.LayoutParams.WRAP_CONTENT))
+      addView(headRight, LinearLayout.LayoutParams(a.dp(132), ViewGroup.LayoutParams.WRAP_CONTENT))
     }
     body.setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(32))
     scroll.addView(body)
@@ -78,7 +80,7 @@ internal class CommentsList(private val activity: Activity, private val start: M
     }
     stack += Page.List(Mode.OVERVIEW)
     if (start != Mode.OVERVIEW) stack += Page.List(start)
-    subs = listOf(Bus.CONNECTION, Bus.OUTBOX, Bus.RELAY, Bus.STORE).map { name -> Bus.on(name) { if (stack.lastOrNull() is Page.List) build() } }
+    subs = listOf(Bus.CONNECTION, Bus.OUTBOX, Bus.RELAY, Bus.STORE, Bus.TESTS, Bus.MEETING).map { name -> Bus.on(name) { if (stack.lastOrNull() is Page.List) build() } }
     Overlay.track(dialog) {
       subs.forEach { it() }
       subs = emptyList()
@@ -107,6 +109,8 @@ internal class CommentsList(private val activity: Activity, private val start: M
       Connection.check()
       Outbox.flush()
       Outbox.sync()
+      Tests.refresh()
+      Meetings.flush()
       build()
     }
   }
@@ -129,10 +133,13 @@ internal class CommentsList(private val activity: Activity, private val start: M
     val back = if (stack.size == 1) a.pill("Done", null, Color.TRANSPARENT, Colors.link, sp = 16f) { close() }
     else a.pill(if (stack.size == 2) "Comments" else "Back", Glyph.BACK, Color.TRANSPARENT, Colors.link, description = "Back", sp = 16f) { pop() }
     back.setTypeface(null, android.graphics.Typeface.NORMAL)
+    back.maxLines = 1
+    back.setPadding(a.dp(8), back.paddingTop, a.dp(8), back.paddingBottom)
     headLeft.addView(back, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL))
     when (page) {
       is Page.List -> list(page.mode)
       is Page.One -> one(page)
+      is Page.Test -> test(page.item)
     }
   }
 
@@ -144,6 +151,7 @@ internal class CommentsList(private val activity: Activity, private val start: M
       Mode.TO_TEST -> "Ready to test"
       Mode.WAITING -> "Waiting to be sent"
       Mode.SENT -> "Sent to grndwrk"
+      Mode.MEETINGS -> "Meetings"
     }
     if (mode == Mode.OVERVIEW) headRight.addView(a.pill(null, Glyph.REFRESH, Color.TRANSPARENT, Colors.link, "Check again") { refresh() })
     if (mode != Mode.SENT && mode != Mode.TO_TEST && Outbox.count > 0) {
@@ -169,11 +177,12 @@ internal class CommentsList(private val activity: Activity, private val start: M
       headRight.addView(more)
     }
     if (mode == Mode.OVERVIEW) return overview()
+    if (mode == Mode.TO_TEST) return toTest()
+    if (mode == Mode.MEETINGS) return meetings()
     val items = when (mode) {
-      Mode.TO_TEST -> Outbox.toTest
       Mode.WAITING -> Outbox.waiting
       Mode.SENT -> Outbox.sent.filter { it.state != "ready" }
-      Mode.OVERVIEW -> emptyList()
+      else -> emptyList()
     }
     if (items.isNotEmpty()) {
       val group = group()
@@ -182,10 +191,9 @@ internal class CommentsList(private val activity: Activity, private val start: M
     }
     footer(
       when (mode) {
-        Mode.TO_TEST -> if (items.isEmpty()) "Nothing to test right now. A fix shows up here once it is built." else "Test opens the app where it can be tested, with the steps on top. Tap a row to read more first. Hold a row to approve it at once."
         Mode.WAITING -> if (items.isEmpty()) "Nothing waits." else "They go by themselves once grndwrk is reachable. Or share them as a file. Hold a row to delete it."
         Mode.SENT -> if (items.isEmpty()) "Nothing sent yet." else "In grndwrk they are on the Feedback page, in a topic per screen. Deleting one here deletes it there too. Hold a row to delete it."
-        Mode.OVERVIEW -> ""
+        else -> ""
       },
     )
   }
@@ -231,9 +239,10 @@ internal class CommentsList(private val activity: Activity, private val start: M
 
     // One row per list.
     val lists = listOf(
-      Triple(Mode.TO_TEST, "Ready to test", Outbox.toTest.size) to (Glyph.TEST to Colors.link),
+      Triple(Mode.TO_TEST, "Ready to test", Tests.count) to (Glyph.TEST to Colors.link),
       Triple(Mode.WAITING, "Waiting to be sent", Outbox.count) to (Glyph.TRAY to Colors.orange),
       Triple(Mode.SENT, "Sent to grndwrk", Outbox.sent.count { it.state != "ready" }) to (Glyph.SEND to Colors.gray),
+      Triple(Mode.MEETINGS, "Meetings", Meetings.kept.size + (if (Meetings.mac != null) 1 else 0)) to (Glyph.MIC to Colors.red),
     )
     val group = group()
     for ((info, look) in lists) {
@@ -245,7 +254,7 @@ internal class CommentsList(private val activity: Activity, private val start: M
       group.addView(r)
     }
     body.addView(group, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(20) })
-    footer("Ready to test: comments of yours whose fix your agent has built. Tap Test on one: it shows what to do, over the app, with Approve and Reject.")
+    footer("Ready to test: what your agent has built, from the map when the phone is near grndwrk, and the fixes of your own comments. Tap Test on one: it goes through the steps one at a time, over the app.")
   }
 
   private fun group(): LinearLayout = LinearLayout(a).apply {
@@ -343,6 +352,93 @@ internal class CommentsList(private val activity: Activity, private val start: M
     }
     if (group.childCount > 0) group.addView(divider())
     group.addView(r)
+  }
+
+  // Ready to test: everything, one step at a time
+
+  private fun toTest() {
+    val items = Tests.all
+    if (items.isNotEmpty()) {
+      val group = group()
+      for (item in items) {
+        val own = if (item.own) Outbox.sent.firstOrNull { it.node == item.id } else null
+        val picture = own?.node?.let { Outbox.picture(it) }
+        val thumb = picture?.let { bmp ->
+          ImageView(a).apply {
+            setImageBitmap(bmp)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = rounded(palette.field, a.dp(6).toFloat())
+            clipToOutline = true
+          }
+        }
+        val what = if (item.kind == "thought") "Built by your agent" else if (item.own) "Your comment" else "A comment from the app"
+        val secondary = listOfNotNull("$what · ${item.steps.size} ${if (item.steps.size == 1) "step" else "steps"}", item.fix?.take(140)).joinToString("\n")
+        val test = a.pill("Test", null, Colors.link, 0xFFFFFFFF.toInt(), "Test ${item.title}") {
+          close()
+          Overlay.startTesting(item)
+        }
+        val r = line(thumb, a.dp(44), item.title, secondary, null, { push(if (own != null) Page.One(own) else Page.Test(item)) }, lines = 3, accessory = test)
+        if (group.childCount > 0) group.addView(divider())
+        group.addView(r)
+      }
+      body.addView(group)
+    }
+    footer(
+      if (items.isEmpty()) "Nothing to test right now. A fix shows up here once it is built."
+      else if (Tests.isNear) "Test goes through the steps one at a time, over the app: it opens the screen a step names, outlines what to try, and asks Works, No or Skip."
+      else "Away from grndwrk, only the fixes of your own comments. Near it, everything your agent built shows here too.",
+    )
+  }
+
+  private fun test(item: Tests.Item) {
+    title.text = "Ready to test"
+    fun add(v: View, gap: Int = 12) = body.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (body.childCount > 0) topMargin = a.dp(gap) })
+    add(a.label(item.title, 20f, palette.text, bold = true))
+    add(a.label(listOf(if (item.kind == "thought") "Built by your agent" else "A comment from the app", item.id).joinToString(" · "), 13f, palette.secondary), 4)
+    if (!item.fix.isNullOrEmpty()) add(box("What changed", item.fix))
+    if (item.steps.isNotEmpty()) add(box("How to test it", item.steps.mapIndexed { i, s -> "${i + 1}. $s" }.joinToString("\n")))
+    add(button("Test it in the app", Glyph.PLAY, Colors.link, filled = true) {
+      close()
+      Overlay.startTesting(item)
+    })
+  }
+
+  // Meetings on this phone
+
+  private fun meetings() {
+    val group = group()
+    Meetings.mac?.let { m ->
+      val icon = View(a).apply { background = circle(Colors.red) }
+      group.addView(line(icon, a.dp(12), m.title.ifEmpty { "A meeting" }, "Your Mac is recording this meeting; this phone adds what it shows.", null, null, lines = 3))
+    }
+    val kept = Meetings.kept
+    for (k in kept) {
+      val color = when (k.state) { "recording" -> Colors.red; "sent" -> Colors.green; "failed" -> Colors.orange; else -> Colors.link }
+      val icon = View(a).apply { background = circle(color) }
+      val started = java.util.Date(k.started)
+      val secondary = "${dates.first.format(started)} ${dates.second.format(started)} · ${k.words}"
+      val tap: (() -> Unit)? = if (k.state == "failed") ({ failedMeeting(k) }) else null
+      val r = line(icon, a.dp(12), k.title.ifEmpty { "A meeting" }, secondary, null, tap, lines = 4)
+      if (k.state != "recording") r.setOnLongClickListener {
+        Choices(a, k.title.ifEmpty { "A meeting" }, "").add("Delete", destructive = true) { Meetings.delete(k.key) }.show()
+        true
+      }
+      if (group.childCount > 0) group.addView(divider())
+      group.addView(r)
+    }
+    if (group.childCount > 0) body.addView(group)
+    footer(
+      if (group.childCount == 0) "No meetings on this phone. Long press the grndwrk button, Start a meeting."
+      else "Only the transcript is kept: the sound is deleted once it is transcribed, and the transcript once it reached grndwrk. Sent ones leave this list after a day. Hold a row to delete it.",
+    )
+  }
+
+  private fun failedMeeting(k: Meetings.Kept) {
+    val sheet = Choices(a, k.title.ifEmpty { "A meeting" }, k.why ?: "")
+    sheet.add("Try again") { Meetings.retry(k.key, Meetings.Way.PHONE) }
+    sheet.add("Send to my Mac's Whisper") { Meetings.retry(k.key, Meetings.Way.MAC) }
+    sheet.add("Delete", destructive = true) { Meetings.delete(k.key) }
+    sheet.show()
   }
 
   // One comment: its picture, where it was made, what Claude changed, and what can be done with it here.

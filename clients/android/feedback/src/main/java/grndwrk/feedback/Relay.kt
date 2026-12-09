@@ -177,6 +177,7 @@ internal object Relay {
       if (now.statusAt != null && at <= now.statusAt) return null
       joined = now.copy(statusAt = at)
     }
+    TeamScreens.keep(answer.optJSONArray("screens"))
     return list
   }
 

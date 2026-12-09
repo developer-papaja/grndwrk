@@ -26,9 +26,10 @@ import java.net.UnknownHostException
  */
 internal object gwLog {
   private const val TAG = "GrndwrkFeedback"
-  fun info(s: String) { Log.i(TAG, s) }
-  fun error(s: String) { Log.e(TAG, s) }
-  fun fault(s: String) { Log.wtf(TAG, s) }
+  // Outside a phone (the unit tests) there is no Logcat: nothing is said.
+  fun info(s: String) { try { Log.i(TAG, s) } catch (_: RuntimeException) {} }
+  fun error(s: String) { try { Log.e(TAG, s) } catch (_: RuntimeException) {} }
+  fun fault(s: String) { try { Log.wtf(TAG, s) } catch (_: RuntimeException) {} }
 }
 
 /** The app, once started. Everything in the package runs on the main thread, as @MainActor does on iOS; network calls switch to IO. */
@@ -63,6 +64,10 @@ internal object Bus {
   const val RELAY = "relay"
   const val STORE = "store"
   const val TOOK_PICTURE = "tookPicture"
+  /** What is ready to test changed. */
+  const val TESTS = "tests"
+  /** A meeting started, stopped, or changed state. */
+  const val MEETING = "meeting"
 
   private val listeners = mutableMapOf<String, MutableList<(Map<String, Any?>) -> Unit>>()
 

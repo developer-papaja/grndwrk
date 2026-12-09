@@ -43,6 +43,18 @@ enum Outbox {
     var checks: [Check?] = []
     /// One line on it from grndwrk: "1 tested automatically, 1 left for you."
     var checkSummary: String?
+    /// Which round of fixing this is, as grndwrk said: a result for another round settles nothing.
+    var round: String?
+    /// Where each step happens, in step order: nil where the step does not say.
+    var places: [Guide.Place?] = []
+    /// From grndwrk's list of everything ready to test (near the Mac): a thought, or a comment made in an app.
+    var fromMap = false
+    /// thought or comment, for one from the map.
+    var kind: String?
+    /// The names the app may know the thought's screen by, to go there for step 1.
+    var screens: [String] = []
+    /// A comment this phone sent: it holds its key, so Show on my Mac and the result over the relay work.
+    var own = true
   }
 
   /// A check the agent made: `automated` (a test ran and passed), `agent` (it tried it) or `outdated` (the step no longer fits).
@@ -146,6 +158,28 @@ enum Outbox {
     }
   }
 
+  /// Whether a grndwrk on this Mac or the Wi-Fi takes requests now: connected, to the address that proved the key.
+  static var isNear: Bool {
+    guard case .connected = Connection.state, let server = Locator.current else { return false }
+    return Connection.mayPost(server)
+  }
+
+  /// A request only a grndwrk near the phone answers (`api/feedback/tests`, `api/feedback/tested-steps`,
+  /// the meeting paths): never through the relay or a store. Nil when none answers; else the status and the answer.
+  static func near(_ path: String, _ body: [String: Any], timeout: TimeInterval = 10) async -> (status: Int, answer: [String: Any]?)? {
+    guard isNear, let server = Locator.current, let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+    var request = URLRequest(url: server.appendingPathComponent(path))
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = data
+    request.timeoutInterval = timeout
+    Pairing.sign(&request)
+    guard let (out, response) = try? await URLSession.shared.data(for: request) else { return nil }
+    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    if status == 401 { Connection.codeRefused() }
+    return (status, (try? JSONSerialization.jsonObject(with: out)) as? [String: Any])
+  }
+
   /// To the team's store when this phone joined one, else through the relay.
   private static func viaTeam(_ data: Data, _ path: String) async -> Result {
     let sent = Store.joined != nil ? await Store.send(path: path, body: data) : await Relay.send(path: path, body: data)
@@ -243,14 +277,19 @@ enum Outbox {
         guard let o = x as? [String: Any], let kind = o["kind"] as? String, ["automated", "agent", "outdated"].contains(kind) else { return nil }
         return Check(kind: kind, note: String((o["note"] as? String ?? "").prefix(200)))
       },
-      checkSummary: (c["check_summary"] as? String).map { String($0.prefix(200)) })
+      checkSummary: (c["check_summary"] as? String).map { String($0.prefix(200)) },
+      round: (c["round"] as? String).flatMap { Guide.isRound($0) ? $0 : nil },
+      places: Guide.places(c["places"]))
   }
 
   /// The screen the app shows, as the map has it: what it is for and who it is
   /// for (each persona's summary and jobs), in lines for the long-press menu.
   /// Only from grndwrk on this Mac or the Wi-Fi, never through the relay.
   static func screenAbout(_ screen: Inspector.Screen) async -> String? {
-    guard case .connected = Connection.state, let server = await Locator.url(), Connection.mayPost(server) else { return nil }
+    // Away from the Mac: the screens the last status from the team's relay or store held.
+    guard case .connected = Connection.state, let server = await Locator.url(), Connection.mayPost(server) else {
+      return TeamScreens.find(screen).map { aboutLines($0, name: screen.name) }
+    }
     var ask: [String: String] = ["screen": screen.name]
     if let component = screen.component { ask["component"] = component }
     guard let data = try? JSONSerialization.data(withJSONObject: ask) else { return nil }
@@ -262,7 +301,12 @@ enum Outbox {
     Pairing.sign(&request)
     guard let (body, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
       let found = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["screen"] as? [String: Any] else { return nil }
-    var lines = ["This screen: \(found["title"] as? String ?? screen.name)"]
+    return aboutLines(found, name: screen.name)
+  }
+
+  /// A screen as the map has it (`/api/feedback/screen`'s answer, or one from the team's status), in lines.
+  static func aboutLines(_ found: [String: Any], name: String) -> String {
+    var lines = ["This screen: \(found["title"] as? String ?? name)"]
     if let purpose = found["purpose"] as? String, !purpose.isEmpty { lines.append(purpose) }
     for p in found["personas"] as? [[String: Any]] ?? [] {
       lines.append("")
@@ -313,10 +357,12 @@ enum Outbox {
       c["checks"] = a["checks"]
       c["check_summary"] = a["check_summary"]
       c["round"] = a["round"]
+      c["places"] = a["places"]
       next.append(c)
     }
     write(next, to: sentFile)
     tellNewFixes(next, before: before)
+    await Guide.refresh()
   }
 
   private static func tellNewFixes(_ next: [[String: Any]], before: Set<String>) {
@@ -328,7 +374,8 @@ enum Outbox {
 
   /// The status of comments sent through the team's store or relay, by their key: their id in grndwrk once a grndwrk on the team took them, and what became of them.
   private static func syncRelay() async {
-    guard Relay.joined != nil || Store.joined != nil, read(sentFile).contains(where: { $0["relay"] as? Bool == true }) else { return }
+    // Asked even with nothing sent this way: the status also holds the map's screens, for the long-press menu away from the Mac.
+    guard Relay.joined != nil || Store.joined != nil else { return }
     let fromStore = Store.joined != nil ? await Store.statuses() : nil
     let fromRelay = Relay.joined != nil ? await Relay.statuses() : nil
     guard fromStore != nil || fromRelay != nil else { return }
@@ -347,7 +394,7 @@ enum Outbox {
         try? FileManager.default.moveItem(at: from, to: pictures.appendingPathComponent("\(id).png"))
       }
       c["node"] = id
-      for field in ["title", "status", "state", "fix", "test", "steps", "checks", "check_summary", "round"] { c[field] = a[field] }
+      for field in ["title", "status", "state", "fix", "test", "steps", "checks", "check_summary", "round", "places"] { c[field] = a[field] }
       next.append(c)
     }
     write(next, to: sentFile)
@@ -467,6 +514,50 @@ enum Outbox {
       NotificationCenter.default.post(name: changed, object: nil)
       GrndwrkFeedback.didFlush(sent)
     }
+  }
+}
+
+/// The map's screens as the last status from the team's relay or store held them (`screens: [{ match, screen }]`),
+/// for the long-press menu's "this screen" part when the phone is away from the Mac. Kept on the device.
+@MainActor
+enum TeamScreens {
+  private static var file: URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("GrndwrkFeedback/screens.json")
+  }
+
+  static func keep(_ list: [[String: Any]]) {
+    // Only what the menu shows: names to match and the screen as /api/feedback/screen returns it. At most 500.
+    let clean: [[String: Any]] = list.prefix(500).compactMap { e in
+      guard let match = e["match"] as? [String], let screen = e["screen"] as? [String: Any] else { return nil }
+      return ["match": match.prefix(40).map { String($0.prefix(120)).lowercased() }, "screen": screen]
+    }
+    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if let data = try? JSONSerialization.data(withJSONObject: clean) { try? data.write(to: file) }
+  }
+
+  static var kept: [[String: Any]] {
+    ((try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]) ?? []
+  }
+
+  static func find(_ screen: Inspector.Screen) -> [String: Any]? {
+    find(names: [screen.name, screen.component].compactMap { $0 }, in: kept)
+  }
+
+  /// The first entry whose `match` holds the app's name for the screen or its view's name, lowercased,
+  /// each also without a trailing View, Screen, Controller, Page or ViewController.
+  nonisolated static func find(names: [String], in list: [[String: Any]]) -> [String: Any]? {
+    let wanted = Set(names.flatMap(variants))
+    return list.first { e in ((e["match"] as? [String]) ?? []).contains { wanted.contains($0.lowercased()) } }?["screen"] as? [String: Any]
+  }
+
+  nonisolated static func variants(_ name: String) -> [String] {
+    let low = name.trimmingCharacters(in: .whitespaces).lowercased()
+    guard !low.isEmpty else { return [] }
+    var out = [low]
+    for suffix in ["viewcontroller", "controller", "view", "screen", "page"] where low.hasSuffix(suffix) && low.count > suffix.count {
+      out.append(String(low.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces))
+    }
+    return out
   }
 }
 #endif

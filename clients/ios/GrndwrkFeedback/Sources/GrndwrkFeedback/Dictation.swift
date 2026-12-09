@@ -21,8 +21,15 @@ final class Dictation {
       .compactMap { id -> Locale? in
         let locale = Locale(identifier: id)
         if supported.contains(locale) { return locale }
-        // "sv" or "sv-US": the first supported region for that language.
+        // "sv" or "sv-US": the phone's own region for that language when it is supported, else the first one.
         let language = id.split(separator: "-").first.map(String.init) ?? id
+        func inRegion(_ region: String?) -> Locale? {
+          guard let region else { return nil }
+          return supported.first { $0.identifier == "\(language)-\(region)" || $0.identifier == "\(language)_\(region)" }
+        }
+        if let own = inRegion(Locale.current.regionCode) { return own }
+        // Not in the phone's region (English in Sweden): the language's most likely one (en-US, sv-SE).
+        if #available(iOS 16, *), let likely = inRegion(Locale.Language(identifier: language).maximalIdentifier.split(separator: "-").last.map(String.init)) { return likely }
         return supported.filter { $0.identifier.hasPrefix(language + "-") || $0.identifier.hasPrefix(language + "_") }.sorted { $0.identifier < $1.identifier }.first
       }
       .filter { seen.insert($0.identifier).inserted }

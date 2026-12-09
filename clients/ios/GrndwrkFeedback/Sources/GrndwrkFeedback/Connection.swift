@@ -83,11 +83,18 @@ enum Connection {
   }
 
   private static func resume() {
-    Task { await check() }
+    Task { await round() }
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in
-      Task { @MainActor in await check() }
+      Task { @MainActor in await round() }
     }
+  }
+
+  /// One check, then what is ready to test in the map, and meetings that wait to be transcribed or sent.
+  private static func round() async {
+    await check()
+    await Guide.refresh()
+    await Meetings.work()
   }
 
   /// Ask grndwrk whether it is there. Once it answers, waiting comments go,

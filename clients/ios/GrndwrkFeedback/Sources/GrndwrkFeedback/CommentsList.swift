@@ -7,7 +7,7 @@ import UIKit
 /// Pull down to check again.
 @MainActor
 final class CommentsController: UITableViewController {
-  enum Mode: Equatable { case overview, toTest, waiting, sent }
+  enum Mode: Equatable { case overview, toTest, waiting, sent, meetings }
 
   private weak var overlay: OverlayController?
   private let mode: Mode
@@ -28,14 +28,14 @@ final class CommentsController: UITableViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = ["Comments", "Ready to test", "Waiting to be sent", "Sent to grndwrk"][[Mode.overview, .toTest, .waiting, .sent].firstIndex(of: mode)!]
+    title = ["Comments", "Ready to test", "Waiting to be sent", "Sent to grndwrk", "Meetings"][[Mode.overview, .toTest, .waiting, .sent, .meetings].firstIndex(of: mode)!]
     tableView.register(UITableViewCell.self, forCellReuseIdentifier: "c")
     if mode == .overview {
       navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
     }
     refreshControl = UIRefreshControl()
     refreshControl?.addAction(UIAction { [weak self] _ in self?.refresh() }, for: .valueChanged)
-    for name in [Connection.changed, Outbox.changed, Relay.changed] {
+    for name in [Connection.changed, Outbox.changed, Relay.changed, Meetings.changed] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.reload() }
       }
@@ -55,6 +55,8 @@ final class CommentsController: UITableViewController {
       await Connection.check()
       await Outbox.flush()
       await Outbox.sync()
+      await Guide.refresh()
+      await Meetings.work()
       reload()
       refreshControl?.endRefreshing()
     }
@@ -71,12 +73,14 @@ final class CommentsController: UITableViewController {
   func reload() {
     switch mode {
     case .overview: items = []
-    case .toTest: items = Outbox.toTest
+    case .toTest: items = Guide.all
     case .waiting: items = Outbox.waiting
     case .sent: items = Outbox.sent.filter { $0.state != "ready" }
+    case .meetings: items = []
     }
+    meetings = Meetings.list
     var actions: [UIMenuElement] = []
-    if mode != .sent, mode != .toTest, Outbox.count > 0 {
+    if mode == .overview || mode == .waiting, Outbox.count > 0 {
       actions.append(UIAction(title: "Send now", image: UIImage(systemName: "paperplane")) { [weak self] _ in
         Task {
           await Outbox.flush()
@@ -92,21 +96,87 @@ final class CommentsController: UITableViewController {
     tableView.reloadData()
   }
 
+  // MARK: Meetings
+
+  private var meetings: [Meetings.Meeting] = []
+  enum MeetingRow { case joined(String), meeting(Meetings.Meeting) }
+  private var meetingRows: [MeetingRow] {
+    (Meetings.joined.map { [MeetingRow.joined($0.title)] } ?? []) + meetings.map { .meeting($0) }
+  }
+
+  /// A meeting's state in words.
+  static func words(_ m: Meetings.Meeting) -> String {
+    switch m.state {
+    case "recording": return "Recording"
+    case "transcribing": return "Transcribing on this phone\u{2026}"
+    case "asks": return "Not transcribed yet: this phone cannot do it by itself right now. Tap to choose."
+    case "waiting": return m.transcriber == "mac" ? "Waiting to send to your Mac's Whisper" : "Waiting to send"
+    case "sent": return "Sent" + (m.sentAt.map { " " + Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened) } ?? "")
+    default: return m.why ?? "Could not be sent. Tap to try again."
+    }
+  }
+
+  private func meetingCell(_ cell: UITableViewCell, _ row: MeetingRow) -> UITableViewCell {
+    var content = UIListContentConfiguration.subtitleCell()
+    content.secondaryTextProperties.color = .secondaryLabel
+    content.secondaryTextProperties.numberOfLines = 3
+    content.image = UIImage(systemName: "waveform")
+    switch row {
+    case .joined(let title):
+      content.text = title.isEmpty ? "Your Mac's meeting" : title
+      content.secondaryText = "Your Mac is recording this meeting; this phone adds what it shows."
+      content.imageProperties.tintColor = .systemRed
+    case .meeting(let m):
+      content.text = m.title
+      content.secondaryText = [Date(timeIntervalSince1970: Double(m.started) / 1000).formatted(date: .abbreviated, time: .shortened), Self.words(m)].joined(separator: " \u{00B7} ")
+      content.imageProperties.tintColor = m.state == "recording" ? .systemRed : m.state == "failed" ? .systemOrange : m.state == "sent" ? .systemGray : .systemBlue
+    }
+    cell.accessoryType = .none
+    cell.accessoryView = nil
+    cell.contentConfiguration = content
+    return cell
+  }
+
+  private func meetingTapped(_ row: MeetingRow) {
+    guard case .meeting(let m) = row else { return }
+    switch m.state {
+    case "asks": overlay?.askOnline(m.key)
+    case "waiting":
+      Task {
+        await Meetings.work()
+        if Meetings.list.first(where: { $0.key == m.key })?.state == "waiting" {
+          say(m.transcriber == "mac" ? "It goes once the phone is near your Mac" : "grndwrk is not reachable yet")
+        }
+      }
+    case "failed":
+      let alert = UIAlertController(title: m.title, message: m.why, preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "Try again", style: .default) { _ in Meetings.retry(m.key) })
+      if m.transcriber == "phone", FileManager.default.fileExists(atPath: Meetings.sound(m.key).path) {
+        alert.addAction(UIAlertAction(title: "Send to my Mac's Whisper", style: .default) { _ in Meetings.toMac(m.key) })
+      }
+      alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in Meetings.remove(m.key) })
+      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+      present(alert, animated: true)
+    default: break
+    }
+  }
+
   // MARK: Overview
 
   /// The overview's rows: the connection, then one row per list.
   private var lists: [(mode: Mode, title: String, count: Int, icon: String, color: UIColor)] {
     [
-      (.toTest, "Ready to test", Outbox.toTest.count, "checkmark.seal", .systemBlue),
+      (.toTest, "Ready to test", Guide.all.count, "checkmark.seal", .systemBlue),
       (.waiting, "Waiting to be sent", Outbox.count, "tray.and.arrow.up", .systemOrange),
       (.sent, "Sent to grndwrk", Outbox.sent.filter { $0.state != "ready" }.count, "paperplane", .systemGray),
+      (.meetings, "Meetings", Meetings.list.count + (Meetings.joined == nil ? 0 : 1), "waveform", .systemRed),
     ]
   }
 
   override func numberOfSections(in tableView: UITableView) -> Int { mode == .overview ? 2 : 1 }
 
   override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-    mode == .overview ? (section == 0 ? 1 : lists.count) : items.count
+    mode == .overview ? (section == 0 ? 1 : lists.count) : mode == .meetings ? meetingRows.count : items.count
   }
 
   override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
@@ -124,8 +194,9 @@ final class CommentsController: UITableViewController {
       }
       if section == 0, let store = Store.status { return "Also joined: \(store.prefix(1).lowercased() + store.dropFirst())." }
       if section == 0, let relay = Relay.status { return "Also joined: \(relay.prefix(1).lowercased() + relay.dropFirst())." }
-      return section == 1 ? "Ready to test: comments of yours whose fix your agent has built. Tap Test on one: it shows what to do, over the app, with Approve and Reject." : nil
-    case .toTest: return items.isEmpty ? "Nothing to test right now. A fix shows up here once it is built." : "Test opens the app where it can be tested, with the steps on top. Tap a row to read more first."
+      return section == 1 ? "Ready to test: what your agent built, in the map and for your comments. Tap Test on one: it goes through the steps one at a time, over the app." : nil
+    case .toTest: return items.isEmpty ? "Nothing to test right now. A fix shows up here once it is built." : "Test opens the app where it can be tested, with one step at a time on top. Tap a row to read more first."
+    case .meetings: return meetingRows.isEmpty ? "No meetings on this phone. Long press the grndwrk button, Start a meeting." : "Only the transcript is kept, in grndwrk. A sent meeting leaves this list after a day."
     case .waiting: return items.isEmpty ? "Nothing waits." : "They go by themselves once grndwrk is reachable. Or share them as a file."
     case .sent: return items.isEmpty ? "Nothing sent yet." : "In grndwrk they are on the Feedback page, in a topic per screen. Deleting one here deletes it there too."
     }
@@ -178,10 +249,14 @@ final class CommentsController: UITableViewController {
       cell.contentConfiguration = content
       return cell
     }
+    if mode == .meetings { return meetingCell(cell, meetingRows[indexPath.row]) }
     let item = items[indexPath.row]
     content.text = item.text
-    if mode == .toTest, let fix = item.fix, !fix.isEmpty {
-      content.secondaryText = [item.screen.map { "On \($0)" }, fix].compactMap { $0 }.joined(separator: "\n")
+    if mode == .toTest {
+      // What it is and how many steps, then what changed.
+      let what = item.own ? "Your comment" : item.kind == "comment" ? "A comment from the app" : "Built by your agent"
+      let steps = Guide.steps(item).count
+      content.secondaryText = ["\(what) \u{00B7} \(steps) \(steps == 1 ? "step" : "steps")", item.fix.flatMap { $0.isEmpty ? nil : $0 }].compactMap { $0 }.joined(separator: "\n")
       content.secondaryTextProperties.numberOfLines = 3
     } else {
       content.secondaryText = [item.detail, item.written.map { dates.string(from: $0) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -219,14 +294,17 @@ final class CommentsController: UITableViewController {
       navigationController?.pushViewController(CommentsController(overlay: overlay, mode: lists[indexPath.row].mode), animated: true)
       return
     }
+    if mode == .meetings { return meetingTapped(meetingRows[indexPath.row]) }
     navigationController?.pushViewController(CommentController(item: items[indexPath.row], overlay: overlay), animated: true)
   }
 
   override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-    guard mode == .toTest, let node = items[indexPath.row].node else { return nil }
+    guard mode == .toTest, items[indexPath.row].node != nil, let run = Guide.run(for: items[indexPath.row]) else { return nil }
+    let item = items[indexPath.row]
     let fixed = UIContextualAction(style: .normal, title: "Approve") { [weak self] _, _, done in
       Task {
-        let ok = await Outbox.tested(node: node, works: true)
+        let sent = await Guide.send(item, run: run, works: true)
+        let ok: Bool = { if case .done = sent { return true } else { return false } }()
         self?.say(ok ? "Approved, fixed in grndwrk" : "grndwrk is not reachable. Try again when connected.")
         self?.reload()
         done(ok)
@@ -237,6 +315,13 @@ final class CommentsController: UITableViewController {
   }
 
   override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+    if mode == .meetings {
+      guard case .meeting(let m) = meetingRows[indexPath.row], m.state != "recording" else { return nil }
+      return UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: "Delete") { _, _, done in
+        Meetings.remove(m.key)
+        done(true)
+      }])
+    }
     guard mode == .waiting || mode == .sent else { return nil }
     let item = items[indexPath.row]
     return UISwipeActionsConfiguration(actions: [UIContextualAction(style: .destructive, title: "Delete") { [weak self] _, _, done in
@@ -311,7 +396,10 @@ final class CommentController: UIViewController {
       stack.addArrangedSubview(box("How to test it", test))
     }
     if item.node != nil {
-      if item.state == "ready", let overlay {
+      if item.state == "ready", !item.own, let overlay {
+        // From the map, not this phone's: tested step by step, with what does not work sent from the card.
+        stack.addArrangedSubview(button("Test it in the app", "play.circle.fill", .systemBlue, filled: true) { overlay.startTesting(self.item) })
+      } else if item.state == "ready", let overlay {
         stack.addArrangedSubview(button("Test it in the app", "play.circle.fill", .systemBlue, filled: true) { overlay.startTesting(self.item) })
         stack.addArrangedSubview(button("Approve: it works", "checkmark.circle", .systemGreen) { [weak self] in self?.tested(works: true) })
         stack.addArrangedSubview(button("Reject", "xmark.circle", .systemRed) { [weak self] in self?.reject() })
@@ -319,7 +407,7 @@ final class CommentController: UIViewController {
         stack.addArrangedSubview(button("Reopen: it is not fixed", "arrow.uturn.backward.circle", .systemRed) { [weak self] in self?.reject() })
       }
       // Through the store nobody's map is asked to open anything.
-      if !Connection.throughStore {
+      if !Connection.throughStore, item.own {
         stack.addArrangedSubview(button("Show on my Mac", "desktopcomputer", .systemBlue) { [weak self] in
           guard let self, let node = self.item.node else { return }
           Task {
@@ -329,13 +417,13 @@ final class CommentController: UIViewController {
         })
       }
     }
-    stack.addArrangedSubview(button("Delete", "trash", .systemRed) { [weak self] in
+    if item.own { stack.addArrangedSubview(button("Delete", "trash", .systemRed) { [weak self] in
       guard let self else { return }
       Task {
         if let words = await CommentController.delete(self.item) { (self.navigationController?.viewControllers.dropLast().last as? CommentsController)?.say(words) }
         self.navigationController?.popViewController(animated: true)
       }
-    })
+    }) }
   }
 
   private func say(_ text: String) {
@@ -418,6 +506,42 @@ final class CommentController: UIViewController {
     case .later: return "Deleted here. grndwrk deletes it once connected."
     case .onlyHere: return "Sent before deleting was possible. Delete \(node) in grndwrk."
     }
+  }
+}
+
+/// The language a meeting is transcribed in on the phone: the person's own first, then every one the recognizer offers.
+@MainActor
+final class LanguageController: UITableViewController {
+  private let languages = Meetings.languages
+
+  init() { super.init(style: .insetGrouped) }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    title = "Transcribe in"
+    tableView.register(UITableViewCell.self, forCellReuseIdentifier: "l")
+    navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+  }
+
+  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { languages.count }
+
+  override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+    "Meetings recorded on this phone are transcribed in this language, on the phone when it can."
+  }
+
+  override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+    let cell = tableView.dequeueReusableCell(withIdentifier: "l", for: indexPath)
+    var content = cell.defaultContentConfiguration()
+    content.text = Meetings.name(languages[indexPath.row])
+    cell.contentConfiguration = content
+    cell.accessoryType = languages[indexPath.row].identifier == Meetings.language.identifier ? .checkmark : .none
+    return cell
+  }
+
+  override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+    Meetings.language = languages[indexPath.row]
+    dismiss(animated: true)
   }
 }
 #endif
