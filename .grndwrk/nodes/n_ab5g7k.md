@@ -5,6 +5,8 @@ title: The Add bar grows to five lines for a long thought
 topic: capturing
 topic_by: claude
 page: Feedback
+screen: p_fvs9ga
+feature: Capture bar
 altitude: 1
 links: [n_46od]
 status: settled

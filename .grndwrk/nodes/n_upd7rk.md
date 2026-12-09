@@ -3,6 +3,7 @@ id: n_upd7rk
 type: feature
 title: Say when grndwrk or the project's agent rules are out of date
 topic: setup
+screen: p_0j0edp
 altitude: 2
 links: [n_uvdxr1]
 status: settled

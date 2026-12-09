@@ -9,13 +9,15 @@ import { createStory, listStories, readDraft, readOutput, updateStory } from '..
 import { listScreens, placeShot, updateScreen, type ScreenEdit } from '../store/screens.js'
 import { createPersona, deletePersona, listPersonas, settleAudienceName, updatePersona } from '../store/personas.js'
 import { createSegment, deleteSegment, listSegments, setOnlyHere, updateSegment } from '../store/segments.js'
+import { createFeature, deleteFeature, listFeatures, updateFeature } from '../store/features.js'
 import { readShared, sameAsShared, segmentsWithShared } from '../store/shared.js'
 import type { SharedSync } from '../shared-store/shared.js'
 import { createView, deleteView, listViews, updateView, ViewProblem } from '../store/views.js'
 import { listReleases } from '../store/releases.js'
 import { listShots, readShot } from '../store/shots.js'
 import { changeOwnEntry, EntryRefused, removeOwnEntry } from '../store/threads.js'
-import { rememberedApp } from '../store/local.js'
+import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../store/local.js'
+import { listProof, readProof } from '../store/proof.js'
 import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
 import { docOnDisk, listDocs, readDoc } from './docs.js'
@@ -24,6 +26,7 @@ import { broadcast, noteTab, subscribe, type NodeSync } from './events.js'
 import { readWaiting, setPersonalInfo, setWaiting } from '../store/waiting.js'
 import type { Pairings } from './pairing.js'
 import type { Sites } from './sites.js'
+import type { Tailnet } from './tailnet.js'
 import { openTarget } from '../opener.js'
 import { testedInMap } from './feedback.js'
 import type { RelaySync } from '../relay/sync.js'
@@ -39,6 +42,8 @@ interface Ctx {
   runtime?: { app?: string }
   /** Local sites asking to send comments from the Comment button they load. */
   sites?: Sites
+  /** With --tailscale: devices on the tailnet allowed to open the product. */
+  tailnet?: Tailnet
   /** This project's mailbox at the team's relay, when it has one. */
   relay?: RelaySync
   /** The team map's sync, when the project is on a store. */
@@ -126,7 +131,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     }
 
     // The person's own answer in a thread: taken back just after (undo), or changed later.
-    const entryMatch = url.pathname.match(/^\/api\/threads\/((?:n|p|pe|sg)_[A-Za-z0-9_-]{1,60})\/(\d{9,13}-[a-z0-9]{2})(\/undo)?$/)
+    const entryMatch = url.pathname.match(/^\/api\/threads\/((?:n|p|pe|sg|f)_[A-Za-z0-9_-]{1,60})\/(\d{9,13}-[a-z0-9]{2})(\/undo)?$/)
     if (entryMatch && ((entryMatch[3] && method === 'POST') || (!entryMatch[3] && method === 'PATCH'))) {
       const [, owner, run, undo] = entryMatch
       const input = (await readBody(req)) as { text?: unknown; keep?: unknown }
@@ -170,11 +175,18 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     }
     // Local sites asking to send comments, answered in the map. Only from the map's own page.
     if (url.pathname === '/api/sites' && method === 'GET') {
-      return send(res, 200, { asking: ctx.sites?.list() ?? [], allowed: (await ctx.sites?.allowedList()) ?? [] })
+      return send(res, 200, { asking: ctx.sites?.list() ?? [], allowed: (await ctx.sites?.allowedList()) ?? [], devices: await devicesOf(ctx.tailnet) })
     }
     if (url.pathname === '/api/sites' && method === 'POST') {
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Only from the map' })
-      const body = (await readBody(req)) as { origin?: unknown; allow?: unknown; remove?: unknown }
+      const body = (await readBody(req)) as { origin?: unknown; device?: unknown; allow?: unknown; remove?: unknown }
+      // A device on the tailnet (--tailscale), by its address.
+      if (typeof body.device === 'string') {
+        const ip = body.device
+        const done = body.remove === true ? await ctx.tailnet?.remove(ip) : await ctx.tailnet?.answer(ip, body.allow === true)
+        if (!done) throw new NotFound(ip)
+        return send(res, 200, { allowed: (await ctx.sites?.allowedList()) ?? [], devices: await devicesOf(ctx.tailnet) })
+      }
       const origin = typeof body.origin === 'string' ? body.origin : ''
       const done = body.remove === true ? await ctx.sites?.remove(origin) : await ctx.sites?.answer(origin, body.allow === true)
       if (!done) throw new NotFound(origin)
@@ -183,8 +195,17 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     // Where to open a screen: the proxy with the Comment button, or the address --app was given last time.
     if (url.pathname === '/api/runtime' && method === 'GET') {
       const remembered = await rememberedApp(ctx.gwDir, (await readProject(ctx.gwDir)).data.app)
-      return send(res, 200, { app: ctx.runtime?.app ?? (typeof remembered === 'string' ? remembered : null), proxied: !!ctx.runtime?.app })
+      return send(res, 200, { app: ctx.runtime?.app ?? (typeof remembered === 'string' ? remembered : null), proxied: !!ctx.runtime?.app, proof: await proofSetting(ctx.gwDir) })
     }
+    // What this person wants to see of the agent's own test runs, kept on this machine (n_1mp8q0).
+    if (url.pathname === '/api/local' && method === 'PATCH') {
+      const b = (await readBody(req)) as { proof?: unknown }
+      if (!PROOFS.includes(b.proof as Proof)) throw new BadInput(`proof is one of ${PROOFS.join(', ')}`)
+      await setProof(ctx.gwDir, b.proof as Proof)
+      return send(res, 200, { proof: b.proof })
+    }
+    const proofMatch = url.pathname.match(/^\/api\/proof\/([a-z]{1,3}_[A-Za-z0-9_-]{1,60})$/)
+    if (proofMatch && method === 'GET') return send(res, 200, await listProof(ctx.gwDir, proofMatch[1]))
     if (url.pathname === '/api/shots' && method === 'GET') {
       return send(res, 200, await listShots(ctx.gwDir))
     }
@@ -375,6 +396,41 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       if (!segment) throw new NotFound(segmentAct[1])
       return send(res, 200, segment)
     }
+    // Features across screens (n_hzef23): listed, added by name, renamed and given screens in the Sitemap.
+    if (url.pathname === '/api/features' && method === 'GET') return send(res, 200, await listFeatures(ctx.gwDir))
+    if (url.pathname === '/api/features' && method === 'POST') {
+      const b = (await readBody(req)) as { name?: unknown; screens?: unknown }
+      try {
+        return send(res, 201, await createFeature(ctx.gwDir, { name: typeof b.name === 'string' ? b.name : '', screens: Array.isArray(b.screens) ? b.screens.filter((x): x is string => typeof x === 'string') : [] }))
+      } catch (err) {
+        if (err instanceof LinkRefused) throw err
+        throw new BadInput(err instanceof Error ? err.message : String(err))
+      }
+    }
+    const featureMatch = url.pathname.match(/^\/api\/features\/(f_[A-Za-z0-9_-]{1,60})$/)
+    if (featureMatch && method === 'PATCH') {
+      const b = (await readBody(req)) as Record<string, unknown>
+      const text = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined)
+      let feature: Awaited<ReturnType<typeof updateFeature>>
+      try {
+        feature = await updateFeature(ctx.gwDir, featureMatch[1], {
+          name: text(b.name, 200),
+          purpose: text(b.purpose, 400),
+          screens: Array.isArray(b.screens) ? b.screens.filter((x): x is string => typeof x === 'string').slice(0, 100) : undefined,
+          body: text(b.body, 100_000),
+        })
+      } catch (err) {
+        if (err instanceof LinkRefused) throw err
+        throw new BadInput(err instanceof Error ? err.message : String(err))
+      }
+      if (!feature) return send(res, 404, { error: 'No such feature' })
+      return send(res, 200, feature)
+    }
+    if (featureMatch && method === 'DELETE') {
+      if (!(await deleteFeature(ctx.gwDir, featureMatch[1]))) throw new NotFound(featureMatch[1])
+      res.writeHead(204).end()
+      return true
+    }
     if (url.pathname === '/api/segments' && method === 'POST') {
       const b = (await readBody(req)) as { name?: unknown }
       try {
@@ -446,14 +502,18 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       const { outdatedRules, knownLatest, isNewer } = await import('../updates.js')
       const { packageVersion } = await import('../init.js')
       const current = packageVersion()
-      const rules = await outdatedRules(dirname(ctx.gwDir)).catch(() => ({ files: [], installedBy: null }))
+      const rules = await outdatedRules(dirname(ctx.gwDir)).catch(() => ({ files: [] as string[], installedBy: null, changed: [] as { file: string }[] }))
       const latest = await knownLatest().catch(() => null)
-      const updates = { current, rules: rules.files.length, installed_by: rules.installedBy, latest: latest && isNewer(latest, current) ? latest : null }
+      const updates = { current, rules: rules.files.length, installed_by: rules.installedBy, changed: rules.changed.map((c) => c.file), latest: latest && isNewer(latest, current) ? latest : null }
       return send(res, 200, { ...data, body, pages, folder: basename(dirname(ctx.gwDir)), updates })
     }
     if (url.pathname === '/api/project' && method === 'PATCH') {
-      const input = (await readBody(req)) as { pages?: unknown; kickoff?: unknown; start?: unknown; purpose?: unknown; name?: unknown; initials?: unknown; color?: unknown; product?: unknown }
-      if (input.product !== undefined) {
+      const input = (await readBody(req)) as { pages?: unknown; kickoff?: unknown; start?: unknown; purpose?: unknown; name?: unknown; initials?: unknown; color?: unknown; product?: unknown; language?: unknown }
+      if (input.language !== undefined) {
+        // The language agents write in, for the map and their replies (n_jrblq7); ASD-STE100 is Simplified Technical English. Empty: as the person writes.
+        if (typeof input.language !== 'string') throw new BadInput('language must be text')
+        await writeFields(ctx.gwDir, { language: input.language.replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60) })
+      } else if (input.product !== undefined) {
         // Which product of the team map this project is a platform of; empty: its own name.
         if (typeof input.product !== 'string') throw new BadInput('product must be text')
         await writeFields(ctx.gwDir, { product: input.product.replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 80) })
@@ -505,9 +565,9 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       const { outdatedRules, knownLatest, isNewer } = await import('../updates.js')
       const { packageVersion } = await import('../init.js')
       const current = packageVersion()
-      const rules = await outdatedRules(dirname(ctx.gwDir)).catch(() => ({ files: [], installedBy: null }))
+      const rules = await outdatedRules(dirname(ctx.gwDir)).catch(() => ({ files: [] as string[], installedBy: null, changed: [] as { file: string }[] }))
       const latest = await knownLatest().catch(() => null)
-      const updates = { current, rules: rules.files.length, installed_by: rules.installedBy, latest: latest && isNewer(latest, current) ? latest : null }
+      const updates = { current, rules: rules.files.length, installed_by: rules.installedBy, changed: rules.changed.map((c) => c.file), latest: latest && isNewer(latest, current) ? latest : null }
       return send(res, 200, { ...data, body, pages, folder: basename(dirname(ctx.gwDir)), updates })
     }
     // Questions waiting for someone's answer, and whether the map may hold their names.
@@ -619,9 +679,35 @@ const decodeSegment = (s: string): string | null => {
   }
 }
 
-/** Serve /files/<node id>/<name> and /shots/<platform>/<name>, and nothing else from disk. */
+/** Serve /files/<node id>/<name>, /shots/<platform>/<name> and /proof/<id>/<name>, and nothing else from disk. */
 export async function handleFiles(req: IncomingMessage, res: ServerResponse, gwDir: string): Promise<boolean> {
   const url = new URL(req.url ?? '/', 'http://localhost')
+  // The agent's recordings of its own test runs (n_1mp8q0): a part of a video at a time when the browser asks for one, so it can seek.
+  const proof = url.pathname.match(/^\/proof\/([^/]+)\/([^/]+)$/)
+  if (proof && req.method === 'GET') {
+    const id = decodeSegment(proof[1])
+    const name = decodeSegment(proof[2])
+    const found = id === null || name === null ? null : await readProof(gwDir, id, name)
+    if (!found) {
+      res.writeHead(404).end()
+      return true
+    }
+    const head = { 'Content-Type': found.type, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' }
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''))
+    const size = found.data.length
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
+      const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1
+      if (start >= size || start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end()
+        return true
+      }
+      res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 }).end(found.data.subarray(start, end + 1))
+      return true
+    }
+    res.writeHead(200, { ...head, 'Content-Length': size }).end(found.data)
+    return true
+  }
   const shot = url.pathname.match(/^\/shots\/(web|ios|android)\/([^/]+)$/)
   if (shot && req.method === 'GET') {
     const name = decodeSegment(shot[2])
@@ -643,20 +729,21 @@ export async function handleFiles(req: IncomingMessage, res: ServerResponse, gwD
   return true
 }
 
-type ThreadKind = 'node' | 'screen' | 'persona' | 'segment'
+type ThreadKind = 'node' | 'screen' | 'persona' | 'segment' | 'feature'
 
 /** What a thread belongs to, when it exists: a thought, a screen, a persona or a segment. */
 async function threadOwner(ctx: Ctx, id: string): Promise<ThreadKind | null> {
   if (id.startsWith('n_')) return (await ctx.store.get(id).then(() => true, () => false)) ? 'node' : null
   if (id.startsWith('pe_')) return (await listPersonas(ctx.gwDir)).some((p) => p.id === id) ? 'persona' : null
   if (id.startsWith('sg_')) return (await listSegments(ctx.gwDir)).some((s) => s.id === id) ? 'segment' : null
+  if (id.startsWith('f_')) return (await listFeatures(ctx.gwDir)).some((f) => f.id === id) ? 'feature' : null
   return (await listScreens(ctx.gwDir)).some((s) => s.id === id) ? 'screen' : null
 }
 
 /** The thought, screen, persona or segment as the map shows it, with its thread as it is now. */
 async function threadItem(ctx: Ctx, kind: ThreadKind, id: string): Promise<unknown> {
   if (kind === 'node') return ctx.store.get(id)
-  const list = kind === 'persona' ? await listPersonas(ctx.gwDir) : kind === 'segment' ? await listSegments(ctx.gwDir) : await listScreens(ctx.gwDir)
+  const list = kind === 'persona' ? await listPersonas(ctx.gwDir) : kind === 'segment' ? await listSegments(ctx.gwDir) : kind === 'feature' ? await listFeatures(ctx.gwDir) : await listScreens(ctx.gwDir)
   return (list as { id: string }[]).find((x) => x.id === id) ?? null
 }
 
@@ -707,4 +794,9 @@ function segmentsInput(o: Record<string, unknown>): Record<string, PersonaInSegm
     }
   }
   return out
+}
+
+/** Devices on the tailnet for the map: asking, allowed, and whether --tailscale runs. */
+async function devicesOf(tailnet: Tailnet | undefined) {
+  return { on: !!tailnet, asking: tailnet?.list() ?? [], allowed: (await tailnet?.allowedList()) ?? [] }
 }

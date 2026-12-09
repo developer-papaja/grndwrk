@@ -4,6 +4,8 @@ type: feature
 title: See which release a story or thought shipped in
 topic: stories
 page: Product
+screen: p_6nmjgc
+feature: Releases
 altitude: 3
 links: []
 status: settled

@@ -3,8 +3,10 @@ id: n_ajw68b
 type: feature
 title: Add a thought straight into a topic column
 topic: map
+screen: p_fvs9ga
 altitude: 1
-status: open
+links: []
+status: settled
 created: 2026-12-04
 built: 2026-12-04
 by: Corentin Laithier

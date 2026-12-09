@@ -6,7 +6,7 @@ topic: working with Claude
 page: Product
 altitude: 3
 links: []
-status: open
+status: settled
 created: 2026-11-16
 answers: gap_stories_stale
 by: Måns Brengesjö

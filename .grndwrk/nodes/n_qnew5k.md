@@ -4,8 +4,10 @@ type: feature
 title: Find the question your agent just asked, without reading its whole reply
 topic: questions
 page: Product
+screen: p_9l0rlp
 altitude: 2
-status: open
+links: []
+status: settled
 created: 2026-11-18
 built: 2026-11-18
 by: Måns Brengesjö

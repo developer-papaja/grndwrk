@@ -11,7 +11,7 @@ Read this product's code and write its site map into grndwrk: one file per scree
 
 **Every question goes in the map.** A question for the person is always a `claude-asks` entry in the thread of the thought, screen or persona it is about (or a new `type: question` thought when none fits), never only in your reply: the person answers in the map, and a question that is only in the chat is lost. If you ask something in the chat, write it to the thread too before the reply ends. End your reply with every question you put in the map this time, under "Waiting for you in the map:", one line each: what it is about with its id (`p_k2m4ab`), then the question in a few words; never leave one only in the middle of a long reply. The map shows them as New at the top of its Inbox. When the person answers in the chat, write the answer as a `you` entry whose first line quotes the question (`> Which screen is this about?`), so it closes there. Never write questions as checkboxes or a list in a card's notes: the map does not show them as questions. A plain `claude` entry closes every open question before it, so write one after open questions only when they are really settled; to add context while they are open, put it in the question or in another `claude-asks`. `/questions` gathers what a chat left out.
 
-**Threads.** A thread is the `## Thread` section at the end of a card's or screen's file, plus the files in `.grndwrk/threads/<its id>/`, one entry each, read in file-name order. Wherever this command adds an entry to a thread, write it as a new file there instead of into the card or screen: `.grndwrk/threads/<id>/<Unix time in milliseconds>-<two random lowercase letters or digits>.md` (the time now, read from the clock with `date +%s000`, never guessed: entries are read in file-name order, so an entry named later than it was written stays below the answers to it, and a question there never closes), holding
+**Threads.** A thread is the `## Thread` section at the end of a card's or screen's file, plus the files in `.grndwrk/threads/<its id>/`, one entry each, read in file-name order. Wherever this command adds an entry to a thread, write it as a new file there instead of into the card or screen: `.grndwrk/threads/<id>/<Unix time in milliseconds>-<two random lowercase letters or digits>.md` (such as `1796379490060-e6.md`: mind the dash; `npx grndwrk check` names an entry the map cannot read) (the time now, read from the clock with `date +%s000`, never guessed: entries are read in file-name order, so an entry named later than it was written stays below the answers to it, and a question there never closes), holding
 
 ```md
 ---
@@ -21,7 +21,7 @@ date: 2026-10-14
 The question, and an Options: list when there is one.
 ```
 
-`who` is `claude-asks` for a question, `you` for an answer the person gave in the chat, and `claude` for anything else. Leave the card's or screen's own file untouched when all you add is an entry: two people adding to the same thread then never collide in git. A card or screen you create in this run may hold its first entries in its own file.
+`who` is `claude-asks` for a question, `you` for an answer the person gave in the chat, and `claude` for anything else. Leave the card's or screen's own file untouched when all you add is an entry: two people adding to the same thread then never collide in git. The one exception is a thought's `summary:` line: when you add to a thought's thread, update that one line, as the map's rules say (a clash in git on one line is rare and small). A card or screen you create in this run may hold its first entries in its own file.
 
 **Changed answers.** An entry with `replaces: <run>` is the person's newer answer, and the entry it names no longer counts. An answer with `after_claude: true` that no later `who: claude` entry names in `takes_up:` was changed after you acted on it: take it up again, then add a `who: claude` entry with `takes_up: <its run>` saying what you changed.
 
@@ -136,7 +136,28 @@ The map can show a column per screen, with General first for what is about the w
 
 Never change a `screen:` that is already set; the person or an earlier run chose it. Comments with `source: app` already belong to the screen they were made on through their topic; add `screen:` to them too when the screen exists.
 
-Write plainly. Do not use the dash characters "–" or "—". Write only inside `.grndwrk/screens/`, and in `.grndwrk/nodes/` only the `screen:` and `feature:` lines and thread questions.
+Write plainly. Do not use the dash characters "–" or "—". Write only inside `.grndwrk/screens/` and `.grndwrk/features/`, in `.grndwrk/nodes/` only the `screen:` and `feature:` lines, and questions in `.grndwrk/threads/`.
+
+## Features across screens
+
+Some of what a person does runs across several screens: booking a visit from search to confirmation, answering a question from the Inbox, the thread or a phone. Those are features of their own, one file each in `.grndwrk/features/<id>.md`, shown in the Sitemap's Features view with the screens each touches under it:
+
+```md
+---
+id: f_k2m4ab
+name: Book a visit
+purpose: A pet owner books a visit in a few steps.
+screens: [p_search, p_booking, p_confirm]
+source: code
+created: 2026-12-01
+---
+```
+
+- **Propose them from the code and the map:** a flow that crosses screens, a name the thoughts or stories already use for something a person does, the screens' own `features:` that share a name. A short name people can say aloud ("Book a visit", "Invoice an ongoing project"); two features that differ in a way people talk about stay two ("Invoice an ongoing project" and "Invoice a new project").
+- `screens` in the order a person meets them, only ids that exist. `source: inferred` when you guessed, with a `claude-asks` entry in the feature's thread (`threads/<its id>/`) asking whether the name and the screens are right.
+- A thought belongs to a feature when its `feature:` is the feature's name; a screen's own feature of the same name is the same thing. Never rename a feature the person named or renamed (it has no `source:`, or the name differs from what you wrote); ask in its thread instead.
+- Never delete a feature file. When one seems gone, ask in its thread.
+- The id is `f_` plus six random lowercase letters or digits, never changed.
 
 ## Variants
 
@@ -214,4 +235,6 @@ Do not take pictures yourself. The person runs `grndwrk screenshots` for the web
 
 ## Report back
 
-A short plain paragraph: how many screens, the top level of the tree in one line, which screens have no story and which stories have no screen, how many thoughts you filed under a screen and how many stay under General, and the questions you asked. When there are variants: how many screens are shared and how many only one variant has, per variant.
+A short plain paragraph: how many screens, the top level of the tree in one line, which features you wrote or proposed, which screens have no story and which stories have no screen, how many thoughts you filed under a screen and how many stay under General, and the questions you asked. When there are variants: how many screens are shared and how many only one variant has, per variant.
+
+**Language.** Write everything in the language `language:` in `.grndwrk/project.md` names, and your reply too; without it, in the language the person writes to you in. `ASD-STE100` is Simplified Technical English: follow the Language section of `.grndwrk/CLAUDE.md`. Never translate what someone else wrote, ids, field names or code.

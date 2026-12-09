@@ -47,9 +47,56 @@ export function testEntryIndex(entries: { who: string; text: string }[]): number
   return -1
 }
 
-export function testSteps(text: string): { fix: string; steps: string[]; checks: (StepCheck | null)[] } {
+/**
+ * Where a step happens, so the Comment button can take the person there (n_exhy0w):
+ * `[at: /visits · "Book"]` (a page of the site and an element on it, by its visible
+ * text), `[at: /visits]`, `[at: "Book"]` (an element on the page you are on),
+ * `[at: /visits · #book]` (by id or test id), `[at: Appointments · "Book"]` (a
+ * screen of the app, for the phones), or `[at: terminal]` / `[at: map]` (done
+ * elsewhere). Written before the check mark, if there is one. A step without
+ * it stays where the person is. Only a plain path on the same site is ever a
+ * place; the words are matched as text, never run.
+ */
+export interface StepPlace {
+  kind: 'web' | 'screen' | 'terminal' | 'map' | 'here'
+  path?: string
+  screen?: string
+  text?: string
+  id?: string
+}
+
+export function stepPlace(step: string): { text: string; place: StepPlace | null } {
+  const end = step.trimEnd()
+  const tail = end.slice(-300)
+  const m = /\[at:([^[\]\n]{1,200})\]$/.exec(tail)
+  if (!m) return { text: step, place: null }
+  const text = end.slice(0, end.length - tail.length + m.index).trim()
+  const parts = m[1].split(/\s+[·|]\s+/).map((x) => x.trim()).filter(Boolean)
+  if (!text || !parts.length || parts.length > 2) return { text: step, place: null }
+  const where = parts[0]
+  const lower = where.toLowerCase()
+  if (parts.length === 1 && (lower === 'terminal' || lower === 'map')) return { text, place: { kind: lower } }
+  const target = (v: string | undefined): { text?: string; id?: string } | null => {
+    if (v === undefined) return {}
+    const q = /^"([^"\n]{1,80})"$/.exec(v)
+    if (q) return { text: q[1] }
+    const id = /^#([A-Za-z][A-Za-z0-9_:.-]{0,60})$/.exec(v)
+    return id ? { id: id[1] } : null
+  }
+  // Only the element, on the page the person is on.
+  const alone = parts.length === 1 ? target(where) : null
+  if (alone && (alone.text || alone.id)) return { text, place: { kind: 'here', ...alone } }
+  const on = target(parts[1])
+  if (!on) return { text: step, place: null }
+  // A path on this site only: no other host, no backslash, no query, no spaces.
+  if (/^\/(?![/\\])[A-Za-z0-9._~%/:@!$&'()*+,;=-]*$/.test(where) && !where.includes('..')) return { text, place: { kind: 'web', path: where, ...on } }
+  if (/^[\p{L}\p{N}][\p{L}\p{N} ._'-]{0,60}$/u.test(where)) return { text, place: { kind: 'screen', screen: where, ...on } }
+  return { text: step, place: null }
+}
+
+export function testSteps(text: string): { fix: string; steps: string[]; checks: (StepCheck | null)[]; places: (StepPlace | null)[] } {
   const m = /^[ \t]*(?:to test|how to test)[ \t]*:[ \t]*/im.exec(text)
-  if (!m) return { fix: text.trim(), steps: [], checks: [] }
+  if (!m) return { fix: text.trim(), steps: [], checks: [], places: [] }
   const raw: string[] = []
   for (const line of text.slice(m.index + m[0].length).split('\n')) {
     const start = /^\s*(?:\d+[.)]|[-*])\s+(.*)$/.exec(line)
@@ -57,8 +104,9 @@ export function testSteps(text: string): { fix: string; steps: string[]; checks:
     else if (line.trim() && raw.length) raw[raw.length - 1] += ` ${line.trim()}`
     else if (line.trim()) raw.push(line.trim())
   }
-  const read = raw.map(stepCheck)
-  return { fix: text.slice(0, m.index).trim(), steps: read.map((r) => r.text), checks: read.map((r) => r.check) }
+  // The check mark comes last, the place before it: `... [at: /visits · "Book"] [agent: tried it]`.
+  const read = raw.map(stepCheck).map((r) => ({ ...r, ...stepPlace(r.text) }))
+  return { fix: text.slice(0, m.index).trim(), steps: read.map((r) => r.text), checks: read.map((r) => r.check), places: read.map((r) => r.place) }
 }
 
 /**

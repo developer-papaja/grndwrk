@@ -98,7 +98,7 @@ function badgeIcon(initials: string, color: string, connected: boolean, waiting:
   return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
 Alpine.effect(() => {
-  const waiting = state.pairRequests.length + state.siteRequests.length + (state.relay.waiting?.length ?? 0)
+  const waiting = state.pairRequests.length + state.siteRequests.length + state.tailnet.asking.length + (state.relay.waiting?.length ?? 0)
   const name = typeof state.project.name === 'string' && state.project.name ? state.project.name : ''
   const base = name ? `${name} · grndwrk` : 'grndwrk'
   document.title = tabTitle(waiting ? `(${waiting}) Allow to send comments · ${name || 'grndwrk'}` : base)
@@ -161,6 +161,7 @@ const handlers = {
     void state.loadReadiness()
     void state.loadDeliverables()
     void state.loadScreens()
+    void state.loadFeatures()
     void state.loadPersonas()
     void state.loadPairRequests()
     void state.loadSiteRequests()
@@ -201,12 +202,18 @@ const handlers = {
     else if (event.type === 'pair:request') state.addPairRequest(event.request)
     else if (event.type === 'pair:done') state.dropPairRequest(event.id)
     else if (event.type === 'site:request') state.addSiteRequest(event.origin)
+    else if (event.type === 'device:request') state.addDeviceRequest(event.device)
+    else if (event.type === 'device:done') void state.loadSiteRequests()
     else if (event.type === 'relay:waiting') void state.loadRelay()
     else if (event.type === 'site:done') {
       state.dropSiteRequest(event.origin)
       void state.loadSiteRequests()
     }
     else if (event.type === 'file:change' && event.path.startsWith('shots/')) void state.loadShots()
+    else if (event.type === 'file:change' && event.path.startsWith('proof/')) {
+      const id = event.path.split('/')[1]
+      if (id && state.selectedId === id) void state.loadProof(id)
+    }
     else if (event.type === 'file:change' && event.path.startsWith('waiting/')) void state.loadWaiting()
     else if (event.type === 'file:change' && event.path.startsWith('views/')) void state.loadViews()
     else if (event.type === 'file:change' && event.path.startsWith('releases/')) void state.loadReleases()
@@ -223,6 +230,8 @@ const handlers = {
       if (state.view === 'docs') void state.loadDocs()
     } else if (event.type === 'file:change' && event.path.startsWith('screens/')) {
       void state.loadScreens()
+    } else if (event.type === 'file:change' && (event.path.startsWith('features/') || event.path.startsWith('threads/f_'))) {
+      void state.loadFeatures()
     } else if (event.type === 'file:change' && event.path.startsWith('personas/')) {
       void state.loadPersonas()
     } else if (event.type === 'file:change' && (event.path.startsWith('stories/') || event.path.startsWith('outputs/'))) {

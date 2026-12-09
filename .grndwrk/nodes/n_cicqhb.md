@@ -4,6 +4,7 @@ type: idea
 title: The link for someone invited earlier is gone once another is invited
 topic: comments
 page: Feedback
+screen: p_3qduub
 altitude: 2
 links: []
 status: settled

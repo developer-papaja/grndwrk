@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkedSteps, checkSummary, roundChecks, stepCheck, testEntryIndex, testSteps } from '../src/shared/feedback.js'
+import { checkedSteps, checkSummary, roundChecks, stepCheck, stepPlace, testEntryIndex, testSteps } from '../src/shared/feedback.js'
 import { lastFix } from '../src/server/feedback.js'
 
 describe('testSteps', () => {
@@ -12,7 +12,7 @@ describe('testSteps', () => {
     expect(testSteps('Done.\nTo test: open Settings\n- tap Save').steps).toEqual(['open Settings', 'tap Save'])
   })
   it('has no steps without a To test line', () => {
-    expect(testSteps('Proposed: move the button.')).toEqual({ fix: 'Proposed: move the button.', steps: [], checks: [] })
+    expect(testSteps('Proposed: move the button.')).toEqual({ fix: 'Proposed: move the button.', steps: [], checks: [], places: [] })
   })
 })
 
@@ -126,5 +126,27 @@ describe('Checked: marks stay fast', () => {
     expect(performance.now() - t).toBeLessThan(200)
     const m = checkedSteps('Checked:\n1. [automated: A.b]\nStep 2: [agent: looked]\n- 3) [outdated: gone]\n4 [agent: too]')
     expect([...m.keys()]).toEqual([0, 1, 2, 3])
+  })
+})
+
+describe('where a step happens (n_exhy0w)', () => {
+  it('reads a page and an element, before the check mark, and takes it out of the step', () => {
+    const t = testSteps('Built.\n\nTo test:\n1. Press Book; the visit shows. [at: /visits · "Book"] [agent: tried it]\n2. Run the check. [at: terminal]\n3. The list updates.\n4. Press Save. [at: "Save"]\n5. Same in the app. [at: Appointments · #book_button]')
+    expect(t.steps).toEqual(['Press Book; the visit shows.', 'Run the check.', 'The list updates.', 'Press Save.', 'Same in the app.'])
+    expect(t.checks[0]).toEqual({ kind: 'agent', note: 'tried it' })
+    expect(t.places).toEqual([
+      { kind: 'web', path: '/visits', text: 'Book' },
+      { kind: 'terminal' },
+      null,
+      { kind: 'here', text: 'Save' },
+      { kind: 'screen', screen: 'Appointments', id: 'book_button' },
+    ])
+  })
+  it('never takes a place that leads off the site, and leaves a malformed one in the words', () => {
+    for (const bad of ['//evil.example', '/\\evil', 'https://evil.example/x', '/a/../b', '/a?x=1', '/a b']) {
+      expect(stepPlace(`Open it. [at: ${bad} · "Go"]`).place).toBeNull()
+    }
+    expect(stepPlace('Open it. [at: /a · <script>]').place).toBeNull()
+    expect(stepPlace('Open it. [at: /a · <script>]').text).toBe('Open it. [at: /a · <script>]')
   })
 })

@@ -5,6 +5,7 @@ title: The sidebar to the right should not be floating but should be able to be 
 topic: panels and list
 topic_by: claude
 page: Feedback
+screen: p_dmnht1
 altitude: 2
 links: [n_low0]
 status: settled

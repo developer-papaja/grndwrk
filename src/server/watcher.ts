@@ -37,6 +37,7 @@ export function watchgrndwrk(gwDir: string, nodes: NodeSync, onFile?: (rel: stri
     else if (rel.startsWith('threads/p_')) broadcast({ type: 'file:change', path: `screens/${rel.split('/')[1]}.md` })
     else if (rel.startsWith('threads/pe_')) broadcast({ type: 'file:change', path: `personas/${rel.split('/')[1]}.md` })
     else if (rel.startsWith('threads/sg_')) broadcast({ type: 'file:change', path: `segments/${rel.split('/')[1]}.md` })
+    else if (rel.startsWith('threads/f_')) broadcast({ type: 'file:change', path: `features/${rel.split('/')[1]}.md` })
     else broadcast({ type: 'file:change', path: rel })
   })
 

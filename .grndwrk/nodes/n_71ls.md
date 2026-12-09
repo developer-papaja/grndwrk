@@ -5,6 +5,7 @@ title: I feel like the list should be more like it is in figma. It’s visible b
 topic: panels and list
 topic_by: claude
 page: Feedback
+screen: p_fvs9ga
 altitude: 2
 links: [n_bljl, n_u6e9]
 status: settled

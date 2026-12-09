@@ -102,13 +102,14 @@ Alpine.data('sitemapPan', () => ({
   },
 }))
 
-type Kind = 'screen' | 'persona' | 'thought'
+type Kind = 'screen' | 'persona' | 'feature' | 'thought'
 type Q = { entry: number; index: number; options: string[] }
 
 /** What a thread is about: the open screen, persona or thought. */
 function ownerOf(kind: Kind): string {
   if (kind === 'screen') return state.screen?.id ?? ''
   if (kind === 'persona') return state.persona?.id ?? ''
+  if (kind === 'feature') return state.feature?.id ?? ''
   return state.selectedId ?? ''
 }
 
@@ -136,6 +137,7 @@ Alpine.data('answer', (kind: Kind) => ({
     const text = state.answerText(q.options, this.picked, this.words)
     if (kind === 'screen') await state.answerScreenQuestion(q, text)
     else if (kind === 'persona') await state.answerPersonaQuestion(q, text)
+    else if (kind === 'feature') await state.answerFeatureQuestion(q, text)
     else await state.answerQuestion(q, text)
     this.picked = []
     this.words = ''

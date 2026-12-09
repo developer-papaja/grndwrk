@@ -5,6 +5,7 @@ title: I think we need to be able to pan the thing if we are holding like space 
 topic: navigation
 topic_by: claude
 page: Feedback
+screen: p_fvs9ga
 altitude: 2
 links: [n_fgvo]
 status: settled

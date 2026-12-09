@@ -5,10 +5,12 @@ title: Use grndwrk in your own language, such as Swedish
 topic: the map
 page: Feedback
 altitude: 3
-status: open
+links: []
+status: settled
 created: 2026-11-30
 by: Måns Brengesjö
-summary: "Planned: a Language setting like Appearance, assumed and switchable, for the map and for what agents write. Nothing built."
+built: 2026-12-01
+summary: "Built, not committed: agents write in the language you pick (ASD-STE100 too), never one they chose. The map's own words are not done."
 ---
 A colleague asked to use grndwrk in their own language. Probably Swedish, not confirmed yet.
 

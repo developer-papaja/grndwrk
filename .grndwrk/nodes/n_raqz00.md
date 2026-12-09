@@ -4,6 +4,8 @@ type: idea
 title: Rotate the relay's team key when a teammate leaves
 topic: comments
 page: Feedback
+screen: p_5w2qbp
+feature: Colleagues
 altitude: 2
 links: [n_0fe7zi]
 status: open

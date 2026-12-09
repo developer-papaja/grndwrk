@@ -8,6 +8,7 @@ import { NodeStore } from '../store/nodes.js'
 import { handleApi, handleFiles } from './api.js'
 import { createProxy, handleOverlay, proxyName, type OverlayCtx } from './proxy.js'
 import { Sites } from './sites.js'
+import { Tailnet, tailnetSelf } from './tailnet.js'
 import { rememberApp } from '../store/local.js'
 import { advertise, createLanServer, lanAddresses, pairingCode } from './lan.js'
 import { Devices } from './devices.js'
@@ -33,9 +34,11 @@ export interface StartOptions {
   /** Let phones on the same network send comments, on lanPort. */
   lan?: boolean
   lanPort?: number
+  /** With app: the proxy also listens on this Mac's Tailscale address, for devices allowed in the map (n_cs5yiu). */
+  tailscale?: boolean
 }
 
-export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort }: StartOptions): Promise<{ server: Server; url: string; appUrl?: string; lanUrls?: string[]; lanCode?: string; relayUrl?: string }> {
+export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort, tailscale }: StartOptions): Promise<{ server: Server; url: string; appUrl?: string; lanUrls?: string[]; lanCode?: string; relayUrl?: string; tailnetUrls?: string[]; tailnetProblem?: string }> {
   const store = new NodeStore(gwDir)
   const nodes = new NodeSync(() => store.list())
   await nodes.prime()
@@ -72,7 +75,17 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
     },
     app ? [app.origin] : [],
   )
-  const overlay: OverlayCtx = { gwDir, store, nodes, sites, uiUrl: () => comments.uiUrl }
+  // Kept by every server with the Comment button together, so the hourly limits are one.
+  const overlay: OverlayCtx = { gwDir, store, nodes, sites, uiUrl: () => comments.uiUrl, used: { hour: 0, comments: 0, bytes: 0 } }
+
+  // --tailscale: devices on the person's tailnet open the product through the proxy, each allowed once in the map.
+  const self = tailscale && app ? await tailnetSelf() : undefined
+  const tailnet = self?.ips.length
+    ? new Tailnet(gwDir, (event) => {
+        broadcast(event)
+        if (event.type === 'device:request') console.log(`${event.device.name ?? event.device.ip} on Tailscale wants to open the product. Allow it in the map: ${comments.uiUrl}`)
+      }, self.ips)
+    : undefined
 
   // Colleagues' phones away from the Wi-Fi, through the team's relay, when this project has a mailbox there.
   const relayConfig = await projectRelay(gwDir)
@@ -94,7 +107,7 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
       if (await handleComments(req, res, comments)) return
       // The Comment button for a product page that loads it itself, on the product's own address.
       if (await handleOverlay(req, res, overlay)) return
-      if (await handleApi(req, res, { gwDir, store, nodes, pairings, runtime, sites, relay, shared })) return
+      if (await handleApi(req, res, { gwDir, store, nodes, pairings, runtime, sites, tailnet, relay, shared })) return
       if (await handleFiles(req, res, gwDir)) return
       ui(req, res, () => res.writeHead(404).end())
     } catch (err) {
@@ -137,13 +150,29 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
   storeSync?.start()
   shared?.start()
   let appUrl: string | undefined
+  let tailnetUrls: string[] | undefined
+  let tailnetProblem: string | undefined
   if (app) {
     // Remembered, so the map can open screens and `grndwrk screenshots` knows where the product runs.
     await rememberApp(gwDir, app.origin).catch(() => {})
-    const proxy = createProxy({ target: app, gwDir, store, nodes, uiUrl: () => comments.uiUrl })
-    appUrl = `http://${proxyName(app)}:${await listen(proxy, appPort ?? actualPort + 1)}`
+    const proxy = createProxy({ target: app, gwDir, store, nodes, uiUrl: () => comments.uiUrl, used: overlay.used })
+    const proxyPort = await listen(proxy, appPort ?? actualPort + 1)
+    appUrl = `http://${proxyName(app)}:${proxyPort}`
     runtime.app = appUrl
+    if (tailnet && self) {
+      // The same port, on the Tailscale address only: never on the Wi-Fi or anywhere else.
+      const own = [...self.ips, ...(self.name ? [self.name] : [])]
+      const remote = createProxy({ target: app, gwDir, store, nodes, uiUrl: () => comments.uiUrl, used: overlay.used, tailnet: { devices: tailnet, own } })
+      const failed = await new Promise<string | undefined>((done) => {
+        remote.once('error', (err: NodeJS.ErrnoException) => done(err.code === 'EADDRINUSE' ? `port ${proxyPort} is taken on ${self.ips[0]}` : err.message))
+        remote.listen(proxyPort, self.ips[0], () => done(undefined))
+      })
+      if (failed) tailnetProblem = `Tailscale: ${failed}.`
+      else tailnetUrls = [...(self.name ? [self.name] : []), self.ips[0]].map((h) => `http://${h}:${proxyPort}`)
+    }
   }
+  if (tailscale && !app) tailnetProblem = '--tailscale needs --app: it opens the product with the Comment button from your other devices.'
+  else if (tailscale && !self?.ips.length) tailnetProblem = 'Tailscale is not connected on this Mac, so --tailscale does nothing this time. Connect it and start grndwrk again.'
   let lanUrls: string[] | undefined
   if (lanCode && devices) {
     const lanServer = createLanServer(comments, lanCode, devices, pairings)
@@ -152,7 +181,7 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
     lanUrls = lanAddresses().map((a) => `http://${a}:${p}`)
   }
   relay?.start()
-  return { server, url: `http://localhost:${actualPort}`, appUrl, lanUrls, lanCode, relayUrl: relayConfig?.url }
+  return { server, url: `http://localhost:${actualPort}`, appUrl, lanUrls, lanCode, relayUrl: relayConfig?.url, tailnetUrls, tailnetProblem }
 }
 
 function isLocalHost(host: string | undefined): boolean {

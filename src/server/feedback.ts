@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto'
 import { BadInput, type NodeStore } from '../store/nodes.js'
 import { removeFiles, saveImage } from '../store/files.js'
 import { listStories } from '../store/stories.js'
-import type { GNode, Story } from '../shared/types.js'
-import { checkSummary, feedbackState, isFeedback, roundChecks, type StepCheck, testEntryIndex, testSteps } from '../shared/feedback.js'
+import type { GNode, Screen, Story } from '../shared/types.js'
+import { checkSummary, feedbackState, isFeedback, roundChecks, type StepCheck, type StepPlace, testEntryIndex, testSteps } from '../shared/feedback.js'
+import { progressOfNode } from '../shared/progress.js'
 import { appendEntry, splitBody } from '../shared/thread.js'
 import { cleanText } from '../shared/text.js'
 import { suspiciousSigns } from '../shared/suspicious.js'
@@ -288,7 +289,9 @@ const stepsOf = (test: string, round?: (StepCheck | null)[]) => {
   const steps = read.steps.slice(0, 20).map((s) => (s.length > 400 ? s.slice(0, 397) + '...' : s))
   const checks = read.checks.map((c, n) => round?.[n] ?? c).slice(0, 20).map((c) => (c ? { kind: c.kind, note: c.note.slice(0, 200) } : null))
   const summary = checkSummary(checks)
-  return { steps, ...(summary ? { checks, check_summary: summary } : {}) }
+  // Where each step happens (n_exhy0w), for a button that guides the person there; none when no step says.
+  const places = read.places.slice(0, 20)
+  return { steps, ...(summary ? { checks, check_summary: summary } : {}), ...(places.some(Boolean) ? { places } : {}) }
 }
 
 /** Ids of comments from the app whose key matches what the device sent. */
@@ -386,23 +389,23 @@ function addressOf(n: GNode): URL | null {
  * not settled yet: works settles it, does not work takes `built` away and
  * says what is still wrong, so the agent picks it up again.
  */
-export async function testedInMap(store: NodeStore, id: string, body: unknown): Promise<'fixed' | 'incoming'> {
+export async function testedInMap(store: NodeStore, id: string, body: unknown, where = 'on the Mac'): Promise<'fixed' | 'incoming'> {
   const b = (body ?? {}) as Record<string, unknown>
   if (typeof b.works !== 'boolean') throw new BadInput('Say whether the fix works: { works, note }')
   const n = await store.get(id)
   if (isFeedback(n)) {
     if (feedbackState(n) !== 'ready') throw new BadInput('Only a built fix, ready to test, is tested')
-    return settle(store, n, b.works, b.note, 'on the Mac')
+    return settle(store, n, b.works, b.note, where)
   }
   if (!n.extra?.built || n.status !== 'open') throw new BadInput('Only something built, ready to test, is tested')
   const note = typeof b.note === 'string' ? cleanText(b.note, true).trim().slice(0, 2000) : ''
   const day = new Date().toISOString().slice(0, 10)
   if (b.works) {
-    await store.update(n.id, { status: 'settled', body: appendEntry(n.body, 'you', 'Tested on the Mac: it works. Marked done.', day) })
+    await store.update(n.id, { status: 'settled', body: appendEntry(n.body, 'you', `Tested ${where}: it works. Marked done.`, day) })
     return 'fixed'
   }
   const quoted = note ? quoteNote(note, 'What is still wrong:') : ''
-  await store.update(n.id, { built: '', body: appendEntry(n.body, 'you', `Tested on the Mac: does not work yet.${quoted}`, day) })
+  await store.update(n.id, { built: '', body: appendEntry(n.body, 'you', `Tested ${where}: does not work yet.${quoted}`, day) })
   return 'incoming'
 }
 
@@ -413,13 +416,42 @@ function webTestOf(n: GNode | undefined, origin: string): GNode | null {
   return n && at && feedbackState(n) === 'ready' && at.origin === origin && /^\/(?![/\\])/.test(at.pathname) ? n : null
 }
 
+const sitePath = (p: string) => /^\/(?![/\\])/.test(p) && !/[\s?#]/.test(p) && !p.includes('..')
+
+/**
+ * Anything else ready to test that the site's button guides the person through
+ * (n_exhy0w: "anything that is ready to test"): a thought the agent built, or the
+ * fix of a comment made on no website (from a phone). Where it starts: the first
+ * step's page (`[at: /visits]`), else the thought's screen's route, else the page
+ * the person is on. They belong to this project, so any site the person allowed
+ * may offer them; a comment made on another website stays with that website.
+ */
+function thoughtTestOf(n: GNode | undefined, screens: Screen[]): { node: GNode; start: string } | null {
+  if (!n) return null
+  if (isFeedback(n) ? feedbackState(n) !== 'ready' || !!addressOf(n) : progressOfNode(n) !== 'ready') return null
+  const { test } = lastFix(n.body)
+  const places = test ? testSteps(`To test:\n${test}`).places : []
+  const first = places.find((p): p is StepPlace & { path: string } => p?.kind === 'web' && !!p.path && sitePath(p.path))
+  const screen = typeof n.extra?.screen === 'string' ? screens.find((sc) => sc.id === n.extra?.screen) : undefined
+  const route = screen?.code.find((c) => sitePath(c) && !/[:{[]/.test(c)) ?? (screen?.open ?? []).find(sitePath)
+  return { node: n, start: first?.path ?? route ?? '' }
+}
+
 /**
  * The built fixes to test on one site: comments made on its pages, ready to
  * test. What the page needs to show them: the words, what changed, the steps,
  * and where (the path, and the element by selector and label).
  */
-export async function webTests(store: NodeStore, origin: string) {
-  return (await store.list())
+export async function webTests(store: NodeStore, origin: string, screens: Screen[] = []) {
+  const all = await store.list()
+  // Thoughts the agent built, guided through one step at a time like the comments' fixes.
+  const thoughts = all.flatMap((n) => {
+    const t = thoughtTestOf(n, screens)
+    if (!t) return []
+    const { fix, test, checks } = lastFix(n.body)
+    return [{ id: n.id, kind: isFeedback(n) ? 'comment' : 'thought', round: fixRound(n.body), title: n.title, text: n.title, fix, test, ...(test ? stepsOf(test, checks) : { steps: [] }), path: t.start, selector: '', label: '' }]
+  })
+  return all
     .filter((n) => webTestOf(n, origin))
     .map((n) => {
       const { fix, test, checks } = lastFix(n.body)
@@ -432,24 +464,36 @@ export async function webTests(store: NodeStore, origin: string) {
         fix,
         test,
         ...stepsOf(test, checks),
+        kind: 'comment',
+        round: fixRound(n.body),
         path: addressOf(n)!.pathname,
         selector: /^Selector: `(.+)`$/m.exec(n.body)?.[1] ?? '',
         label: seen[1] ?? '',
       }
     })
+    .concat(thoughts as never[])
 }
 
 /** The person tested a built fix on the site it was made on: `{ id, works, note? }`. */
-export async function testedOnWeb(store: NodeStore, origin: string, body: unknown): Promise<'fixed' | 'incoming' | null> {
+export async function testedOnWeb(store: NodeStore, origin: string, body: unknown, screens: Screen[] = []): Promise<'fixed' | 'incoming' | null> {
   const b = (body ?? {}) as Record<string, unknown>
   if (typeof b.id !== 'string' || typeof b.works !== 'boolean') throw new BadInput('Send { id, works, note? }')
-  const n = webTestOf((await store.list()).find((x) => x.id === b.id), origin)
-  return n ? settle(store, n, b.works, b.note, 'in the browser') : null
+  const found = (await store.list()).find((x) => x.id === b.id)
+  // A result for another round (the agent built again since) settles nothing.
+  if (typeof b.round === 'string' && found && b.round !== fixRound(found.body)) return null
+  const n = webTestOf(found, origin)
+  if (n) return settle(store, n, b.works, b.note, 'in the browser')
+  const t = thoughtTestOf(found, screens)
+  if (!t) return null
+  // A phone's comment tested in the browser settles as a comment does; a thought as the map does.
+  return isFeedback(t.node) ? settle(store, t.node, b.works, b.note, 'in the browser') : testedInMap(store, t.node.id, { works: b.works, note: b.note }, 'in the browser')
 }
 
 /** A comment made on this site, ready to test, that may be opened in the map. */
-export async function webTestId(store: NodeStore, origin: string, id: unknown): Promise<string | null> {
-  return typeof id === 'string' ? (webTestOf((await store.list()).find((x) => x.id === id), origin)?.id ?? null) : null
+export async function webTestId(store: NodeStore, origin: string, id: unknown, screens: Screen[] = []): Promise<string | null> {
+  if (typeof id !== 'string') return null
+  const n = (await store.list()).find((x) => x.id === id)
+  return webTestOf(n, origin)?.id ?? thoughtTestOf(n, screens)?.node.id ?? null
 }
 
 /** Delete comments the device sent, when it still holds their keys. Returns the ids deleted. */

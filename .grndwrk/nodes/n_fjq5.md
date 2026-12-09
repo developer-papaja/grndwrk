@@ -5,6 +5,7 @@ title: Maybe we need a detail view if you click it
 topic: panels and list
 topic_by: claude
 page: Feedback
+screen: p_dmnht1
 altitude: 2
 links: [n_low0]
 status: settled

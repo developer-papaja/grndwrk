@@ -250,3 +250,21 @@ select.field option {
 .how-present {
   @apply bg-tint/10 text-fog/60;
 }
+
+/* A question from the agent: the question itself in its own color and size, what leads up to it smaller (n_exhy0w). */
+.report.question-ask p,
+.report.question-ask ul,
+.report.question-ask ol {
+  @apply mb-0 leading-snug text-inherit;
+}
+.report.question-ask > * + * {
+  @apply mt-1.5;
+}
+.report.text-body p,
+.report.text-body ol,
+.report.text-body ul {
+  @apply text-inherit;
+}
+.report.text-body > :last-child {
+  @apply mb-0;
+}

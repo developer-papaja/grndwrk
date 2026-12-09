@@ -16,7 +16,7 @@
  * The token lives in this tab's sessionStorage, per project, and only goes
  * to the store's own address in the Authorization header.
  */
-import type { GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Screen, Segment, ServerEvent, Shared } from '../../src/shared/types'
+import type { Feature, GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Screen, Segment, ServerEvent, Shared, TailnetDevice } from '../../src/shared/types'
 import { HttpStore } from '../../src/shared-store/http'
 import { CursorGone, isMapPath, isPicture, typeOf } from '../../src/shared-store/protocol'
 import { NodeStore } from '../../src/store/nodes'
@@ -27,6 +27,7 @@ import { createStory as saveNewStory, listStories, readDraft, readOutput, update
 import { listScreens, updateScreen as saveScreen, type ScreenEdit } from '../../src/store/screens'
 import { createPersona as saveNewPersona, deletePersona as dropPersona, listPersonas, settleAudienceName, updatePersona as savePersona } from '../../src/store/personas'
 import { createSegment as saveNewSegment, deleteSegment as dropSegment, listSegments, updateSegment as saveSegment } from '../../src/store/segments'
+import { createFeature as saveNewFeature, deleteFeature as dropFeature, listFeatures, updateFeature as saveFeature, type FeatureEdit } from '../../src/store/features'
 import { changeOwnEntry, removeOwnEntry } from '../../src/store/threads'
 import { readWaiting, setPersonalInfo, setWaiting } from '../../src/store/waiting'
 import { today } from '../../src/store/frontmatter'
@@ -350,6 +351,7 @@ async function announce(paths: string[]) {
     }
     // A screen's, persona's or segment's thread shows with it.
     if (top === 'threads' && second?.startsWith('p_')) folders.add('screens/')
+    else if (top === 'threads' && second?.startsWith('f_')) folders.add('features/')
     else if (top === 'threads' && (second?.startsWith('pe_') || second?.startsWith('sg_'))) folders.add('personas/')
     else if (top === 'segments') folders.add('personas/')
     else if (top === 'project.md') folders.add('project.md')
@@ -450,6 +452,7 @@ function what(path: string): string {
       stories: 'this story',
       personas: 'this persona',
       segments: 'this segment',
+      features: 'this feature',
       'project.md': 'the project settings',
       waiting: 'this question',
       views: 'this view',
@@ -586,7 +589,21 @@ export const deleteSegment = (id: string) =>
     if (!(await dropSegment(ROOT, id))) throw new Error(`No segment ${id}`)
   })
 
-export type ThreadOwner = { kind: 'node'; item: GNode } | { kind: 'screen'; item: Screen } | { kind: 'persona'; item: Persona } | { kind: 'segment'; item: Segment }
+// Features across screens (n_hzef23): the same store code as on the Mac.
+export const fetchFeatures = () => look(() => listFeatures(ROOT))
+export const createFeature = (name: string, screens: string[] = []) => change(() => saveNewFeature(ROOT, { name, screens }))
+export const deleteFeature = (id: string) =>
+  change(async () => {
+    if (!(await dropFeature(ROOT, id))) throw new Error(`No feature ${id}`)
+  })
+export const updateFeature = (id: string, input: FeatureEdit) =>
+  change(async () => {
+    const f = await saveFeature(ROOT, id, input)
+    if (!f) throw new Error(`No feature ${id}`)
+    return f
+  })
+
+export type ThreadOwner = { kind: 'node'; item: GNode } | { kind: 'screen'; item: Screen } | { kind: 'persona'; item: Persona } | { kind: 'segment'; item: Segment } | { kind: 'feature'; item: Feature }
 type ThreadKind = ThreadOwner['kind']
 
 /** What a thread belongs to, when it exists, as the server's threadOwner. */
@@ -594,14 +611,15 @@ async function threadOwner(id: string): Promise<ThreadKind | null> {
   if (id.startsWith('n_')) return (await nodes.list()).some((n) => n.id === id) ? 'node' : null
   if (id.startsWith('pe_')) return (await listPersonas(ROOT)).some((p) => p.id === id) ? 'persona' : null
   if (id.startsWith('sg_')) return (await listSegments(ROOT)).some((s) => s.id === id) ? 'segment' : null
+  if (id.startsWith('f_')) return (await listFeatures(ROOT)).some((f) => f.id === id) ? 'feature' : null
   return (await listScreens(ROOT)).some((s) => s.id === id) ? 'screen' : null
 }
 async function threadItem(kind: ThreadKind, id: string): Promise<ThreadOwner['item']> {
   if (kind === 'node') return (await listNodes()).find((n) => n.id === id)!
-  const list = kind === 'persona' ? await listPersonas(ROOT) : kind === 'segment' ? await listSegments(ROOT) : await listScreens(ROOT)
+  const list = kind === 'persona' ? await listPersonas(ROOT) : kind === 'segment' ? await listSegments(ROOT) : kind === 'feature' ? await listFeatures(ROOT) : await listScreens(ROOT)
   return (list as ThreadOwner['item'][]).find((x) => x.id === id)!
 }
-const OWNER = /^(?:n|p|pe|sg)_[A-Za-z0-9_-]{1,60}$/
+const OWNER = /^(?:n|p|pe|sg|f)_[A-Za-z0-9_-]{1,60}$/
 export const undoEntry = (owner: string, run: string, text: string) =>
   change(async () => {
     const kind = OWNER.test(owner) ? await threadOwner(owner) : null
@@ -656,7 +674,7 @@ export const saveKickoff = (changes: Record<string, string | null>) =>
     await writeKickoff(ROOT, changes)
     return project()
   })
-export const saveProjectFields = (fields: { start?: 'new' | 'existing'; purpose?: string; name?: string; initials?: string; color?: string }) =>
+export const saveProjectFields = (fields: { start?: 'new' | 'existing'; purpose?: string; name?: string; initials?: string; color?: string; language?: string }) =>
   change(async () => {
     // As the server's PATCH /api/project: plain words, up to three letters, a color like #3b82f6.
     const plain = (v: string, max: number) => v.replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, max)
@@ -670,6 +688,7 @@ export const saveProjectFields = (fields: { start?: 'new' | 'existing'; purpose?
     }
     if (fields.start !== undefined) out.start = fields.start === 'existing' ? 'existing' : 'new'
     if (fields.purpose !== undefined) out.purpose = fields.purpose.trim().replace(/\s*\n\s*/g, ' ').slice(0, 500)
+    if (fields.language !== undefined) out.language = plain(fields.language, 60)
     await writeFields(ROOT, out)
     return project()
   })
@@ -715,17 +734,29 @@ export const fetchShots = async () => [] as Shot[]
 export const placeShot = async (_file: string, _screen: string): Promise<Screen[]> => {
   throw new Error(ON_MAC)
 }
-export const fetchRuntime = async () => ({ app: null as string | null, proxied: false })
+export type ProofSetting = 'video' | 'pictures' | 'both' | 'none'
+export interface ProofFile { name: string; kind: 'video' | 'picture'; step: number | null; at: number; size: number }
+export const fetchRuntime = async () => ({ app: null as string | null, proxied: false, proof: null as ProofSetting | null })
+// The agent's recordings stay on the Mac that made them: a store's page has none.
+export const fetchProof = async (_id: string) => [] as ProofFile[]
+export const saveProofSetting = async (_proof: ProofSetting): Promise<{ proof: ProofSetting }> => {
+  throw new Error('Proof of tests is kept on each Mac, not in the store')
+}
 export const fetchPairRequests = async () => [] as PairRequest[]
 export const answerPairRequest = async (_id: string, _allow: boolean): Promise<{ ok: true }> => {
   throw new Error(ON_MAC)
 }
 export interface AllowedSite { origin: string; kept: boolean }
-export const fetchSites = async () => ({ asking: [] as string[], allowed: [] as AllowedSite[] })
+export const fetchSites = async () => ({ asking: [] as string[], allowed: [] as AllowedSite[], devices: { on: false, asking: [], allowed: [] } as TailnetDevices })
 export const answerSiteRequest = async (_origin: string, _allow: boolean): Promise<{ allowed: AllowedSite[] }> => {
   throw new Error(ON_MAC)
 }
 export const removeSite = answerSiteRequest
+export interface TailnetDevices { on: boolean; asking: TailnetDevice[]; allowed: TailnetDevice[] }
+export const answerDevice = async (_ip: string, _allow: boolean): Promise<{ devices: TailnetDevices }> => {
+  throw new Error(ON_MAC)
+}
+export const removeDevice = (ip: string) => answerDevice(ip, false)
 // Testing a fix is done where it was built: on the Mac, the phone or the staging site.
 export const markTested = async (_id: string, _works: boolean, _note: string): Promise<{ state: 'fixed' | 'incoming'; node: GNode }> => {
   throw new Error('Test a fix on the Mac, or on the phone or site the comment came from.')

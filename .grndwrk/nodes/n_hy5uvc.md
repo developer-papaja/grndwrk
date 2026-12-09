@@ -4,6 +4,7 @@ type: idea
 title: An open card stays out of other views, and is open again on the map
 topic: panels and list
 page: Feedback
+screen: p_dmnht1
 altitude: 2
 links: []
 status: settled

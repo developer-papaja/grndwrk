@@ -5,6 +5,7 @@ title: I think the sidebar items needs to be collapsable under their category
 topic: panels and list
 topic_by: claude
 page: Feedback
+screen: p_fvs9ga
 altitude: 2
 links: [n_71ls]
 status: settled

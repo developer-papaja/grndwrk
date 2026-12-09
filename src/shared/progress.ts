@@ -1,4 +1,5 @@
 import { feedbackState, isFeedback } from './feedback.js'
+import { splitBody } from './thread.js'
 import type { GNode, Story } from './types.js'
 
 /**
@@ -41,8 +42,25 @@ export function progressOfNode(n: GNode): Progress {
     return st === 'fixed' ? 'done' : st === 'ready' ? 'ready' : st === 'proposed' ? 'in-progress' : 'open'
   }
   if (n.status === 'settled') return 'done'
-  // Any thought the agent built something for waits for the person to test it, like a comment's fix.
-  return n.extra?.built ? 'ready' : 'open'
+  // Any thought the agent built something for waits for the person to test it, like a comment's fix,
+  // until the person tested that round: then it is in progress until the agent builds the next part.
+  if (!n.extra?.built) return 'open'
+  return roundTested(n.body) ? 'in-progress' : 'ready'
+}
+
+/**
+ * Whether the latest round to test was tested already: the person's "Tested ..."
+ * entry comes after the agent's last entry with To test steps (a thought built in
+ * steps, tested one step at a time, stays open with nothing left to test).
+ */
+export function roundTested(body: string): boolean {
+  const entries = splitBody(body).entries
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]
+    if (e.who === 'you' && /^\s*Tested\b/.test(e.text)) return true
+    if (e.who === 'claude' && /^[ \t]*(?:to test|how to test)[ \t]*:/im.test(e.text)) return false
+  }
+  return false
 }
 
 export function progressOfStory(s: Story): Progress {

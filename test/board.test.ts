@@ -107,3 +107,35 @@ describe('cards grouped inside a column', () => {
     expect(buildOutline(b).find((s) => s.key === 'p_book')!.levels.map((l) => l.word)).toEqual(['Pick a day', 'Confirm', 'Weekends', 'No feature'])
   })
 })
+
+describe('features across screens on the board (n_hzef23)', () => {
+  const feature = (id: string, name: string, screens: string[]) => ({ id, name, purpose: '', screens, source: '', created: '', body: '' })
+  const screens = [screen('p_search', 'Search'), screen('p_book', 'Booking'), screen('p_set', 'Settings')]
+  const features = [feature('f_book01', 'Book a visit', ['p_search', 'p_book']), feature('f_move01', 'Move a visit', ['p_book'])]
+
+  it('has a column per feature, No feature first, and a name thoughts use without a file after the files', () => {
+    const b = buildBoard(
+      [node('a', '', 3, { feature: 'book a visit' }), node('b', '', 2, { feature: 'Move a visit' }), node('c', '', 3), node('d', '', 3, { feature: 'Pick a day', screen: 'p_book' })],
+      [gap('g', 'x', 2)],
+      [],
+      { groupBy: 'feature', screens, features },
+    )
+    expect(b.groupBy).toBe('feature')
+    expect(b.columns.map((c) => c.name)).toEqual(['No feature', 'Book a visit', 'Move a visit', 'Pick a day'])
+    expect(ids(b.columns[0])).toEqual(['c', 'gap:g'])
+    expect(ids(b.columns[1])).toEqual(['a'])
+    expect(b.columns[1].path).toBe('Search · Booking')
+    expect(b.columns[3].path).toBe('Booking')
+  })
+
+  it('gives a screen a section for each feature that touches it, even before a thought names it', () => {
+    const b = buildBoard([node('a', '', 3, { screen: 'p_book' })], [], [], { groupBy: 'page', cardGroup: 'feature', screens, features })
+    const booking = b.columns.find((c) => c.key === 'p_book')!
+    expect(booking.sections.map((s) => s.name)).toEqual(['Book a visit', 'Move a visit', 'No feature'])
+  })
+
+  it('working on a feature, shows every screen it touches as a column, empty ones too', () => {
+    const b = buildBoard([node('a', '', 3, { feature: 'Book a visit', screen: 'p_book' })], [], [], { groupBy: 'page', screens: [screens[0], screens[1]], features, keepEmpty: true })
+    expect(b.columns.map((c) => c.name)).toEqual(['General', 'Search', 'Booking'])
+  })
+})

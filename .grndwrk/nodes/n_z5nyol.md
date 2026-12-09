@@ -4,6 +4,8 @@ type: idea
 title: Work on this part counted thoughts the board then did not show
 topic: navigation
 page: Feedback
+screen: p_fvs9ga
+feature: Work on one part
 altitude: 2
 links: []
 status: settled

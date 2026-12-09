@@ -34,6 +34,11 @@ describe('views saved for everyone (src/store/views.ts)', () => {
     expect(cleanSettings(v)).toEqual({ layout: 'board', groupBy: 'page', cardGroup: 'level', filters: { status: '', type: '', topic: '', level: 0, who: '', waiting: '', new: false } })
   })
 
+  it('keeps a feature as the part worked on, and columns by feature (n_hzef23)', () => {
+    expect(cleanSettings({ groupBy: 'feature', part: 'f_book01' })).toMatchObject({ groupBy: 'feature', part: 'f_book01' })
+    expect(cleanSettings({ part: 'x_book01' }).part).toBeUndefined()
+  })
+
   it('refuses a name that is empty, more than one line, or longer than 80 characters', async () => {
     await expect(createView(root, { name: '  ' })).rejects.toThrow(/needs a name/)
     await expect(createView(root, { name: 'Two\nlines' })).rejects.toThrow(/one line/)

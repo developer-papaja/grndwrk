@@ -11,7 +11,7 @@ export interface SavedView {
   id: string
   name: string
   layout: 'board' | 'outline'
-  groupBy: 'page' | 'topic'
+  groupBy: 'page' | 'topic' | 'feature'
   cardGroup: 'level' | 'feature' | 'topic' | 'type'
   filters: ViewFilters
   /** The screen worked on; none is the whole product. */
@@ -41,9 +41,10 @@ export type ViewSettings = Pick<SavedView, 'layout' | 'groupBy' | 'cardGroup' | 
 
 export const VIEW_ID = /^v_[a-z0-9]{6}$/
 const LAYOUTS = ['board', 'outline'] as const
-const GROUP_BY = ['page', 'topic'] as const
+const GROUP_BY = ['page', 'topic', 'feature'] as const
 const CARD_GROUPS = ['level', 'feature', 'topic', 'type'] as const
-const PART = /^p_[A-Za-z0-9_-]{1,60}$/
+/** A screen, or a feature across screens (n_hzef23). */
+const PART = /^[pf]_[A-Za-z0-9_-]{1,60}$/
 
 /** One line of plain words: no control or format characters, at most `max`. */
 export const oneLine = (v: unknown, max: number): string =>

@@ -21,6 +21,19 @@ import { metaComment, replaceNotes, splitBody, withoutMeta, type Entry, type Ent
  * body, so nothing else has to know.
  */
 const ENTRY_FILE = /^(\d{9,13})-[a-z0-9]{2}\.md$/
+/**
+ * An entry an agent named without the dash, `1796379490060e6.md`: thirteen
+ * digits of milliseconds, then the two characters. Read all the same, so the
+ * entry is not lost; `grndwrk check` says to rename it (n_3a54rv).
+ */
+const NO_DASH_ENTRY = /^(\d{13})[a-z0-9]{2}\.md$/
+/** The time an entry file is named after, or null when the name is no entry's. */
+export function entryFileTime(file: string): number | null {
+  const m = ENTRY_FILE.exec(file) ?? NO_DASH_ENTRY.exec(file)
+  return m ? Number(m[1]) : null
+}
+/** Entry files in the order they were written: by their time, then by name. */
+const byTime = (a: string, b: string) => (entryFileTime(a) ?? 0) - (entryFileTime(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0)
 const WHO: Who[] = ['you', 'claude', 'claude-asks']
 const LABELS: Record<Who, string> = { you: 'You', claude: 'Claude', 'claude-asks': 'Claude asks' }
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
@@ -47,7 +60,7 @@ const folder = (gwDir: string, owner: string) => join(gwDir, 'threads', owner)
 
 /** The entry files of one card or screen, oldest first. Files that cannot be read are skipped. */
 export async function readEntryFiles(gwDir: string, owner: string): Promise<EntryFile[]> {
-  const files = (await readdir(folder(gwDir, owner)).catch(() => [] as string[])).filter((f) => ENTRY_FILE.test(f)).sort()
+  const files = (await readdir(folder(gwDir, owner)).catch(() => [] as string[])).filter((f) => entryFileTime(f) !== null).sort(byTime)
   const out: EntryFile[] = []
   for (const file of files) {
     try {
@@ -101,7 +114,7 @@ export async function saveBody(gwDir: string, owner: string, fileBody: string, n
   // After the newest entry, even one named later than the clock says (written
   // by hand or by an agent that guessed the time): an answer always comes
   // after the question it answers.
-  const newest = files.reduce((max, f) => Math.max(max, Number(ENTRY_FILE.exec(f.file)?.[1] ?? 0)), 0)
+  const newest = files.reduce((max, f) => Math.max(max, entryFileTime(f.file) ?? 0), 0)
   let ms = Math.max(Date.now(), newest + 1)
   for (const e of added) {
     const name = `${ms++}-${ALPHABET[randomInt(36)]}${ALPHABET[randomInt(36)]}.md`
@@ -177,7 +190,7 @@ export async function changeOwnEntry(gwDir: string, owner: string, run: string, 
     await rename(tmp, join(folder(gwDir, owner), file))
   }
   if (keep) {
-    const newest = files.reduce((max, f) => Math.max(max, Number(ENTRY_FILE.exec(f.file)?.[1] ?? 0)), 0)
+    const newest = files.reduce((max, f) => Math.max(max, entryFileTime(f.file) ?? 0), 0)
     const next = `${Math.max(now.getTime(), newest + 1)}-${ALPHABET[randomInt(36)]}${ALPHABET[randomInt(36)]}`
     await write(`${next}.md`, { who: 'you', date: changed.slice(0, 10), replaces: run, changed, after_claude: after ? 'true' : undefined })
     return next

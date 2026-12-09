@@ -1,8 +1,8 @@
 import Alpine from '@alpinejs/csp'
 import { cached } from './reactivity'
-import type { DesignCheck, FocusItem, Foundation, Gap, GNode, NodeInput, NodeType, PairRequest, Persona, PersonaList, Readiness, Screen, Segment, Shared, SharedPrinciple, Status, Story } from '../../src/shared/types'
+import type { DesignCheck, Feature, FocusItem, Foundation, Gap, GNode, NodeInput, NodeType, PairRequest, Persona, PersonaList, Readiness, Screen, Segment, Shared, SharedPrinciple, Status, Story, TailnetDevice } from '../../src/shared/types'
 import { NODE_TYPES, PERSONA_CHOICES, PERSONA_DEVICES, PERSONA_EMPLOYERS, PERSONA_TIERS, SEGMENT_HOW, SEGMENT_TYPES, SIZE_BANDS, STATUSES } from '../../src/shared/types'
-import { answerPairRequest, answerSiteRequest, fetchSites, removeSite, type AllowedSite, createNode, deleteNode, fetchPairRequests, fetchRuntime, fetchShots, placeShot, type Shot, fetchDraft, fetchOutput, fetchReadiness, setFocusLater, fetchScreens, fetchPersonas, createPersona, updatePersona, deletePersona, settleName, fetchSegments, createSegment, updateSegment as saveSegment, deleteSegment, type PersonaInput, type SegmentInput, fetchStories, fetchDocs, fetchDoc, openDocInEditor, type Doc, createStory, updateStory as saveStory, markGapAnswered, saveKickoff, savePages, saveProjectFields, updateNode, updateScreen, uploadImage, markTested, fetchRelay, inviteColleague, inviteLinkAgain, removeFromRelay, answerJoin, type RelayInfo, fetchAuthors } from './api'
+import { answerPairRequest, answerSiteRequest, fetchSites, removeSite, type AllowedSite, answerDevice, removeDevice, type TailnetDevices, createNode, deleteNode, fetchPairRequests, fetchRuntime, fetchShots, placeShot, type Shot, fetchDraft, fetchOutput, fetchReadiness, setFocusLater, fetchScreens, fetchPersonas, createPersona, updatePersona, deletePersona, settleName, fetchSegments, createSegment, updateSegment as saveSegment, deleteSegment, type PersonaInput, type SegmentInput, fetchStories, fetchDocs, fetchDoc, openDocInEditor, type Doc, createStory, updateStory as saveStory, markGapAnswered, saveKickoff, savePages, saveProjectFields, updateNode, updateScreen, uploadImage, markTested, fetchRelay, inviteColleague, inviteLinkAgain, removeFromRelay, answerJoin, type RelayInfo, fetchAuthors } from './api'
 import { BOX, BOX_SHOTS, commentsForScreen, hiddenScreenIds, layoutSitemap, screenPartIds, screenParts, needsExample, openPath, screenTree, shotsForScreen, storiesForScreen } from '../../src/shared/screens'
 import { buildStatus, type ProjectStatus, type StatusRow } from '../../src/shared/status'
 import { mergePages, pageOf, samePage } from '../../src/shared/pages'
@@ -14,10 +14,12 @@ import { FEEDBACK_STATES, feedbackState, isFeedback, isFixed, roundChecks, testE
 import { criteriaOf, storyStatusLabel, tickCriterion, type Criterion } from '../../src/shared/story'
 import { isNewComment, isRelayComment, needsSeen } from '../../src/shared/unseen'
 import { markSeen as postSeen } from './api'
+import { fetchProof, saveProofSetting, type ProofFile, type ProofSetting } from './api'
 import { isPrinciple, PROGRESS, PROGRESS_WORDS, progressOfNode, progressOfStory, showsProgress, type Progress, type ProgressFilter } from '../../src/shared/progress'
 import { parseCapture, sameTitle } from './capture'
 import { fetchProject, fetchWaiting, saveWaiting, savePersonalInfo, type WaitingState } from './api'
 import { fetchShared, saveProduct, segmentOnlyHere, segmentSameAs, setSharedExcept } from './api'
+import { createFeature, deleteFeature, fetchFeatures, updateFeature } from './api'
 import { PAGE, session, signIn, signOut, acceptHanded, declineHanded, fetchReleases, fetchViews, createView, updateView, deleteView, teamProjects, readTeamProject, signInToProject, openProjectPage, SignInThere, type TeamProject, type TeamProjectRead } from './api'
 import { searchThoughts } from '../../src/shared/overview'
 import { releaseLabel, releasesOf, type Release } from '../../src/shared/releases'
@@ -40,8 +42,8 @@ export type View = 'focus' | 'map' | 'sitemap' | 'personas' | 'readiness' | 'doc
 export interface InboxItem {
   /** Unique across kinds: node:<id> or screen:<id>. */
   key: string
-  /** A question on a thought, a guess from /survey to confirm, or a question on a screen. */
-  kind: 'question' | 'guess' | 'screen' | 'persona'
+  /** A question on a thought, a guess from /survey to confirm, or a question on a screen, a persona or a feature. */
+  kind: 'question' | 'guess' | 'screen' | 'persona' | 'feature'
   id: string
   /** The question, without its options and pictures. */
   question: string
@@ -228,6 +230,13 @@ export const state = Alpine.reactive({
   screenStatus: '',
   /** The sitemap drawn as boxes and lines, or as a list. */
   sitemapLayout: readStored<'drawn' | 'list'>('grndwrk.sitemapLayout', 'drawn'),
+  /** What the Sitemap shows: the screens, or the features with the screens each touches under it (n_hzef23). */
+  sitemapShow: readStored<'screens' | 'features'>('grndwrk.sitemapShow', 'screens'),
+  features: [] as Feature[],
+  featureId: readStored<string | null>('grndwrk.feature', null),
+  newFeatureName: '',
+  featureReply: '',
+  featureStatus: '',
   sitemapZoom: readStored('grndwrk.sitemapZoom', 1),
   /** The size of a box in the drawn sitemap: taller when any screen in view has a picture, which sits below the text. */
   get box(): typeof BOX {
@@ -294,7 +303,7 @@ export const state = Alpine.reactive({
       // Guiding principles never sit on the board: they are in the strip above it.
       const all = Object.values(this.nodes).filter((n) => !isPrinciple(n))
       // Working on one part shows its thoughts from every page.
-      if (this.scopeScreen) return all.filter((n) => this.inScope(n))
+      if (this.scoped) return all.filter((n) => this.inScope(n))
       if (this.onAll) return all
       // Once, not per node: pageNames reads every node itself.
       const names = this.pageNames
@@ -497,10 +506,24 @@ export const state = Alpine.reactive({
         ],
       })
     }
+    // What the Sitemap shows, first: the screens, or the features across them (n_hzef23).
+    menus.unshift({
+      key: 'sitemap-show',
+      name: 'Show',
+      value: this.sitemapShow === 'features' ? 'Features' : 'Screens',
+      title: 'Show the screens, or the features with the screens each touches',
+      icon: 'i-squares',
+      active: false,
+      options: [
+        { key: 'screens', label: 'Screens', count: this.sitemapScreens.length, on: this.sitemapShow === 'screens' },
+        { key: 'features', label: 'Features', count: this.features.length, on: this.sitemapShow === 'features' },
+      ],
+    })
     return menus
   },
   chooseMenu(menu: string, option: string) {
     this.openMenu = ''
+    if (menu === 'sitemap-show') return this.setSitemapShow(option === 'features' ? 'features' : 'screens')
     if (menu === 'sitemap-part') return this.setSitemapPart(option === '*' ? '' : option)
     if (menu === 'sitemap-variant') menu = 'menu-variant'
     if (menu === 'menu-variant') this.setVariant(option)
@@ -555,7 +578,9 @@ export const state = Alpine.reactive({
       const counts = Object.fromEntries(PROGRESS.map((p) => [p, 0])) as Record<Progress, number>
       if (this.narrowed) return counts
       const names = this.pageNames
-      const list = this.scopeScreen
+      const list = this.scopeFeature
+        ? this.featureStories(this.scopeFeature)
+        : this.scopeScreen
         ? storiesForScreen(this.scopeScreen, this.stories)
         : this.stories.filter((st) => {
             const first = this.nodes[st.from[0]]
@@ -575,7 +600,7 @@ export const state = Alpine.reactive({
    */
   get onFeedbackPage(): boolean {
     return cached('onFeedbackPage', () => {
-      if (this.scopeScreen || this.onAll) return false
+      if (this.scoped || this.onAll) return false
       if (samePage(this.currentPage, 'Feedback')) return true
       const nodes = this.pageNodes
       return nodes.length > 0 && nodes.filter(isFeedback).length * 2 > nodes.length
@@ -641,7 +666,7 @@ export const state = Alpine.reactive({
   toggleToTest() {
     if (this.progressFilter === 'ready') return this.setProgressFilter('')
     if (this.view !== 'map') this.setView('map')
-    if (!this.onAll && !this.scopeScreen) this.showPage(ALL)
+    if (!this.onAll && !this.scoped) this.showPage(ALL)
     this.setProgressFilter('ready')
   },
   /** The sidebar's "N new" chip: a shortcut to the same filter. */
@@ -969,7 +994,7 @@ export const state = Alpine.reactive({
     const g = CARD_GROUPS.find((c) => c.key === this.cardGroup) ?? CARD_GROUPS[0]
     return [
       { key: 'layout' as const, name: 'Layout', icon: layout.icon, value: layout.name.split(':')[0] },
-      ...(this.screens.length && !this.scopeScreen ? [{ key: 'columns' as const, name: 'Columns', icon: this.groupBy === 'topic' ? 'i-tag' : 'i-tree', value: this.groupBy === 'topic' ? 'Topics' : 'Screens' }] : []),
+      ...((this.screens.length || this.features.length) && !this.scoped ? [{ key: 'columns' as const, name: 'Columns', icon: this.groupBy === 'topic' ? 'i-tag' : this.groupBy === 'feature' ? 'i-squares' : 'i-tree', value: this.groupBy === 'topic' ? 'Topics' : this.groupBy === 'feature' ? 'Features' : 'Screens' }] : []),
       { key: 'cards' as const, name: 'Group cards by', icon: 'i-outline', value: g.label },
     ]
   },
@@ -984,6 +1009,7 @@ export const state = Alpine.reactive({
       return [
         { key: 'page', label: 'Screens', hint: 'General first, then each screen in sitemap order', on: this.groupBy === 'page' },
         { key: 'topic', label: 'Topics', hint: 'A column per topic', on: this.groupBy === 'topic' },
+        { key: 'feature', label: 'Features', hint: 'A column per feature across screens', on: this.groupBy === 'feature' },
       ]
     }
     return CARD_GROUPS.map((c) => ({ key: c.key, label: c.label, hint: c.hint, on: this.cardGroup === c.key }))
@@ -991,7 +1017,7 @@ export const state = Alpine.reactive({
   /** A choice on a page of View settings; the panel stays open to try the next. */
   chooseViewOption(page: string, option: string) {
     if (page === 'layout') this.setMapLayout(option as never)
-    else if (page === 'columns') this.setGroupBy(option as 'page' | 'topic')
+    else if (page === 'columns') this.setGroupBy(option as GroupBy)
     else this.setCardGroup(option as CardGroup)
   },
   // Views saved for everyone: the layout, columns, grouping and filters under a name, one file each in views/.
@@ -1084,7 +1110,7 @@ export const state = Alpine.reactive({
     this.setCardGroup(v.cardGroup)
     // A page goes back to the whole product, so the part comes after it.
     this.showPage(v.page && this.pageNames.some((p) => samePage(p, v.page!)) ? v.page : ALL)
-    if (v.part && this.screens.some((s) => s.id === v.part)) {
+    if (v.part && (this.screens.some((s) => s.id === v.part) || this.features.some((f) => f.id === v.part))) {
       this.scope = v.part
       store('grndwrk.scope', v.part)
     }
@@ -1238,7 +1264,7 @@ export const state = Alpine.reactive({
   },
   // Pictures of the screens, and where the product runs to open them.
   shots: [] as Shot[],
-  runtime: { app: null as string | null, proxied: false },
+  runtime: { app: null as string | null, proxied: false } as { app: string | null; proxied: boolean; proof?: ProofSetting | null },
   async loadShots() {
     this.shots = await fetchShots()
   },
@@ -1254,6 +1280,81 @@ export const state = Alpine.reactive({
   openUrl(screen: Screen | null): string {
     const path = screen ? openPath(screen) : ''
     return path && this.runtime.app ? this.runtime.app.replace(/\/+$/, '') + path : ''
+  },
+  /**
+   * Test in the product (n_exhy0w): the running product through grndwrk's --app
+   * proxy, on the page the round's first step names (or the thought's screen, or
+   * the page a comment was made on), where the Comment button takes the person
+   * through the steps one at a time. Empty when it cannot be opened from here.
+   */
+  testInProductUrl(entry: number): string {
+    const n = this.selected
+    if (!n || !this.runtime.proxied || !this.runtime.app || this.testableEntry !== entry) return ''
+    const sitePath = (p: string) => /^\/(?![/\\])[^\s?#]*$/.test(p) && !p.includes('..')
+    const read = this.testSteps(this.thread[entry]?.text ?? '')
+    let path = read.places.find((p) => p?.kind === 'web' && !!p.path && sitePath(p.path))?.path ?? ''
+    if (!path && typeof n.extra?.url === 'string') {
+      try {
+        path = new URL(n.extra.url).pathname
+      } catch {}
+    }
+    if (!path) {
+      const sc = this.screens.find((x) => x.id === n.extra?.screen)
+      path = sc ? openPath(sc) : ''
+    }
+    // Nothing says where: the product's start page, and the steps from there.
+    if (!path || !sitePath(path)) path = '/'
+    return `${this.runtime.app.replace(/\/+$/, '')}${path}#grndwrk-test=${encodeURIComponent(n.id)}`
+  },
+  // What the agent recorded of its own test runs (n_1mp8q0): on this Mac only, in .grndwrk/proof/<id>/.
+  proofFiles: {} as Record<string, ProofFile[]>,
+  async loadProof(id: string) {
+    const files = await fetchProof(id)
+    this.proofFiles = { ...this.proofFiles, [id]: files }
+  },
+  /**
+   * The recordings that belong to the round of entry `entry`: made after the
+   * round before was handed over and before the next one (the agent records
+   * while it goes through the steps, before and after it writes them).
+   */
+  proofFor(entry: number): (ProofFile & { url: string; label: string })[] {
+    const n = this.selected
+    const files = n ? (this.proofFiles[n.id] ?? []) : []
+    if (!n || !files.length) return []
+    const t = this.thread
+    const ms = (i: number) => Number(/^(\d{9,13})-/.exec(t[i]?.run ?? '')?.[1] ?? 0)
+    const rounds = t.map((e, i) => (e.who === 'claude' && this.testSteps(e.text).steps.length ? i : -1)).filter((i) => i >= 0)
+    const at = rounds.indexOf(entry)
+    if (at < 0) return []
+    const from = at > 0 ? ms(rounds[at - 1]) : 0
+    const to = at < rounds.length - 1 ? ms(rounds[at + 1]) : Number.POSITIVE_INFINITY
+    return files
+      .filter((f) => !ms(entry) || (f.at > from && f.at < to))
+      .sort((a, b) => (a.step ?? 99) - (b.step ?? 99) || a.at - b.at)
+      .map((f) => ({ ...f, url: `/proof/${encodeURIComponent(n.id)}/${encodeURIComponent(f.name)}`, label: f.step ? `Step ${f.step}` : 'The whole run' }))
+  },
+  /** The clips and pictures of one step, shown under it. */
+  proofForStep(entry: number, step: number): (ProofFile & { url: string; label: string })[] {
+    return this.proofFor(entry).filter((f) => f.step === step)
+  },
+  /** What belongs to no step of the round: a recording of the whole run. */
+  proofLoose(entry: number, steps: number): (ProofFile & { url: string; label: string })[] {
+    return this.proofFor(entry).filter((f) => !f.step || f.step > steps)
+  },
+  proofSettings: [
+    ['video', 'A video of the run'],
+    ['pictures', 'Pictures of each step'],
+    ['both', 'Both'],
+    ['none', 'Nothing'],
+  ] as [ProofSetting, string][],
+  async setProofSetting(proof: ProofSetting) {
+    try {
+      await saveProofSetting(proof)
+      this.runtime = { ...this.runtime, proof }
+      this.flash(proof === 'none' ? 'Your agent records nothing of its test runs' : 'Your agent records its test runs on this Mac. Git leaves them out.')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
   },
   needsExample,
   /** Pictures from the app that no screen claims yet: /sitemap places them, or the person drags them onto a screen. */
@@ -1334,6 +1435,39 @@ export const state = Alpine.reactive({
     return text.trim() ? `${text.replace(/\s+$/, '')}\n${markdown}` : markdown
   },
   /** The entry's words, without the pictures it shows. */
+  /**
+   * A question as the map shows it: the question itself (its last paragraph that
+   * asks something) apart from what leads up to it, both read as Markdown, so a
+   * long entry from an agent still shows at a glance what it asks.
+   */
+  questionParts(text: string): { ask: string; context: string } {
+    const paras = this.entryWords(text).split(/\n[ \t]*\n/)
+    let at = paras.length - 1
+    for (let i = paras.length - 1; i >= 0; i--) {
+      if (paras[i].includes('?')) {
+        at = i
+        break
+      }
+    }
+    return { ask: paras.slice(at).join('\n\n').trim(), context: paras.slice(0, at).join('\n\n').trim() }
+  },
+  questionAskHtml(text: string): string {
+    return linkIds(md(this.questionParts(text).ask))
+  },
+  questionContextHtml(text: string): string {
+    const c = this.questionParts(text).context
+    return c ? linkIds(md(c)) : ''
+  },
+  /** Whether what leads up to a question is long enough to fold, in the Inbox. */
+  questionContextLong(text: string): boolean {
+    const c = this.questionParts(text).context
+    return c.length > 320 || c.split('\n').length > 4
+  },
+  /** Questions whose lead-up is unfolded in the Inbox, by item key. */
+  contextOpen: {} as Record<string, boolean>,
+  toggleContext(key: string) {
+    this.contextOpen = { ...this.contextOpen, [key]: !this.contextOpen[key] }
+  },
   entryWords(text: string): string {
     return text.replace(/\n?!\[[^\]]*\]\([^)]*\)\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
   },
@@ -1388,6 +1522,8 @@ export const state = Alpine.reactive({
   siteRequests: [] as string[],
   /** Sites that may send comments, shown in the Comments menu, where one can be removed. */
   allowedSites: [] as AllowedSite[],
+  // With --tailscale: devices on the tailnet that opened the product and wait to be allowed, and those allowed.
+  tailnet: { on: false, asking: [], allowed: [] } as TailnetDevices,
   // Colleagues away from the Wi-Fi, through the team's relay: who joined, open invites, and a new invite with its QR code.
   relay: { connected: false } as RelayInfo,
   // Who added each thought: `by:` when made in the map, the colleague for a comment through the relay, else whoever committed it first.
@@ -1474,9 +1610,33 @@ export const state = Alpine.reactive({
     }
   },
   async loadSiteRequests() {
-    const { asking, allowed } = await fetchSites()
+    const { asking, allowed, devices } = await fetchSites()
     this.siteRequests = asking
     this.allowedSites = allowed
+    if (devices) this.tailnet = devices
+  },
+  addDeviceRequest(device: TailnetDevice) {
+    if (!this.tailnet.asking.some((d) => d.ip === device.ip)) this.tailnet = { ...this.tailnet, on: true, asking: [...this.tailnet.asking, device] }
+  },
+  deviceName(d: TailnetDevice) {
+    return d.name ? `${d.name} (${d.ip})` : d.ip
+  },
+  async answerDevice(d: TailnetDevice, allow: boolean) {
+    this.tailnet = { ...this.tailnet, asking: this.tailnet.asking.filter((x) => x.ip !== d.ip) }
+    try {
+      this.tailnet = (await answerDevice(d.ip, allow)).devices
+    } catch {
+      return this.flash('That request ran out. Open the page on the device again.')
+    }
+    this.flash(allow ? `${d.name ?? d.ip} can open the product now. Its page opens by itself.` : 'Not allowed')
+  },
+  async removeAllowedDevice(d: TailnetDevice) {
+    try {
+      this.tailnet = (await removeDevice(d.ip)).devices
+      this.flash(`${d.name ?? d.ip} removed. It asks again the next time it opens the product.`)
+    } catch {
+      void this.loadSiteRequests()
+    }
   },
   async removeAllowedSite(origin: string) {
     try {
@@ -1652,17 +1812,47 @@ export const state = Alpine.reactive({
   get scopeScreen(): Screen | null {
     return this.scope ? (this.screens.find((s) => s.id === this.scope) ?? null) : null
   },
-  /** Ids of the thoughts about the scoped screen: marked with screen:, or comments made on it. */
-  get scopeIds(): Set<string> {
+  /** The feature being worked on (n_hzef23): across every screen it touches, as a screen is worked on. */
+  get scopeFeature(): Feature | null {
+    return this.scope?.startsWith('f_') ? (this.features.find((f) => f.id === this.scope && !f.error) ?? null) : null
+  },
+  /** The part in view, a screen or a feature, as the page shows it: its title and what it is for. */
+  get scopePart(): { kind: 'screen' | 'feature'; id: string; title: string; purpose: string; audience: string[]; tasks: string[] } | null {
     const s = this.scopeScreen
-    if (!s) return new Set()
-    const nodes = Object.values(this.nodes)
-    return new Set([...nodes.filter((n) => n.extra?.screen === s.id), ...commentsForScreen(s, nodes)].map((n) => n.id))
+    if (s) return { kind: 'screen', id: s.id, title: s.title, purpose: s.purpose, audience: s.audience, tasks: s.tasks }
+    const f = this.scopeFeature
+    return f ? { kind: 'feature', id: f.id, title: f.name, purpose: f.purpose, audience: [], tasks: [] } : null
+  },
+  /** Working on one part, a screen or a feature. */
+  get scoped(): boolean {
+    return !!this.scopePart
+  },
+  /**
+   * Ids of the thoughts about the part in view. A screen: marked with screen:, or
+   * comments made on it. A feature: those naming it, and those on its screens
+   * that name no feature (another feature's stay with that one).
+   */
+  get scopeIds(): Set<string> {
+    return cached('scopeIds', () => {
+      const f = this.scopeFeature
+      if (f) {
+        const on = new Set(f.screens)
+        const own = this.thoughtsOfFeature(f)
+        const loose = [...on].flatMap((id) => this.aboutScreen(id)).filter((n) => !featureOf(n) && !isPrinciple(n))
+        return new Set([...own, ...loose].map((n) => n.id))
+      }
+      const s = this.scopeScreen
+      if (!s) return new Set<string>()
+      const nodes = Object.values(this.nodes)
+      return new Set([...nodes.filter((n) => n.extra?.screen === s.id), ...commentsForScreen(s, nodes)].map((n) => n.id))
+    })
   },
   inScope(n: GNode): boolean {
-    return !this.scopeScreen || this.scopeIds.has(n.id)
+    return !this.scoped || this.scopeIds.has(n.id)
   },
   gapInScope(g: Gap): boolean {
+    const f = this.scopeFeature
+    if (f) return !!g.screen && f.screens.includes(g.screen)
     return !this.scopeScreen || g.screen === this.scopeScreen.id
   },
   /** The thoughts and comments about a screen, whatever the filters say: what working on it gathers. */
@@ -1701,7 +1891,7 @@ export const state = Alpine.reactive({
   },
   /** Working on one part, the thoughts about it the filters keep out of view (done ones, by default). */
   get scopeFilteredOut(): number {
-    return this.scopeScreen ? this.pageNodes.length - this.visibleNodes.length : 0
+    return this.scoped ? this.pageNodes.length - this.visibleNodes.length : 0
   },
   /** Show everything about the part in view: every status, no other filter. */
   showAllInScope() {
@@ -1712,7 +1902,7 @@ export const state = Alpine.reactive({
     this.scope = id
     store('grndwrk.scope', id)
     this.select(null)
-    const s = this.scopeScreen
+    const s = this.scopePart
     this.flash(s ? `Working on ${s.title}. New thoughts belong to it.` : 'The whole product')
   },
   // The part picker: search the screens, or walk the tree.
@@ -1720,7 +1910,7 @@ export const state = Alpine.reactive({
   scopeQuery: '',
   scopeIndex: 0,
   /** Whole product first, then every screen with where it sits; filtered while searching. */
-  get scopeOptions(): { id: string | null; title: string; path: string; depth: number; count: number }[] {
+  get scopeOptions(): { id: string | null; title: string; path: string; depth: number; count: number; feature?: boolean }[] {
     const byId = new Map(this.viewScreens.map((s) => [s.id, s]))
     const path = (s: Screen) => {
       const names: string[] = []
@@ -1731,7 +1921,9 @@ export const state = Alpine.reactive({
       }
       return names.join(' › ')
     }
-    const all = this.screenRows.map(({ screen, depth }) => ({ id: screen.id, title: screen.title, path: path(screen), depth, count: this.thoughtsOn(screen.id) }))
+    // Features across screens follow the screens (n_hzef23): worked on the same way, across every screen they touch.
+    const features = this.featureList.filter((f) => !f.error).map((f) => ({ id: f.id as string | null, title: f.name, path: this.featureScreenNames(f), depth: 0, count: this.thoughtsOfFeature(f).length, feature: true }))
+    const all = [...this.screenRows.map(({ screen, depth }) => ({ id: screen.id as string | null, title: screen.title, path: path(screen), depth, count: this.thoughtsOn(screen.id), feature: false })), ...features]
     const q = this.scopeQuery.trim().toLowerCase()
     if (!q) return [{ id: null, title: 'Whole product', path: '', depth: 0, count: 0 }, ...all]
     return all
@@ -1754,6 +1946,12 @@ export const state = Alpine.reactive({
     this.scopeOpen = false
     if (pick === undefined) return
     if (pick !== this.scope) this.setScope(pick)
+  },
+  /** What a new thought takes from the part in view: its screen, or the feature (and its screen when it touches only one). */
+  partFields(): { screen?: string; feature?: string } {
+    const f = this.scopeFeature
+    if (f) return { feature: f.name, ...(f.screens.length === 1 ? { screen: f.screens[0] } : {}) }
+    return this.scopeScreen ? { screen: this.scopeScreen.id } : {}
   },
   /** Open the map on one screen, from the sitemap. */
   workOn(id: string) {
@@ -1859,13 +2057,16 @@ export const state = Alpine.reactive({
   },
   /** What is behind, from /api/project's updates: the rules init copied into the project, and grndwrk itself (src/updates.ts). */
   get updateLines(): { id: string; text: string; command: string }[] {
-    const u = (this.project.updates ?? {}) as { current?: unknown; rules?: unknown; installed_by?: unknown; latest?: unknown }
+    const u = (this.project.updates ?? {}) as { current?: unknown; rules?: unknown; installed_by?: unknown; latest?: unknown; changed?: unknown }
     const current = typeof u.current === 'string' ? u.current : ''
     const lines: { id: string; text: string; command: string }[] = []
     if (typeof u.rules === 'number' && u.rules > 0) {
       const by = typeof u.installed_by === 'string' && u.installed_by !== current ? `, installed by grndwrk ${u.installed_by}` : ''
       lines.push({ id: 'rules', text: `Your agent works by rules older than this grndwrk (${current}${by}): ${u.rules} file${u.rules > 1 ? 's' : ''}. Run grndwrk init in this project to update them; files you changed are kept.`, command: 'grndwrk init' })
     }
+    // Files the person changed are kept; when grndwrk has a newer one, say so (n_8xlz1f).
+    const changed = Array.isArray(u.changed) ? u.changed.filter((x): x is string => typeof x === 'string') : []
+    if (changed.length) lines.push({ id: 'changed', text: `You changed ${changed.length === 1 ? 'a file' : `${changed.length} files`} of grndwrk's, and this grndwrk has a newer one: ${changed.join(', ')}. Yours ${changed.length === 1 ? 'is' : 'are'} kept. Ask your agent what is new; it compares the two.`, command: 'npx grndwrk check' })
     if (typeof u.latest === 'string' && u.latest) lines.push({ id: 'npm', text: `grndwrk ${u.latest} is out (this is ${current}). Update it, then run grndwrk init in each project.`, command: 'npm install -g grndwrk' })
     return lines
   },
@@ -1905,6 +2106,24 @@ export const state = Alpine.reactive({
     } catch (err) {
       this.flash(errorText(err))
       return false
+    }
+  },
+  /** The language agents write in, for the whole project (`language:` in project.md, n_jrblq7). Empty: the language the person writes in. */
+  language(): string {
+    return typeof this.project.language === 'string' ? this.project.language : ''
+  },
+  languageLabel(language: string): string {
+    if (!language) return 'The language you write in'
+    return /^(asd-)?ste(100)?$|simplified technical english/i.test(language) ? 'Simplified Technical English (ASD-STE100)' : language
+  },
+  /** Choices in the menu; another one is typed. */
+  languages: ['', 'English', 'ASD-STE100', 'Swedish'],
+  async setLanguage(language: string) {
+    try {
+      this.project = await saveProjectFields({ language: language.trim() })
+      this.flash(`Agents write in ${language.trim() ? this.languageLabel(language.trim()) : 'the language you write in'}. Saved in project.md for everyone.`)
+    } catch (err) {
+      this.flash(errorText(err))
     }
   },
   /** A thread entry split into its question and the options Claude gave. */
@@ -1994,6 +2213,7 @@ export const state = Alpine.reactive({
       // Stories wait for no one: going through someone's questions leaves them out.
       if (this.narrowed) return []
       const wanted = (list: Story[]) => list.filter((st) => showsProgress(f, progressOfStory(st)))
+      if (this.scopeFeature) return wanted(this.featureStories(this.scopeFeature))
       if (this.scopeScreen) return wanted(storiesForScreen(this.scopeScreen, this.stories))
       // A story only screens outside the variant in view cover belongs to the other variant.
       const hidden = this.hiddenScreens
@@ -2119,7 +2339,7 @@ export const state = Alpine.reactive({
       const gaps = (this.readiness?.gaps ?? []).filter((g) => !(g.screen && hidden.has(g.screen)))
       // Gaps are what is open by nature: shown with everything not finished, or with all.
       if ((this.progressFilter !== '' && this.progressFilter !== 'all') || this.narrowed) return []
-      if (this.scopeScreen) return gaps.filter((g) => this.gapInScope(g))
+      if (this.scoped) return gaps.filter((g) => this.gapInScope(g))
       if (this.onAll) return gaps
       const first = this.pageNames[0]
       return gaps.filter((g) => samePage(g.page || first, this.currentPage))
@@ -2211,7 +2431,11 @@ export const state = Alpine.reactive({
   },
   /** Open questions on every screen in view, whatever part the Sitemap draws: the rail's count. */
   get screenQuestions(): number {
-    return this.viewScreens.reduce((n, s) => n + openQuestions(s.body), 0)
+    return this.viewScreens.reduce((n, s) => n + openQuestions(s.body), 0) + this.features.reduce((n, f) => n + (f.error ? 0 : openQuestions(f.body)), 0)
+  },
+  /** Open questions on the features, for the Features view's summary. */
+  get featureQuestions(): number {
+    return this.features.reduce((n, f) => n + (f.error ? 0 : openQuestions(f.body)), 0)
   },
   get sitemapSummary(): { screens: number; noStory: number; questions: number; guesses: number; unreadable: number } {
     return cached('sitemapSummary', () => ({
@@ -2225,7 +2449,7 @@ export const state = Alpine.reactive({
   /** The open questions on the screens in view, new ones first, for the list under the Sitemap's title. */
   get sitemapQuestionItems(): InboxItem[] {
     const shown = new Set(this.sitemapScreens.map((s) => s.id))
-    const items = this.inbox.filter((i) => i.kind === 'screen' && shown.has(i.id))
+    const items = this.sitemapShow === 'features' ? this.inbox.filter((i) => i.kind === 'feature') : this.inbox.filter((i) => i.kind === 'screen' && shown.has(i.id))
     return [...items.filter((i) => this.isNewQuestion(i)).sort((a, b) => b.asked - a.asked), ...items.filter((i) => !this.isNewQuestion(i))]
   },
   /** The list is open when asked for, and by itself while something new is in it. */
@@ -2302,8 +2526,10 @@ export const state = Alpine.reactive({
     if (to === 'in') z = Math.min(1.5, (Math.floor(tenths + 0.001) + 1) / 10)
     else if (to === 'out') z = Math.max(0.3, (Math.ceil(tenths - 0.001) - 1) / 10)
     else if (to === 'fit') {
-      const pane = document.getElementById('sitemap-drawn')
-      const d = this.sitemapDrawing
+      // The pane in view: in Features the screens' pane is hidden, and measured nothing.
+      const features = this.sitemapShow === 'features'
+      const pane = document.getElementById(features ? 'features-drawn' : 'sitemap-drawn')
+      const d = features ? this.featureDrawing : this.sitemapDrawing
       const fit = pane ? Math.min(1, (pane.clientWidth - 16) / d.width, (pane.clientHeight - 16) / d.height) : 1
       z = Math.max(0.3, Math.floor(fit * 10) / 10)
     } else {
@@ -2355,6 +2581,8 @@ export const state = Alpine.reactive({
     this.screenPersonaOpen = false
     this.screenPersona = ''
     store('grndwrk.screen', id)
+    // In the Features view the screen opens in the panel there: only the Show menu changes the view.
+    this.featureSide = 'screen'
   },
   /** Save what the person changed: purpose, who it is for, or what they do there. */
   async saveScreen(field: 'purpose' | 'audience' | 'tasks', value: string) {
@@ -2405,6 +2633,332 @@ export const state = Alpine.reactive({
     } finally {
       this.sending = false
     }
+  },
+  // Features across screens (n_hzef23): named things a person does, each touching one or more screens.
+  async loadFeatures() {
+    try {
+      this.features = await fetchFeatures()
+    } catch {
+      // Offline: the next reconnect loads them.
+    }
+  },
+  setSitemapShow(show: 'screens' | 'features') {
+    this.sitemapShow = show
+    store('grndwrk.sitemapShow', show)
+    if (show === 'features') {
+      // The feature's panel, not a screen clicked under one before; the first feature when none is open yet.
+      this.featureSide = 'feature'
+      if (!this.features.some((f) => f.id === this.featureId) && this.featureList.length) this.selectFeature(this.featureList[0].id)
+    }
+  },
+  /** The features, by name, readable ones first. */
+  get featureList(): Feature[] {
+    return cached('featureList', () => [...this.features].sort((a, b) => Number(!!a.error) - Number(!!b.error) || a.name.localeCompare(b.name)))
+  },
+  /** The open feature, in the Features view only: there it takes the panel the open screen has otherwise. */
+  get feature(): Feature | null {
+    if (this.sitemapShow !== 'features') return null
+    return this.features.find((f) => f.id === this.featureId) ?? null
+  },
+  /** The screens a feature touches that exist, in its order, in the variant in view and not hidden. */
+  featureScreens(f: Feature): Screen[] {
+    const hidden = this.hiddenScreens
+    return f.screens.map((id) => this.screens.find((sc) => sc.id === id)).filter((sc): sc is Screen => !!sc && !hidden.has(sc.id))
+  },
+  /** Screens the feature names that are no longer in the sitemap: deleted, or renamed by id. */
+  featureGone(f: Feature): number {
+    return f.screens.filter((id) => !this.screens.some((sc) => sc.id === id)).length
+  },
+  /** Take those off the feature. */
+  dropGoneScreens() {
+    const f = this.feature
+    if (f) void this.setFeatureScreens(f.screens.filter((id) => this.screens.some((sc) => sc.id === id)))
+  },
+  /** The features across screens that touch a screen, for its panel. */
+  featuresTouching(id: string): Feature[] {
+    return this.featureList.filter((f) => !f.error && f.screens.includes(id))
+  },
+  /** Where a feature stands, for its box, its row and its panel: thoughts, open questions, stories done of all, and what /readiness said. */
+  featureStanding(f: Feature): { thoughts: number; open: number; questions: number; stories: number; storiesDone: number; verdict: string; checked: string } {
+    // Not cached by id: a cached closure would keep the feature as it was before a rename.
+    const thoughts = this.thoughtsOfFeature(f)
+    const stories = this.featureStories(f)
+    return {
+      thoughts: thoughts.length,
+      open: thoughts.filter((n) => progressOfNode(n) !== 'done').length,
+      questions: openQuestions(f.body) + thoughts.reduce((k, n) => k + openQuestions(n.body), 0),
+      stories: stories.length,
+      storiesDone: stories.filter((st) => progressOfStory(st) === 'done').length,
+      verdict: f.verdict ?? '',
+      checked: f.checked ?? '',
+    }
+  },
+  /** One line on where a feature stands, for the list. */
+  featureStandingLine(f: Feature): string {
+    const s = this.featureStanding(f)
+    const parts = [
+      s.thoughts ? `${s.thoughts} ${s.thoughts === 1 ? 'thought' : 'thoughts'}${s.open < s.thoughts ? `, ${s.open} open` : ''}` : 'No thoughts yet',
+      s.stories ? `${s.storiesDone} of ${s.stories} ${s.stories === 1 ? 'story' : 'stories'} done` : '',
+      s.questions ? `${s.questions} ${s.questions === 1 ? 'question' : 'questions'}` : '',
+    ]
+    return parts.filter(Boolean).join(' · ')
+  },
+  /** What /readiness said of a feature, in words: Ready to build, Ready to prototype, Not ready, or Not checked yet. */
+  featureVerdictLabel(f: Feature): string {
+    const v = (f.verdict ?? '').toLowerCase()
+    return v === 'ready to build' ? 'Ready to build' : v === 'ready to prototype' ? 'Ready to prototype' : v === 'not ready' ? 'Not ready' : 'Not checked yet'
+  },
+  featureVerdictClass(f: Feature): string {
+    const v = (f.verdict ?? '').toLowerCase()
+    return v === 'ready to build' ? 'text-emerald-300' : v === 'ready to prototype' ? 'text-amber-300' : v === 'not ready' ? 'text-rose-300' : 'text-fog/45'
+  },
+  /** The prompt for /readiness on one feature: what is left before it can be built. */
+  featureReadinessPrompt(f: Feature): string {
+    return `/readiness ${f.name}`
+  },
+  copyFeatureReadiness() {
+    const f = this.feature
+    if (f) void this.copyText(this.featureReadinessPrompt(f))
+  },
+  /** Work on the open feature in the map: its thoughts across every screen it touches; new ones get it. */
+  workOnFeature(id?: string) {
+    const f = this.features.find((x) => x.id === (id ?? this.feature?.id))
+    if (!f) return
+    this.setScope(f.id)
+    this.setView('map')
+  },
+  /** The thoughts that name the feature in `feature:` (case aside), on any screen. Comments and principles too, as the screen's sections count them. */
+  thoughtsOfFeature(f: Feature): GNode[] {
+    const name = f.name.trim().toLowerCase()
+    return Object.values(this.nodes).filter((n) => typeof n.extra?.feature === 'string' && n.extra.feature.trim().toLowerCase() === name && !isPrinciple(n))
+  },
+  /** The stories of the screens it touches, each once. */
+  featureStories(f: Feature): Story[] {
+    const seen = new Set<string>()
+    return this.featureScreens(f).flatMap((sc) => this.storiesOf(sc)).filter((st) => !seen.has(st.id) && !!seen.add(st.id))
+  },
+  /** Features as the sitemap draws screens: each feature a box on top, the screens it touches under it. */
+  get featureDrawing() {
+    return cached('featureDrawing', () => {
+      const box = this.box
+      const pseudo: Screen[] = []
+      for (const f of this.featureList) {
+        pseudo.push({ id: f.id, parent: '', title: f.name } as Screen)
+        // The layout orders siblings by title: numbered here, so the screens stay in the order a person meets them.
+        this.featureScreens(f).forEach((sc, i) => {
+          pseudo.push({ id: `${f.id}>${sc.id}`, parent: f.id, title: String(i).padStart(4, '0') } as Screen)
+        })
+      }
+      const layout = layoutSitemap(pseudo, box)
+      const pad = 24
+      const at = new Map(layout.boxes.map((b) => [b.id, { x: b.x + pad, y: b.y + pad }]))
+      const { width: w, height: h } = box
+      const svg = layout.edges
+        .map((e) => {
+          const a = at.get(e.from)!
+          const b = at.get(e.to)!
+          const mid = a.y + h + box.gapY / 2
+          return `<path d="M${a.x + w / 2},${a.y + h} V${mid} H${b.x + w / 2} V${b.y}" fill="none" class="sitemap-tree" stroke-width="1.5" vector-effect="non-scaling-stroke" />`
+        })
+        .join('')
+      return {
+        boxes: layout.boxes.map((b: { id: string; x: number; y: number; depth: number }) => {
+          const [fid, sid] = b.id.split('>')
+          return { ...b, x: b.x + pad, y: b.y + pad, feature: sid ? null : (this.features.find((f: Feature) => f.id === fid) ?? null), screen: sid ? (this.screens.find((sc: Screen) => sc.id === sid) ?? null) : null, of: fid }
+        }),
+        svg,
+        width: layout.width + pad * 2,
+        height: layout.height + pad * 2,
+      }
+    })
+  },
+  selectFeature(id: string) {
+    this.featureSide = 'feature'
+    this.confirmDeleteFeature = false
+    this.editingFeatureNotes = false
+    this.featureId = id
+    this.featureReply = ''
+    this.featureStatus = ''
+    store('grndwrk.feature', id)
+  },
+  /** A screen opened from the Features view: in the panel there, the view stays as it is. */
+  openFeatureScreen(id: string) {
+    this.selectScreen(id)
+  },
+  /** In the Features view, what the panel shows: the open feature, or a screen clicked under one. */
+  featureSide: 'feature' as 'feature' | 'screen',
+  get sitemapPanel(): 'screen' | 'feature' | '' {
+    if (this.sitemapShow === 'screens') return this.screen ? 'screen' : ''
+    if (this.featureSide === 'screen' && this.screen) return 'screen'
+    return this.feature ? 'feature' : ''
+  },
+  featureBoxClass(id: string): string {
+    return this.sitemapPanel === 'feature' && this.featureId === id ? 'border-accent ring-2 ring-accent/40' : 'border-line hover:border-tint/30'
+  },
+  featureScreenBoxClass(id: string): string {
+    return this.sitemapPanel === 'screen' && this.screenId === id ? 'border-accent ring-2 ring-accent/40' : 'border-line hover:border-tint/30'
+  },
+  async addCrossFeature() {
+    const name = this.newFeatureName.trim()
+    if (!name) return
+    try {
+      const f = await createFeature(name)
+      this.putFeature(f)
+      this.newFeatureName = ''
+      this.selectFeature(f.id)
+    } catch (err) {
+      this.flash(`Not added: ${errorText(err)}`)
+    }
+  },
+  /**
+   * A feature's new name, carried everywhere the old one is written: every
+   * thought that names it, on any screen or none, and every screen that lists it.
+   */
+  async carryFeatureName(from: string, to: string) {
+    const same = (a: string) => a.trim().toLowerCase() === from.trim().toLowerCase()
+    for (const sc of this.screens) {
+      if (!sc.features.some(same)) continue
+      const features = sc.features.map((x) => (same(x) ? to : x))
+      this.putScreen(await updateScreen(sc.id, { features: features.filter((x, i) => features.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i) }))
+    }
+    for (const n of Object.values(this.nodes)) if (same(featureOf(n))) this.upsert(await updateNode(n.id, { feature: to }))
+  },
+  /** Rename, or a new purpose. A new name is carried to the thoughts and screens that name the old one. */
+  async saveCrossFeature(field: 'name' | 'purpose', value: string) {
+    const f = this.feature
+    if (!f || value.trim() === f[field]) return
+    this.featureStatus = 'Saving...'
+    try {
+      const old = f.name
+      const saved = await updateFeature(f.id, { [field]: value })
+      this.putFeature(saved)
+      if (field === 'name' && saved.name !== old) await this.carryFeatureName(old, saved.name)
+      this.featureStatus = ''
+    } catch (err) {
+      this.featureStatus = `Not saved: ${errorText(err)}`
+    }
+  },
+  async setFeatureScreens(screens: string[]) {
+    const f = this.feature
+    if (!f) return
+    try {
+      this.putFeature(await updateFeature(f.id, { screens }))
+      this.featureStatus = ''
+    } catch (err) {
+      this.featureStatus = `Not saved: ${errorText(err)}`
+    }
+  },
+  addFeatureScreen(id: string) {
+    const f = this.feature
+    if (f && id && !f.screens.includes(id)) void this.setFeatureScreens([...f.screens, id])
+  },
+  /** The Add a screen menu: added, then the menu back on its prompt. */
+  addFeatureScreenFrom(e: Event) {
+    const select = e.target as HTMLSelectElement
+    this.addFeatureScreen(select.value)
+    select.value = ''
+  },
+  featureScreenNames(f: Feature): string {
+    return this.featureScreens(f).map((sc) => sc.title).join(' · ') || 'No screens yet'
+  },
+  /** Move a screen earlier in the feature: the order a person meets them. */
+  moveFeatureScreen(id: string) {
+    const f = this.feature
+    const i = f ? f.screens.indexOf(id) : -1
+    if (!f || i <= 0) return
+    const screens = [...f.screens]
+    ;[screens[i - 1], screens[i]] = [screens[i], screens[i - 1]]
+    void this.setFeatureScreens(screens)
+  },
+  removeFeatureScreen(id: string) {
+    const f = this.feature
+    if (f) void this.setFeatureScreens(f.screens.filter((x) => x !== id))
+  },
+  /** Screens that can be added to the open feature: those it does not touch yet, as the sitemap orders them. */
+  get featureScreenChoices(): Screen[] {
+    const f = this.feature
+    return f ? this.sitemapRows.map((r) => r.screen).filter((sc) => !sc.error && !f.screens.includes(sc.id)) : []
+  },
+  get featureThread(): Entry[] {
+    return this.feature ? splitBody(this.feature.body).entries : []
+  },
+  get featureNotesHtml(): string {
+    const notes = this.feature ? splitBody(this.feature.body).notes.trim() : ''
+    return notes ? linkIds(md(notes)) : ''
+  },
+  async sendFeatureReply(answer?: { q: Question; text: string }) {
+    const f = this.feature
+    const text = (answer ? answer.text : this.featureReply).trim()
+    if (!f || !text || this.sending) return
+    this.sending = true
+    this.featureStatus = 'Saving...'
+    try {
+      const target = answer && this.replyQuestion(f.body, { entry: answer.q.entry, index: answer.q.index })
+      if (answer && !target) return
+      const saved = await updateFeature(f.id, { body: target ? appendAnswer(f.body, target, text, today()) : appendEntry(f.body, 'you', text, today()) })
+      this.putFeature(saved)
+      if (target) this.offerUndo(f.id, f.body, saved.body, target, 'thread')
+      if (!answer) this.featureReply = ''
+      this.featureStatus = ''
+    } catch (err) {
+      this.featureStatus = `Not saved: ${errorText(err)}`
+    } finally {
+      this.sending = false
+    }
+  },
+  async answerFeatureQuestion(q: Question, text: string) {
+    await this.sendFeatureReply({ q, text })
+  },
+  /** Delete the open feature, after asking once. Its thoughts keep their feature words; the screens are untouched. */
+  confirmDeleteFeature: false,
+  async removeFeature() {
+    const f = this.feature
+    if (!f) return
+    if (!this.confirmDeleteFeature) {
+      this.confirmDeleteFeature = true
+      return
+    }
+    this.confirmDeleteFeature = false
+    try {
+      await deleteFeature(f.id)
+      this.features = this.features.filter((x) => x.id !== f.id)
+      if (this.scope === f.id) this.setScope(null)
+      const next = this.featureList[0]
+      if (next) this.selectFeature(next.id)
+      else this.featureId = null
+      this.flash(`Deleted ${f.name}. Its thoughts keep the words in their Feature field.`)
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /** The open feature's notes, edited in place. */
+  editingFeatureNotes: false,
+  get featureNotesText(): string {
+    return this.feature ? splitBody(this.feature.body).notes.trim() : ''
+  },
+  /** A click in the notes: an id or a link goes there, anywhere else starts editing. */
+  clickFeatureNotes(e: MouseEvent) {
+    const t = e.target as HTMLElement | null
+    if (t?.closest('a, [data-node]')) return this.openIdLink(e)
+    this.editingFeatureNotes = true
+    focusWhenVisible('feature-notes-text')
+  },
+  async saveFeatureNotes(text: string) {
+    const f = this.feature
+    this.editingFeatureNotes = false
+    if (!f || text.trim() === splitBody(f.body).notes.trim()) return
+    this.featureStatus = 'Saving...'
+    try {
+      this.putFeature(await updateFeature(f.id, { body: replaceNotes(f.body, text.trim()) }))
+      this.featureStatus = ''
+    } catch (err) {
+      this.featureStatus = `Not saved: ${errorText(err)}`
+    }
+  },
+  putFeature(f: Feature) {
+    const i = this.features.findIndex((x) => x.id === f.id)
+    if (i >= 0) this.features[i] = f
+    else this.features.push(f)
   },
   putScreen(screen: Screen) {
     const i = this.screens.findIndex((s) => s.id === screen.id)
@@ -3237,18 +3791,21 @@ export const state = Alpine.reactive({
         // A guess without a question is still one thing to confirm.
         if (!open.length) return kind === 'guess' ? [{ key: `node:${id}`, kind, id, question: '', options: [], text: '', about, where, date: '', entry: -1, index: 0, of: 1, asked: 0 }] : []
         return open.map((q, n) => ({
-          key: `${kind === 'screen' || kind === 'persona' ? kind : 'node'}:${id}:${q.entry}:${q.index}`,
+          key: `${kind === 'screen' || kind === 'persona' || kind === 'feature' ? kind : 'node'}:${id}:${q.entry}:${q.index}`,
           kind, id, about, where,
           question: this.entryWords(q.question), options: q.options, text: entries(body)[q.entry]?.text ?? '', date: q.date,
           entry: q.entry, index: q.index, of: open.length, position: n + 1,
           asked: Number(/^(\d{9,13})-/.exec(entries(body)[q.entry]?.run ?? '')?.[1] ?? 0),
         }))
       }
-      const screens = screenTree(this.screens).filter(({ screen }) => !screen.error && !this.hiddenIds.has(screen.id) && (!this.scope || screen.id === this.scope))
+      const sf = this.scopeFeature
+      const screens = screenTree(this.screens).filter(({ screen }) => !screen.error && !this.hiddenIds.has(screen.id) && (!this.scope || (sf ? sf.screens.includes(screen.id) : screen.id === this.scope)))
       return [
         ...nodes.filter((n) => !guess(n)).flatMap((n) => items('question', n.id, n.title, n.topic, n.body)),
         ...screens.flatMap(({ screen }) => items('screen', screen.id, screen.title, this.screenPath(screen), screen.body)),
         ...(this.scope ? [] : this.personas.filter((p) => !p.error).flatMap((p) => items('persona', p.id, p.name, 'Personas', p.body))),
+        // Features across screens (n_hzef23): /sitemap asks about the ones it guessed. Working on one screen, those that touch it; on one feature, its own.
+        ...this.features.filter((f) => !f.error && (!this.scope || (sf ? f.id === sf.id : f.screens.includes(this.scope)))).flatMap((f) => items('feature', f.id, f.name, 'Features', f.body)),
         ...nodes.filter(guess).flatMap((n) => items('guess', n.id, n.title, n.topic, n.body)),
       ]
     })
@@ -3265,6 +3822,13 @@ export const state = Alpine.reactive({
       if (!p) return empty
       const { notes, entries } = splitBody(p.body)
       return { ...empty, facts: [p.source === 'inferred' ? 'a guess' : p.source, ...this.screensFor(p).slice(0, 4).map((s) => `on ${s.title}`)].filter(Boolean) as string[], notesHtml: notes.trim() ? md(notes) : '', earlier: entries.filter((e) => !e.open), purpose: p.summary }
+    }
+    if (item.kind === 'feature') {
+      const f = this.features.find((x) => x.id === item.id)
+      if (!f) return empty
+      const { notes, entries } = splitBody(f.body)
+      const on = f.screens.map((id) => this.screens.find((x) => x.id === id)?.title).filter(Boolean) as string[]
+      return { ...empty, facts: [f.source === 'inferred' ? 'a guess' : f.source, ...on.slice(0, 4).map((t) => `on ${t}`)].filter(Boolean) as string[], notesHtml: notes.trim() ? md(notes) : '', earlier: entries.filter((e) => !e.open), purpose: f.purpose }
     }
     if (item.kind === 'screen') {
       const s = this.screens.find((x) => x.id === item.id)
@@ -3319,7 +3883,26 @@ export const state = Alpine.reactive({
       return this.setView('sitemap')
     }
     if (item.kind === 'persona') return this.openPersona(item.id)
+    if (item.kind === 'feature') return this.openFeatureQuestion(item.id)
     this.goToNode(item.id)
+  },
+  /** A feature's question: the Sitemap's Features view with that feature open, where its thread is answered. */
+  openFeatureQuestion(id: string) {
+    this.setSitemapShow('features')
+    this.selectFeature(id)
+    this.setView('sitemap')
+  },
+  /** A question in the Sitemap's list: its screen, or its feature. */
+  openSitemapQuestion(item: InboxItem) {
+    if (item.kind === 'feature') return this.openFeatureQuestion(item.id)
+    this.selectScreen(item.id)
+  },
+  /** The text of what a question is on, by kind. */
+  inboxBody(item: InboxItem): string {
+    if (item.kind === 'screen') return this.screens.find((s) => s.id === item.id)?.body ?? ''
+    if (item.kind === 'persona') return this.personas.find((x) => x.id === item.id)?.body ?? ''
+    if (item.kind === 'feature') return this.features.find((x) => x.id === item.id)?.body ?? ''
+    return this.nodes[item.id]?.body ?? ''
   },
   /** Show the first open gap on the map, the blocking ones first. */
   showGaps() {
@@ -3348,6 +3931,10 @@ export const state = Alpine.reactive({
         const p = this.personas.find((x) => x.id === item.id)
         if (!p) return
         this.putPersona(await updatePersona(p.id, { body: answer(p.body) }))
+      } else if (item.kind === 'feature') {
+        const f = this.features.find((x) => x.id === item.id)
+        if (!f) return
+        this.putFeature(await updateFeature(f.id, { body: answer(f.body) }))
       } else {
         const n = this.nodes[item.id]
         if (!n) return
@@ -3356,9 +3943,9 @@ export const state = Alpine.reactive({
       delete this.inboxDrafts[item.key]
       // Answered: it waits for no one any more.
       if (this.waitingOf(item)) void saveWaiting({ on: item.id, question: this.rawQuestion(item), clear: true }).then((w) => (this.waiting = w), () => {})
-      const message = `Answered. Your agent reads it on the next ${item.kind === 'screen' ? '/sitemap' : item.kind === 'persona' ? '/personas' : 'command'} run.`
+      const message = `Answered. Your agent reads it on the next ${item.kind === 'screen' || item.kind === 'feature' ? '/sitemap' : item.kind === 'persona' ? '/personas' : 'command'} run.`
       // For a few seconds it can be taken back, into this box again.
-      const after = (item.kind === 'screen' ? this.screens.find((s) => s.id === item.id) : item.kind === 'persona' ? this.personas.find((x) => x.id === item.id) : this.nodes[item.id])?.body ?? ''
+      const after = this.inboxBody(item)
       const asked = questions(before).find((x) => x.entry === item.entry && x.index === item.index)
       if (asked) this.offerUndo(item.id, before, after, asked, 'inbox', item.key, message)
       else this.flash(message)
@@ -3717,7 +4304,7 @@ export const state = Alpine.reactive({
   goToNode(id: string) {
     const node = this.nodes[id]
     if (!node) return
-    if (!(this.scopeScreen && this.inScope(node)) && !this.onAll && !samePage(pageOf(node, this.pageNames), this.currentPage)) this.showPage(pageOf(node, this.pageNames))
+    if (!(this.scoped && this.inScope(node)) && !this.onAll && !samePage(pageOf(node, this.pageNames), this.currentPage)) this.showPage(pageOf(node, this.pageNames))
     if (this.view !== 'map') this.setView('map')
     // A fixed comment, or a thought the feedback filter hides: show what it belongs with.
     if (!this.visibleNodes.includes(node)) {
@@ -3746,9 +4333,12 @@ export const state = Alpine.reactive({
   // The board and the outline: two ways to draw the same cards.
   get board(): Board {
     return cached('board', () => {
-      // Inside one part, its thoughts group by topic: the part's areas and features.
+      // Inside one screen, its thoughts group by topic: the part's areas and features.
+      // Inside one feature, a column per screen it touches, in its order, General first.
+      const f = this.scopeFeature
+      if (f) return buildBoard(this.visibleNodes, this.visibleGaps, this.visibleStories, { groupBy: 'page', cardGroup: this.cardGroup, screens: this.featureScreens(f), features: this.features, keepEmpty: true })
       const groupBy = this.scopeScreen ? 'topic' : this.groupBy
-      return buildBoard(this.visibleNodes, this.visibleGaps, this.visibleStories, { groupBy, cardGroup: this.cardGroup, screens: this.viewScreens, scope: this.scopeScreen })
+      return buildBoard(this.visibleNodes, this.visibleGaps, this.visibleStories, { groupBy, cardGroup: this.cardGroup, screens: this.viewScreens, scope: this.scopeScreen, features: this.features })
     })
   },
   get outline(): OutlineSection[] {
@@ -4093,7 +4683,10 @@ export const state = Alpine.reactive({
   },
   openScopeInSitemap() {
     this.scopeOpen = false
-    if (this.scope) this.selectScreen(this.scope)
+    if (this.scopeFeature) {
+      this.setSitemapShow('features')
+      this.selectFeature(this.scopeFeature.id)
+    } else if (this.scope) this.selectScreen(this.scope)
     this.setView('sitemap')
   },
   viewPanelTitle(): string {
@@ -4141,6 +4734,18 @@ export const state = Alpine.reactive({
     const name = to.replace(/\s+/g, ' ').trim()
     if (!s || name === from) return
     const same = (a: string) => a.toLowerCase() === from.toLowerCase()
+    // The feature across screens of that name is renamed with it, everywhere (n_hzef23); removing it here leaves the feature.
+    const file = name ? this.features.find((f) => !f.error && same(f.name)) : undefined
+    if (file) {
+      try {
+        this.putFeature(await updateFeature(file.id, { name }))
+        await this.carryFeatureName(from, name)
+        this.flash(`Renamed to ${name}, on every screen it touches`)
+      } catch (err) {
+        this.flash(errorText(err))
+      }
+      return
+    }
     try {
       const listed = s.features.some(same) || !name ? s.features : [...s.features, from]
       const features = name ? listed.map((f) => (same(f) ? name : f)) : listed.filter((f) => !same(f))
@@ -4161,7 +4766,9 @@ export const state = Alpine.reactive({
     try {
       this.upsert(await updateNode(n.id, { feature: name }))
       const s = this.screens.find((x) => x.id === screenOf(n, this.screens))
-      if (s && name && !s.features.some((f) => f.toLowerCase() === name.toLowerCase())) this.putScreen(await updateScreen(s.id, { features: [...s.features, name] }))
+      // A feature across screens is not added to the screen's own list: it has a file of its own.
+      const across = this.features.some((f) => !f.error && f.name.toLowerCase() === name.toLowerCase())
+      if (s && name && !across && !s.features.some((f) => f.toLowerCase() === name.toLowerCase())) this.putScreen(await updateScreen(s.id, { features: [...s.features, name] }))
       this.flash('Saved')
     } catch (err) {
       this.flash(errorText(err))
@@ -4184,11 +4791,13 @@ export const state = Alpine.reactive({
     this.setCardGroup('feature')
     this.workOn(id)
   },
-  /** The features of the open thought's screen, for its Feature field. */
+  /** For the open thought's Feature field: its screen's own features, then the features across screens (n_hzef23). */
   get selectedFeatures(): string[] {
     const n = this.selected
     const s = n ? this.screens.find((x) => x.id === screenOf(n, this.screens)) : null
-    return s?.features ?? []
+    const out = [...(s?.features ?? [])]
+    for (const f of this.featureList) if (!f.error && !out.some((x) => x.toLowerCase() === f.name.toLowerCase())) out.push(f.name)
+    return out
   },
   setGroupBy(groupBy: GroupBy) {
     this.groupBy = groupBy
@@ -4251,12 +4860,19 @@ export const state = Alpine.reactive({
       changes.type = sec.key as NodeType
       where = `to ${sec.key}`
     }
-    if (board.groupBy === 'page' && !this.scopeScreen) {
+    if (board.groupBy === 'feature') {
+      // Columns by feature (n_hzef23): the column is the feature the card takes.
+      if (column !== featureOf(node).toLowerCase()) {
+        changes.feature = column && col ? col.name : ''
+        where = [where, changes.feature ? `to ${changes.feature}` : 'to no feature'].filter(Boolean).join(', ')
+      }
+    } else if (board.groupBy === 'page' && !this.scopeScreen) {
       const now = typeof node.extra?.screen === 'string' ? node.extra.screen : ''
       if (now !== column) {
         changes.screen = column
         // A feature belongs to its screen: on another screen, the card keeps one only when dropped in one of its sections.
-        if (changes.feature === undefined && featureOf(node)) changes.feature = ''
+        // Working on a feature across screens, it keeps that one: the feature touches the new screen too.
+        if (changes.feature === undefined && featureOf(node) && !this.scopeFeature) changes.feature = ''
         where = [where, `to ${col?.name ?? 'General'}`].filter(Boolean).join(', ')
       }
     } else if (topicKey(node.topic) !== column) {
@@ -4387,6 +5003,7 @@ export const state = Alpine.reactive({
   select(id: string | null) {
     if (id) {
       this.reportOpen = false
+      void this.loadProof(id)
     }
     this.sharedPrincipleId = ''
     if (this.selectedGapId) {
@@ -4446,7 +5063,7 @@ export const state = Alpine.reactive({
         let from = linkTo
         if (!from) {
           const page = this.onAll ? '' : this.currentPage
-          from = await createNode({ title: parsed.title, type: 'feature', page, ...(this.scopeScreen ? { screen: this.scopeScreen.id } : {}) })
+          from = await createNode({ title: parsed.title, type: 'feature', page, ...this.partFields() })
           this.upsert(from)
         }
         const st = await createStory({ title: parsed.title, from: [from.id] })
@@ -4473,9 +5090,10 @@ export const state = Alpine.reactive({
       // A thought linked to the open node joins its topic too.
       // New thoughts land on the page in view, or next to the node they link to.
       const page = linkTo ? linkTo.page : this.onAll ? '' : this.currentPage
-      const screen = this.scopeScreen?.id ?? (typeof linkTo?.extra?.screen === 'string' ? linkTo.extra.screen : undefined)
-      // And its feature, when it is about the same screen.
-      const feature = linkTo && screen && linkTo.extra?.screen === screen ? featureOf(linkTo) : ''
+      const part = this.partFields()
+      const screen = part.screen ?? (typeof linkTo?.extra?.screen === 'string' ? linkTo.extra.screen : undefined)
+      // And its feature, when it is about the same screen (or the feature worked on).
+      const feature = part.feature ?? (linkTo && screen && linkTo.extra?.screen === screen ? featureOf(linkTo) : '')
       const node = await createNode({ ...parsed, links: linkTo ? [linkTo.id] : [], topic: linkTo?.topic ?? '', page, ...(screen ? { screen } : {}), ...(feature ? { feature } : {}) })
       this.upsert(node)
       this.markFresh(node.id)
@@ -4501,7 +5119,7 @@ export const state = Alpine.reactive({
     }
     try {
       const page = this.onAll ? '' : this.currentPage
-      const node = await createNode({ ...parsed, links: [], topic: column && col ? col.name : '', page, ...(this.scopeScreen ? { screen: this.scopeScreen.id } : {}) })
+      const node = await createNode({ ...parsed, links: [], topic: column && col ? col.name : '', page, ...this.partFields() })
       this.upsert(node)
       this.markFresh(node.id)
       this.flash(`Added to ${node.topic || 'no topic'}`)
@@ -4645,7 +5263,7 @@ export const state = Alpine.reactive({
     const at = this.selectedId ? ids.indexOf(this.selectedId) : -1
     const id = ids[(at + 1) % ids.length]
     const node = this.nodes[id]
-    if (!(this.scopeScreen && this.inScope(node)) && !this.onAll && !samePage(pageOf(node, this.pageNames), this.currentPage)) this.showPage(pageOf(node, this.pageNames))
+    if (!(this.scoped && this.inScope(node)) && !this.onAll && !samePage(pageOf(node, this.pageNames), this.currentPage)) this.showPage(pageOf(node, this.pageNames))
     this.select(id)
   },
 
@@ -4816,6 +5434,7 @@ export const state = Alpine.reactive({
       if (this.selectedId === o.item.id) this.draft.body = replaceNotes(o.item.body, splitBody(this.draft.body).notes)
     } else if (o.kind === 'screen') this.putScreen(o.item)
     else if (o.kind === 'persona') this.putPersona(o.item)
+    else if (o.kind === 'feature') this.putFeature(o.item)
     else this.segments = this.segments.map((s) => (s.id === o.item.id ? o.item : s))
   },
   /** Change your own entry: its words, without the question it quotes. */
@@ -4823,7 +5442,7 @@ export const state = Alpine.reactive({
     if (!e.run || e.who !== 'you') return
     const { quote, rest } = this.youParts(e.text)
     // An answer to a question with options: the options again, with what was picked ticked.
-    const body = (this.nodes[owner] ?? this.screens.find((s) => s.id === owner) ?? this.personas.find((p) => p.id === owner) ?? this.segments.find((s) => s.id === owner))?.body ?? ''
+    const body = (this.nodes[owner] ?? this.screens.find((s) => s.id === owner) ?? this.personas.find((p) => p.id === owner) ?? this.segments.find((s) => s.id === owner) ?? this.features.find((f) => f.id === owner))?.body ?? ''
     const q = quote ? questions(body).find((x) => sameQuestion(x.question, quote)) : undefined
     const options = q?.options ?? []
     const back = splitAnswer(options, quote ? rest : e.text)

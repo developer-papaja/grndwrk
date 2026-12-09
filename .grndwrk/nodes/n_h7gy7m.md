@@ -4,6 +4,8 @@ type: idea
 title: A note from Claude after the steps made the fix impossible to test
 topic: working with Claude
 page: Feedback
+screen: p_dmnht1
+feature: To test
 altitude: 1
 links: [n_xpkx57]
 status: settled

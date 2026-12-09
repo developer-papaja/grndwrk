@@ -18,25 +18,52 @@ import { hash, managedFiles, packageVersion, readInstalled, VERSION_KEY } from '
  *   nothing about the project is sent. grndwrk never updates itself.
  */
 
-/** The files init would update now: written by init and untouched since, but not what this grndwrk ships, or new in this grndwrk. */
-export async function outdatedRules(projectRoot: string): Promise<{ files: string[]; installedBy: string | null }> {
+/** A file the person changed, kept by init, while this grndwrk ships a newer one than it first installed (n_8xlz1f). */
+export interface ChangedRule {
+  /** The project's copy, relative to the project. */
+  file: string
+  /** grndwrk's newer one, to compare with. */
+  source: string
+}
+
+/**
+ * The files init would update now (written by init and untouched since, but
+ * not what this grndwrk ships, or new in this grndwrk), and the ones it keeps
+ * because the person changed them although grndwrk has a newer one.
+ */
+export async function outdatedRules(projectRoot: string): Promise<{ files: string[]; installedBy: string | null; changed: ChangedRule[] }> {
   const gw = join(projectRoot, GW_DIR)
   const installed = await readInstalled(gw)
   const files: string[] = []
+  const changed: ChangedRule[] = []
   for (const f of await managedFiles(projectRoot)) {
     const current = await readFile(f.dest, 'utf8').catch(() => null)
     if (current === f.shipped) continue
+    const rel = relative(projectRoot, f.dest).split('\\').join('/')
     // Missing: new in this grndwrk. One init wrote before and the person deleted stays deleted.
-    if (current === null ? !installed[f.key] : installed[f.key] === hash(current)) files.push(relative(projectRoot, f.dest).split('\\').join('/'))
+    if (current === null ? !installed[f.key] : installed[f.key] === hash(current)) files.push(rel)
+    // Changed by the person, and grndwrk's own moved on since init wrote it: kept, but said.
+    else if (current !== null && typeof installed[f.key] === 'string' && installed[f.key] !== hash(f.shipped)) changed.push({ file: rel, source: f.source })
   }
   const by = installed[VERSION_KEY]
-  return { files, installedBy: typeof by === 'string' && VERSION.test(by) ? by : null }
+  return { files, installedBy: typeof by === 'string' && VERSION.test(by) ? by : null, changed }
 }
 
-export function rulesNotice(o: { files: string[]; installedBy: string | null }, current = packageVersion()): string | null {
-  if (!o.files.length) return null
-  const since = o.installedBy && o.installedBy !== current ? `, installed by grndwrk ${o.installedBy}` : ''
-  return `The map's rules and commands for agents are older than this grndwrk (${current}${since}): ${o.files.length} file${o.files.length > 1 ? 's' : ''}. Run grndwrk init in this project to update them; files you changed yourself are kept.`
+export function rulesNotice(o: { files: string[]; installedBy: string | null; changed?: ChangedRule[] }, current = packageVersion()): string | null {
+  const parts: string[] = []
+  if (o.files.length) {
+    const since = o.installedBy && o.installedBy !== current ? `, installed by grndwrk ${o.installedBy}` : ''
+    parts.push(`The map's rules and commands for agents are older than this grndwrk (${current}${since}): ${o.files.length} file${o.files.length > 1 ? 's' : ''}. Run grndwrk init in this project to update them; files you changed yourself are kept.`)
+  }
+  const changed = o.changed ?? []
+  if (changed.length) parts.push(`You changed ${changed.length === 1 ? 'a file' : `${changed.length} files`} of grndwrk's, and this grndwrk has a newer one: ${changed.map((c) => c.file).join(', ')}. Yours ${changed.length === 1 ? 'is' : 'are'} kept. Ask your agent what is new: grndwrk check names grndwrk's to compare with.`)
+  return parts.length ? parts.join(' ') : null
+}
+
+/** For `grndwrk check`, which agents run: where grndwrk's newer one is, so the agent can tell the person what is new in it. */
+export function changedRulesDetail(changed: ChangedRule[]): string | null {
+  if (!changed.length) return null
+  return [`Kept because the person changed them; grndwrk's newer one is next to each. Compare the two and tell the person what is new in grndwrk's, in a few lines. Change theirs only if they say so.`, ...changed.map((c) => `  ${c.file}  (grndwrk's: ${c.source})`)].join('\n')
 }
 
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/

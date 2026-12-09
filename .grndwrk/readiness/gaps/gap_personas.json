@@ -1,0 +1,16 @@
+{
+  "id": "gap_personas",
+  "area": "purpose",
+  "title": "Who each screen is for",
+  "why": "The screens name nobody in Who it is for, so an agent cannot tell which screens must be plain for a colleague who is not technical.",
+  "near": ["n_rlee", "n_htewko", "n_kk4fxs"],
+  "severity": "important",
+  "page": "Product",
+  "topic": "purpose",
+  "altitude": 4,
+  "suggestions": [
+    { "title": "Two personas: the developer who works with an agent, and the colleague who comments and answers without the repository", "why": "Matches what is built: the map for one, the Comment button, the store's page and the Inbox link for the other" },
+    { "title": "One persona: the developer; colleagues are a role inside the same tool", "why": "Keeps it small, but the store's page and the phone packages then say nothing of who they serve" },
+    { "title": "Enough for now: it is a tool for developers", "why": "Nothing to add; screens stay without Who it is for" }
+  ]
+}

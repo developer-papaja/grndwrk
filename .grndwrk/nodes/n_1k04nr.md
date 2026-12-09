@@ -4,6 +4,7 @@ type: idea
 title: With --lan and a relay invite, the phone asks to be allowed twice, and comments wait until --lan is off
 topic: comments
 page: Feedback
+screen: p_j1tlc8
 altitude: 2
 links: [n_r9wswb]
 status: settled

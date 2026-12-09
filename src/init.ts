@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { lstat, readdir as readdirRaw, rename } from 'node:fs/promises'
+import { lstat, readdir as readdirRaw, rename, rmdir as rmdirPlain } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, writeFile } from './store/fs.js'
+import { mkdir, readdir, readFile, rm, writeFile } from './store/fs.js'
 import { keepOutOfGit } from './store/gitignore.js'
 import { basename, dirname, join, relative } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -32,7 +32,7 @@ export async function init(projectRoot: string, options: { ask?: (question: stri
     await mkdir(join(gw, dir), { recursive: true })
   }
   // What belongs to this machine stays out of git from the start, before anything writes it.
-  for (const entry of ['local.json', 'lan-code', 'lan-devices.json', 'shots/', 'store-sync.json']) await keepOutOfGit(gw, entry)
+  for (const entry of ['local.json', 'lan-code', 'lan-devices.json', 'shots/', 'store-sync.json', 'proof/']) await keepOutOfGit(gw, entry)
   // Where the map is kept: asked once, for a map not started yet, so one from the store comes in before anything is written.
   const fresh = !(await exists(join(gw, 'project.md'))) && !(await exists(join(gw, 'store.json')))
   if (fresh) await decideStore(projectRoot, gw, options.ask)
@@ -51,6 +51,7 @@ export async function init(projectRoot: string, options: { ask?: (question: stri
   const installed = await readInstalled(gw)
   const install = (dest: string, shipped: string, key: string, unknown: Unknown) => installManaged({ dest, shipped, key, unknown, installed, gw, say })
   for (const f of await managedFiles(projectRoot)) await install(f.dest, f.shipped, f.key, f.unknown)
+  await leaveOutOwn(projectRoot, installed, say)
   await addRootRules(projectRoot, installed, say, options.ask)
   // Which grndwrk installed them, so a later grndwrk can say they are older than it (src/updates.ts).
   installed[VERSION_KEY] = packageVersion()
@@ -100,19 +101,73 @@ export async function readInstalled(gw: string): Promise<Record<string, string>>
  * Cursor AGENTS.md; Codex reads AGENTS.md only from the root down, so it gets
  * them as a skill it picks up itself).
  */
-export async function managedFiles(projectRoot: string): Promise<{ dest: string; shipped: string; key: string; unknown: Unknown }[]> {
+/**
+ * Whether the project has a command or skill of its own by this name, in any
+ * place an agent reads one: then grndwrk installs none of the same name, so
+ * there is never a second /release fighting the first (n_8xlz1f). A file that
+ * names the map (`.grndwrk`, or `.groundwork` from before the rename) is
+ * grndwrk's own, written before init kept track, so it is not the project's.
+ */
+export async function projectOwns(projectRoot: string, name: string): Promise<string | null> {
+  const installed = await readInstalled(join(projectRoot, GW_DIR))
+  const places: [string, string][] = [
+    [join(projectRoot, '.claude', 'skills', name, 'SKILL.md'), ''],
+    [join(projectRoot, '.claude', 'commands', `${name}.md`), `${name}.md`],
+    [join(projectRoot, '.agents', 'skills', name, 'SKILL.md'), `.agents/skills/${name}`],
+  ]
+  for (const [path, key] of places) {
+    const text = await readFile(path, 'utf8').catch(() => null)
+    if (text === null) continue
+    // Written by grndwrk: tracked by init, or naming the map as every grndwrk command does.
+    if ((key && installed[key]) || /\.gr(ou)?n(d)?w(o)?rk\//.test(text) || text.includes('.grndwrk')) continue
+    return relative(projectRoot, path).split('\\').join('/')
+  }
+  return null
+}
+
+/**
+ * For each grndwrk command the project has its own of: say so, and take away
+ * grndwrk's copy when it is still exactly as grndwrk wrote it, so only the
+ * project's own answers. A copy someone changed stays, and is said.
+ */
+async function leaveOutOwn(projectRoot: string, installed: Record<string, string>, say: (verb: string, path: string) => void): Promise<void> {
+  const names = (await readdir(join(PACKAGE_ROOT, 'commands'))).filter((f) => f.endsWith('.md')).map((f) => f.replace(/\.md$/, '')).sort()
+  for (const name of names) {
+    const own = await projectOwns(projectRoot, name)
+    if (!own) continue
+    for (const [path, key] of [[join(projectRoot, '.claude', 'commands', `${name}.md`), `${name}.md`], [join(projectRoot, '.agents', 'skills', name, 'SKILL.md'), `.agents/skills/${name}`]] as const) {
+      const text = await readFile(path, 'utf8').catch(() => null)
+      if (text === null || !installed[key]) continue
+      if (hash(text) === installed[key]) {
+        await rm(path, { force: true })
+        // A skill is a folder of its own: gone with its file when nothing else is in it.
+        if (key.startsWith('.agents/')) await rmdirPlain(dirname(path)).catch(() => {})
+        say('removed', path)
+      } else console.log(`  kept     ${relative(projectRoot, path)}\n           grndwrk's /${name}, changed by you, beside the project's own: remove one of them`)
+      delete installed[key]
+    }
+    console.log(`  left out /${name}: this project has its own (${own}). The map's rules still tell your agent grndwrk's part.`)
+  }
+}
+
+/** `source`: the file in grndwrk it comes from, to compare a changed copy with. */
+export async function managedFiles(projectRoot: string): Promise<{ dest: string; shipped: string; key: string; unknown: Unknown; source: string }[]> {
   const gw = join(projectRoot, GW_DIR)
   const commandsSrc = join(PACKAGE_ROOT, 'commands')
-  const files: { dest: string; shipped: string; key: string; unknown: Unknown }[] = []
+  const files: { dest: string; shipped: string; key: string; unknown: Unknown; source: string }[] = []
   for (const file of (await readdir(commandsSrc)).filter((f) => f.endsWith('.md')).sort()) {
     const shipped = await readFile(join(commandsSrc, file), 'utf8')
     const name = file.replace(/\.md$/, '')
-    files.push({ dest: join(projectRoot, '.claude', 'commands', file), shipped, key: file, unknown: 'backup' })
-    files.push({ dest: join(projectRoot, '.agents', 'skills', name, 'SKILL.md'), shipped: asSkill(name, shipped, false), key: `.agents/skills/${name}`, unknown: 'keep' })
+    // One command per name: a project that has its own (/release) keeps it, and grndwrk's is left out (n_8xlz1f).
+    if (await projectOwns(projectRoot, name)) continue
+    const source = join(commandsSrc, file)
+    files.push({ dest: join(projectRoot, '.claude', 'commands', file), shipped, key: file, unknown: 'backup', source })
+    files.push({ dest: join(projectRoot, '.agents', 'skills', name, 'SKILL.md'), shipped: asSkill(name, shipped, false), key: `.agents/skills/${name}`, unknown: 'keep', source })
   }
-  const rules = await readFile(join(PACKAGE_ROOT, 'templates', 'CLAUDE.md'), 'utf8')
-  for (const file of ['CLAUDE.md', 'AGENTS.md']) files.push({ dest: join(gw, file), shipped: rules, key: `.grndwrk/${file}`, unknown: 'review' })
-  files.push({ dest: join(projectRoot, '.agents', 'skills', 'grndwrk-map', 'SKILL.md'), shipped: asSkill('grndwrk-map', rules, true), key: '.agents/skills/grndwrk-map', unknown: 'review' })
+  const rulesSource = join(PACKAGE_ROOT, 'templates', 'CLAUDE.md')
+  const rules = await readFile(rulesSource, 'utf8')
+  for (const file of ['CLAUDE.md', 'AGENTS.md']) files.push({ dest: join(gw, file), shipped: rules, key: `.grndwrk/${file}`, unknown: 'review', source: rulesSource })
+  files.push({ dest: join(projectRoot, '.agents', 'skills', 'grndwrk-map', 'SKILL.md'), shipped: asSkill('grndwrk-map', rules, true), key: '.agents/skills/grndwrk-map', unknown: 'review', source: rulesSource })
   return files
 }
 
@@ -140,6 +195,7 @@ export function rootRules(rulesFile: string): string {
     '- Put every question you ask the person into the map, as a question in a thread, never only in the chat, and end your reply with a short list of them, each with its id.',
     '- Tick the stories you build against, and cite their ids in commit messages.',
     '- Before you start on a screen or a feature, say the first item in `.grndwrk/readiness/focus/` that is not set aside.',
+    '- Write in the language `language:` in `.grndwrk/project.md` names (`ASD-STE100` is Simplified Technical English; the rules say how), in the map and in your replies about this work. Without it, write in the language the person writes in.',
     '',
     'At the end of a piece of work, ask once whether to write the decisions from it into the map (`/decisions`), and write them only if the person says yes.',
     ROOT_END,

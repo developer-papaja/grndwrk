@@ -6,7 +6,7 @@ topic: working with Claude
 page: Feedback
 altitude: 5
 links: [n_j3ppbc]
-status: open
+status: settled
 created: 2026-11-30
 built: 2026-11-30
 summary: "Built, not committed: grndwrk why, the stop-and-ask rule, replaces:, and asking whether a fixed comment is a decision."

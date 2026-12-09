@@ -4,6 +4,7 @@ type: feature
 title: "A big map felt slow: the page was busy for seconds after loading"
 topic: navigation
 page: Product
+screen: p_fvs9ga
 altitude: 1
 links: []
 status: settled

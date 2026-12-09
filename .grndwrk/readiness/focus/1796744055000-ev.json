@@ -1,0 +1,35 @@
+{
+  "checked": "2026-12-08",
+  "items": [
+    {
+      "id": "waiting_to_test",
+      "title": "Four things your agent built wait for you to test",
+      "why": "Test in the product (n_exhy0w), the screen in the button's menu (n_q7w2rd), answering through a link (n_kk4fxs) and the team's store (n_284d3k) are built and gone through by your agent, but only you can approve them. Your answer on n_gzafz7 also waits for your agent: until it is built, reports keep showing as questions in the Inbox.",
+      "prompt": "In .grndwrk, take up the answer on n_gzafz7: an agent entry closes only the question it quotes (> the question), a plain one is a report and closes nothing, entries from before today keep closing as before, and grndwrk check flags a claude-asks entry that asks nothing. This changes the settled decision n_x0i6: write a new decision with replaces: n_x0i6 that links it. Mark n_gzafz7 built with steps to test, go through them yourself first, and settle nothing."
+    },
+    {
+      "id": "uncommitted_work",
+      "title": "A week of work is not committed",
+      "why": "About 2,200 lines of code since 1 December are only in the working copy: Tailscale (src/server/tailnet.ts), features (src/store/features.ts), Test in the product, the iOS and Android changes, and their tests. One bad checkout loses them, and the next release's security review (n_dcu0g3) has no commits to look at.",
+      "prompt": "Run npm run typecheck, npm run lint, npm test, npm run build and npx grndwrk check. Then commit the work in the working copy in a few commits by thought (Tailscale n_cs5yiu, features n_hzef23, Test in the product n_exhy0w, the rest), each citing its thought and story ids. Run the client-privacy scan first. Do not push or tag."
+    },
+    {
+      "id": "tests",
+      "title": "The map's page and the web button are tested only by hand",
+      "why": "63 test files cover the server, the store, the relay and the rules, but nothing opens the map or the Comment button in a browser, so every To test step there is tried by hand, by your agent and by you. playwright-core is already a dependency.",
+      "prompt": "Add a small end-to-end test with playwright-core (already in package.json) in test/e2e/: start grndwrk on a throwaway map on a free port, open the map, capture a thought with the Add bar and see its card, answer a question in the Inbox, and with --app in front of a tiny static page send a comment with the Comment button and see it on the Feedback page. Run it in GitHub Actions on macOS. Mark it in CLAUDE.md as the place to add a test when a change touches the page or the button."
+    },
+    {
+      "id": "personas",
+      "title": "No screen says who it is for",
+      "why": "The 26 screens from today's /sitemap all leave Who it is for empty, and grndwrk now serves two kinds of people: the developer with an agent, and the colleague who comments or answers without the repository. Without that, the agent cannot tell which screens must be plain for someone who is not technical.",
+      "prompt": "Run /personas on this repository's map, from README.md, CLAUDE.md, the screens and the thoughts n_rlee, n_htewko and n_kk4fxs. Put the persona names on the screens they use. Mark guesses as inferred and ask about them in the map."
+    },
+    {
+      "id": "design_tokens",
+      "title": "The Comment button and the phone packages keep their own design values",
+      "why": "The map has tokens, but the web button writes raw colors and half pixel sizes, and iOS and Android each copy the blue accent and set sizes per label, although n_ph5kq2 says the phone packages stay the same. Each change of look has to be made three times, by hand.",
+      "prompt": "Give the Comment button and the phone packages one small set of named values each, kept in step: in overlay/feedback.js a block of CSS custom properties at the top (accent, surface, text, three text sizes), in the iOS package a Theme enum in its own file, in the Android package a Theme object in Ui.kt, with the same names and values as the map's tokens where they overlap (#0d99ff accent). Replace the raw values with them. Add a line to clients/TESTING.md and CLAUDE.md: a change of a value is made in all three."
+    }
+  ]
+}

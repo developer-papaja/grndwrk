@@ -6,7 +6,7 @@ topic: look and feel
 page: Feedback
 altitude: 3
 links: [n_mcjp]
-status: open
+status: settled
 created: 2026-11-16
 answers: gap_accessibility
 by: Måns Brengesjö

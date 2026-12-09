@@ -210,10 +210,44 @@ describe('init', () => {
   it('backs up a command installed before init kept track, then updates it', async () => {
     await init(root)
     await rm(join(root, '.grndwrk', 'commands.json'))
-    await writeFile(command('survey.md'), 'survey from last week\n')
+    // An old copy of grndwrk's own: like every grndwrk command, it names the map.
+    await writeFile(command('survey.md'), 'survey from last week: read .grndwrk/nodes\n')
     await init(root)
     expect(await readFile(command('survey.md'), 'utf8')).toBe(await shipped('survey.md'))
-    expect(await readFile(join(root, '.grndwrk', 'backup', 'commands', 'survey.md'), 'utf8')).toBe('survey from last week\n')
+    expect(await readFile(join(root, '.grndwrk', 'backup', 'commands', 'survey.md'), 'utf8')).toBe('survey from last week: read .grndwrk/nodes\n')
+  })
+
+  it("keeps the project's own command of the same name, and installs no second one (n_8xlz1f)", async () => {
+    const log = vi.spyOn(console, 'log')
+    // A release command of the project's own, and a release skill of its own.
+    await mkdir(join(root, '.claude', 'commands'), { recursive: true })
+    await writeFile(command('release.md'), 'Tag the app and upload it to the store.\n')
+    await mkdir(join(root, '.claude', 'skills', 'brief'), { recursive: true })
+    await writeFile(join(root, '.claude', 'skills', 'brief', 'SKILL.md'), '---\nname: brief\n---\nOur own brief.\n')
+    await init(root)
+    expect(await readFile(command('release.md'), 'utf8')).toBe('Tag the app and upload it to the store.\n')
+    expect(existsSync(join(root, '.grndwrk', 'backup', 'commands', 'release.md'))).toBe(false)
+    expect(existsSync(command('brief.md'))).toBe(false)
+    expect(existsSync(join(root, '.agents', 'skills', 'brief'))).toBe(false)
+    expect(existsSync(join(root, '.agents', 'skills', 'release'))).toBe(false)
+    const said = log.mock.calls.flat().join('\n')
+    expect(said).toContain('left out /release: this project has its own (.claude/commands/release.md)')
+    expect(said).toContain('left out /brief: this project has its own (.claude/skills/brief/SKILL.md)')
+    // The others are installed as before.
+    expect(await readFile(command('survey.md'), 'utf8')).toBe(await shipped('survey.md'))
+  })
+
+  it("takes grndwrk's copy away when the project adds its own later, and puts it back when that goes", async () => {
+    await init(root)
+    expect(await readFile(command('release.md'), 'utf8')).toBe(await shipped('release.md'))
+    await mkdir(join(root, '.claude', 'skills', 'release'), { recursive: true })
+    await writeFile(join(root, '.claude', 'skills', 'release', 'SKILL.md'), '---\nname: release\n---\nOur own release.\n')
+    await init(root)
+    expect(existsSync(command('release.md'))).toBe(false)
+    expect(existsSync(join(root, '.agents', 'skills', 'release'))).toBe(false)
+    await rm(join(root, '.claude', 'skills', 'release'), { recursive: true })
+    await init(root)
+    expect(await readFile(command('release.md'), 'utf8')).toBe(await shipped('release.md'))
   })
 
   it('never overwrites the map', async () => {

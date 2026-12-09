@@ -4,6 +4,8 @@ type: idea
 title: A comment on each step when testing, kept when I open another thought
 topic: working with Claude
 page: Feedback
+screen: p_dmnht1
+feature: To test
 altitude: 1
 links: [n_99xafl]
 status: settled

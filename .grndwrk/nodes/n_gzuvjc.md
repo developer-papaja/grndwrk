@@ -4,6 +4,7 @@ type: idea
 title: Separate sitemaps when a product has parts that do not connect
 topic: navigation
 page: Feedback
+screen: p_18kih1
 altitude: 3
 links: []
 status: settled

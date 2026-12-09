@@ -5,6 +5,7 @@ title: Clicking items does not really work
 topic: navigation
 topic_by: claude
 page: Feedback
+screen: p_fvs9ga
 altitude: 1
 links: [n_r4xs]
 status: settled

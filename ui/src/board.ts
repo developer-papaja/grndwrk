@@ -1,4 +1,4 @@
-import { NODE_TYPES, type Gap, type GNode, type Screen, type Story } from '../../src/shared/types'
+import { NODE_TYPES, type Feature, type Gap, type GNode, type Screen, type Story } from '../../src/shared/types'
 import { commentsForScreen, screenTree, storiesForScreen } from '../../src/shared/screens'
 import { ALTITUDE_WORDS, topicColumns, topicKey } from './layout'
 
@@ -9,8 +9,8 @@ export const MAP_LAYOUTS: { key: MapLayout; name: string; icon: string }[] = [
   { key: 'outline', name: 'Outline: a section per page or topic, to read through', icon: 'i-outline' },
 ]
 
-/** What the columns are: the product's pages from the sitemap, or topics. */
-export type GroupBy = 'page' | 'topic'
+/** What the columns are: the product's pages from the sitemap, topics, or features across screens (n_hzef23). */
+export type GroupBy = 'page' | 'topic' | 'feature'
 
 /**
  * How the cards inside a column are grouped, like sub-groups in a Notion
@@ -71,7 +71,7 @@ export const featureOf = (n: GNode) => (typeof n.extra?.feature === 'string' ? n
  * section without one comes last. Gaps go by their topic, and with no
  * feature or type.
  */
-export function sectionsOf(items: BoardItem[], group: CardGroup, screen?: Screen): CardSection[] {
+export function sectionsOf(items: BoardItem[], group: CardGroup, screen?: Screen, touching: string[] = []): CardSection[] {
   if (group === 'level') return [{ key: '', name: '', items }]
   const valueFor = (it: BoardItem): string => {
     if (group === 'topic') return it.kind === 'node' ? it.node.topic.trim() : (it.gap.topic ?? '').trim()
@@ -79,13 +79,15 @@ export function sectionsOf(items: BoardItem[], group: CardGroup, screen?: Screen
     return group === 'feature' ? featureOf(it.node) : it.node.type
   }
   const names = new Map<string, string>()
-  if (group === 'feature') for (const f of screen?.features ?? []) if (!names.has(fold(f))) names.set(fold(f), f)
+  // A screen's own features first, in its order, then the features across screens that touch it (n_hzef23).
+  const own = group === 'feature' ? [...(screen?.features ?? []), ...touching] : []
+  for (const f of own) if (!names.has(fold(f))) names.set(fold(f), f)
   for (const it of items) {
     const v = valueFor(it)
     if (v && !names.has(fold(v))) names.set(fold(v), v)
   }
   const order = [...names.keys()]
-  const listed = group === 'feature' ? (screen?.features ?? []).length : 0
+  const listed = new Set(own.map(fold)).size
   const rest = order.slice(listed)
   if (group === 'type') rest.sort((a, b) => NODE_TYPES.indexOf(a as never) - NODE_TYPES.indexOf(b as never))
   else rest.sort((a, b) => a.localeCompare(b))
@@ -120,13 +122,54 @@ export function screenOf(node: GNode, screens: Screen[]): string {
  * left to right by name, no topic last. Open gaps sit in their column as
  * ghost cards.
  */
-export function buildBoard(nodes: GNode[], gaps: Gap[], stories: Story[], options: { groupBy?: GroupBy; cardGroup?: CardGroup; screens?: Screen[]; scope?: Screen | null } = {}): Board {
+export function buildBoard(
+  nodes: GNode[],
+  gaps: Gap[],
+  stories: Story[],
+    /** keepEmpty: every screen given is a column, in the order given (working on a feature). */
+  options: { groupBy?: GroupBy; cardGroup?: CardGroup; screens?: Screen[]; scope?: Screen | null; features?: Feature[]; keepEmpty?: boolean } = {},
+): Board {
   const screens = options.screens ?? []
+  const features = (options.features ?? []).filter((f) => !f.error)
   const cardGroup = options.cardGroup ?? 'level'
-  const groupBy: GroupBy = options.groupBy === 'page' && screens.length ? 'page' : 'topic'
+  const groupBy: GroupBy = options.groupBy === 'page' && (screens.length || options.keepEmpty) ? 'page' : options.groupBy === 'feature' ? 'feature' : 'topic'
+  /** The names of the features across screens that touch a screen, for its sections. */
+  const touching = (id: string | undefined) => (id ? features.filter((f) => f.screens.includes(id)).map((f) => f.name) : [])
   const open = gaps.filter((g) => !g.answered_by)
   const item = (n: GNode): BoardItem => ({ kind: 'node', id: n.id, node: n, altitude: altitudeOf(n.altitude) })
   const ghost = (g: Gap): BoardItem => ({ kind: 'gap', id: `gap:${g.id}`, gap: g, altitude: altitudeOf(g.altitude) })
+
+  if (groupBy === 'feature') {
+    // A column per feature across screens, by name, then any other feature a thought names; No feature first, as General is.
+    const names = new Map<string, { name: string; path: string }>()
+    const titles = new Map(screens.map((s) => [s.id, s.title]))
+    for (const f of [...features].sort((a, b) => a.name.localeCompare(b.name))) names.set(fold(f.name), { name: f.name, path: f.screens.map((id) => titles.get(id)).filter(Boolean).join(' · ') })
+    const extra = [...new Set(nodes.map(featureOf).filter((v) => v && !names.has(fold(v))))].sort((a, b) => a.localeCompare(b))
+    for (const v of extra) if (!names.has(fold(v))) names.set(fold(v), { name: v, path: titles.get(nodes.find((n) => fold(featureOf(n)) === fold(v))?.extra?.screen as string) ?? '' })
+    const byFeature = new Map<string, GNode[]>()
+    for (const n of nodes) byFeature.set(fold(featureOf(n)), [...(byFeature.get(fold(featureOf(n))) ?? []), n])
+    const fileOf = new Map(features.map((f) => [fold(f.name), f]))
+    const column = (key: string, name: string, path: string): BoardColumn => {
+      const mine = byFeature.get(key) ?? []
+      const f = fileOf.get(key)
+      // Gaps belong to no feature; they stay with No feature. Stories go by the feature's screens.
+      const ghosts = key ? [] : open
+      const items = [...mine.map(item), ...ghosts.map(ghost)].sort(byLevel)
+      return {
+        key,
+        name,
+        path,
+        count: mine.length,
+        missing: ghosts.length,
+        items,
+        sections: sectionsOf(items, cardGroup === 'feature' ? 'level' : cardGroup),
+        screen: '',
+        stories: f ? stories.filter((st) => screens.some((s) => f.screens.includes(s.id) && storiesForScreen(s, [st]).length)) : [],
+      }
+    }
+    const columns = [column('', 'No feature', ''), ...[...names].map(([k, v]) => column(k, v.name, v.path))]
+    return { groupBy, cardGroup, columns: columns.filter((c, i) => i > 0 || c.items.length) }
+  }
 
   if (groupBy === 'topic') {
     const byId = new Map(nodes.map((n) => [n.id, n]))
@@ -143,7 +186,7 @@ export function buildBoard(nodes: GNode[], gaps: Gap[], stories: Story[], option
         count: mine.length,
         missing: ghosts.length,
         items,
-        sections: sectionsOf(items, cardGroup, scope),
+        sections: sectionsOf(items, cardGroup, scope, touching(scope?.id)),
         screen: scope?.id ?? '',
         stories: stories.filter((st) => {
           const first = byId.get(st.from[0])
@@ -182,14 +225,16 @@ export function buildBoard(nodes: GNode[], gaps: Gap[], stories: Story[], option
       count: mine.length,
       missing: ghosts.length,
       items,
-      sections: sectionsOf(items, cardGroup, byId.get(key)),
+      sections: sectionsOf(items, cardGroup, byId.get(key), touching(key)),
       screen: key,
       stories: stories.filter((st) => storyAt.get(st.id) === key),
     }
   }
-  const columns = [column('', 'General', ''), ...screenTree(screens).map(({ screen }) => column(screen.id, screen.title, pathOf(screen)))]
-  // Screens with nothing on them yet stay out of the way; General always shows.
-  return { groupBy, cardGroup, columns: columns.filter((c, i) => i === 0 || c.items.length || c.stories.length) }
+  // Working on a feature, its screens in its own order: the order a person meets them.
+  const order = options.keepEmpty ? screens : screenTree(screens).map(({ screen }) => screen)
+  const columns = [column('', 'General', ''), ...order.map((screen) => column(screen.id, screen.title, pathOf(screen)))]
+  // Screens with nothing on them yet stay out of the way; General always shows. Working on a feature, its screens all show.
+  return { groupBy, cardGroup, columns: columns.filter((c, i) => i === 0 || options.keepEmpty || c.items.length || c.stories.length) }
 }
 
 export interface OutlineSection {

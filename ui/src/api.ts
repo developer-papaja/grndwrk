@@ -1,7 +1,7 @@
 import type { SavedView, ViewSettings } from '../../src/shared/views'
 import type { Release } from '../../src/shared/releases'
 import type { ProjectOverview } from '../../src/shared/overview'
-import type { GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Readiness, Screen, Segment, ServerEvent, Shared, Story } from '../../src/shared/types'
+import type { GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Readiness, Screen, Feature, Segment, ServerEvent, Shared, Story, TailnetDevice } from '../../src/shared/types'
 
 export const OFFLINE_MESSAGE = "Can't reach grndwrk. Is `grndwrk` still running in your terminal?"
 
@@ -48,6 +48,11 @@ export const createSegment = (name: string) => request<Segment>('POST', '/api/se
 export type SegmentInput = { name?: string; type?: string; industry?: string; size_min?: number; size_max?: number; admins?: string[]; body?: string }
 export const updateSegment = (id: string, input: SegmentInput) => request<Segment>('PATCH', `/api/segments/${encodeURIComponent(id)}`, input)
 /** The team map (n_f4z880): what this project reads of it. */
+// Features across screens (n_hzef23).
+export const fetchFeatures = () => request<Feature[]>('GET', '/api/features')
+export const createFeature = (name: string, screens: string[] = []) => request<Feature>('POST', '/api/features', { name, screens })
+export const updateFeature = (id: string, input: { name?: string; purpose?: string; screens?: string[]; body?: string }) => request<Feature>('PATCH', `/api/features/${encodeURIComponent(id)}`, input)
+export const deleteFeature = (id: string) => request<void>('DELETE', `/api/features/${encodeURIComponent(id)}`)
 export const fetchShared = () => request<Shared>('GET', '/api/shared')
 /** A team principle that does not fit this project, or does again. */
 export const setSharedExcept = (id: string, on: boolean) => request<Shared>('POST', '/api/shared/except', { id, on })
@@ -58,7 +63,7 @@ export const segmentOnlyHere = (id: string, on: boolean) => request<Segment>('PO
 /** Which product of the team map this project is a platform of; empty: its own name. */
 export const saveProduct = (product: string) => request<Record<string, unknown>>('PATCH', '/api/project', { product })
 /** The person's own answer in a thread: taken back just after it was given, or changed later (keep the old one beside it, or overwrite it). */
-export type ThreadOwner = { kind: 'node'; item: GNode } | { kind: 'screen'; item: Screen } | { kind: 'persona'; item: Persona } | { kind: 'segment'; item: Segment }
+export type ThreadOwner = { kind: 'node'; item: GNode } | { kind: 'screen'; item: Screen } | { kind: 'persona'; item: Persona } | { kind: 'segment'; item: Segment } | { kind: 'feature'; item: Feature }
 export const undoEntry = (owner: string, run: string, text: string) =>
   request<ThreadOwner & { run: null }>('POST', `/api/threads/${encodeURIComponent(owner)}/${encodeURIComponent(run)}/undo`, { text })
 export const changeEntry = (owner: string, run: string, text: string, keep: boolean) =>
@@ -74,7 +79,7 @@ export const markGapAnswered = (gapId: string, nodeId: string, enough = false) =
   request<Readiness>('PATCH', `/api/gaps/${encodeURIComponent(gapId)}`, { answered_by: nodeId, ...(enough ? { enough } : {}) })
 export const setFocusLater = (id: string, later: boolean) => request<Readiness>('PATCH', `/api/focus/${encodeURIComponent(id)}`, { later })
 export const saveKickoff = (changes: Record<string, string | null>) => request<Record<string, unknown>>('PATCH', '/api/project', { kickoff: changes })
-export const saveProjectFields = (fields: { start?: 'new' | 'existing'; purpose?: string; name?: string; initials?: string; color?: string }) => request<Record<string, unknown>>('PATCH', '/api/project', fields)
+export const saveProjectFields = (fields: { start?: 'new' | 'existing'; purpose?: string; name?: string; initials?: string; color?: string; language?: string }) => request<Record<string, unknown>>('PATCH', '/api/project', fields)
 export const savePages = (pages: string[]) => request<Record<string, unknown>>('PATCH', '/api/project', { pages })
 export const createNode = (input: NodeInput) => request<GNode>('POST', '/api/nodes', input)
 export const updateNode = (id: string, input: NodeInput) =>
@@ -105,11 +110,22 @@ export interface Shot {
 export const fetchShots = () => request<Shot[]>('GET', '/api/shots').catch(() => [] as Shot[])
 /** Put a picture on a screen, taking it off any other; an empty screen only takes it off. */
 export const placeShot = (file: string, screen: string) => request<Screen[]>('POST', '/api/shots/place', { file, screen })
-export const fetchRuntime = () => request<{ app: string | null; proxied: boolean }>('GET', '/api/runtime').catch(() => ({ app: null, proxied: false }))
+export type ProofSetting = 'video' | 'pictures' | 'both' | 'none'
+export interface ProofFile { name: string; kind: 'video' | 'picture'; step: number | null; at: number; size: number }
+export const fetchRuntime = () => request<{ app: string | null; proxied: boolean; proof?: ProofSetting | null }>('GET', '/api/runtime').catch(() => ({ app: null, proxied: false, proof: null }))
+// What the agent recorded of its own test runs, on this Mac only (n_1mp8q0).
+export const fetchProof = (id: string) => request<ProofFile[]>('GET', `/api/proof/${encodeURIComponent(id)}`).catch(() => [] as ProofFile[])
+export const saveProofSetting = (proof: ProofSetting) => request<{ proof: ProofSetting }>('PATCH', '/api/local', { proof })
 export const fetchPairRequests = () => request<PairRequest[]>('GET', '/api/pair').catch(() => [] as PairRequest[])
 export const answerPairRequest = (id: string, allow: boolean) => request<{ ok: true }>('POST', `/api/pair/${encodeURIComponent(id)}`, { allow })
 export interface AllowedSite { origin: string; kept: boolean }
-export const fetchSites = () => request<{ asking: string[]; allowed: AllowedSite[] }>('GET', '/api/sites').catch(() => ({ asking: [] as string[], allowed: [] as AllowedSite[] }))
+/** Devices on the tailnet (--tailscale): whether it runs, which ask, which are allowed. */
+export interface TailnetDevices { on: boolean; asking: TailnetDevice[]; allowed: TailnetDevice[] }
+const NO_DEVICES: TailnetDevices = { on: false, asking: [], allowed: [] }
+export const fetchSites = () =>
+  request<{ asking: string[]; allowed: AllowedSite[]; devices?: TailnetDevices }>('GET', '/api/sites').catch(() => ({ asking: [] as string[], allowed: [] as AllowedSite[], devices: NO_DEVICES }))
+export const answerDevice = (ip: string, allow: boolean) => request<{ devices: TailnetDevices }>('POST', '/api/sites', { device: ip, allow })
+export const removeDevice = (ip: string) => request<{ devices: TailnetDevices }>('POST', '/api/sites', { device: ip, remove: true })
 export const answerSiteRequest = (origin: string, allow: boolean) => request<{ allowed: AllowedSite[] }>('POST', '/api/sites', { origin, allow })
 export const removeSite = (origin: string) => request<{ allowed: AllowedSite[] }>('POST', '/api/sites', { origin, remove: true })
 export const markTested = (id: string, works: boolean, note: string) =>

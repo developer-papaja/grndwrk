@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hash, init, packageVersion } from '../src/init.js'
-import { isNewer, latestVersion, npmNotice, outdatedRules, rulesNotice, updateCheckOff } from '../src/updates.js'
+import { changedRulesDetail, isNewer, latestVersion, npmNotice, outdatedRules, rulesNotice, updateCheckOff } from '../src/updates.js'
 
 let root: string
 beforeEach(async () => {
@@ -32,7 +32,7 @@ describe('rules older than this grndwrk', () => {
     const m = JSON.parse(await readFile(manifest(), 'utf8'))
     await writeFile(manifest(), JSON.stringify({ ...m, '.grndwrk/CLAUDE.md': hash(old), grndwrk: '0.4.1' }))
     const out = await outdatedRules(root)
-    expect(out).toEqual({ files: ['.grndwrk/CLAUDE.md'], installedBy: '0.4.1' })
+    expect(out).toEqual({ files: ['.grndwrk/CLAUDE.md'], installedBy: '0.4.1', changed: [] })
     expect(rulesNotice(out, '0.4.3')).toMatch(/older than this grndwrk \(0\.4\.3, installed by grndwrk 0\.4\.1\): 1 file\. Run grndwrk init/)
   })
 
@@ -40,7 +40,26 @@ describe('rules older than this grndwrk', () => {
     await init(root)
     await writeFile(join(root, '.grndwrk', 'CLAUDE.md'), 'My own rules.\n')
     await unlink(join(root, '.claude', 'commands', 'readiness.md'))
-    expect((await outdatedRules(root)).files).toEqual([])
+    expect(await outdatedRules(root)).toMatchObject({ files: [], changed: [] })
+  })
+
+  it('keeps a file the person changed, and says when grndwrk has a newer one than it first installed (n_8xlz1f)', async () => {
+    await init(root)
+    // Installed by an older grndwrk, then changed by the person.
+    const m = JSON.parse(await readFile(manifest(), 'utf8'))
+    await writeFile(manifest(), JSON.stringify({ ...m, 'readiness.md': hash('Older readiness.\n') }))
+    await writeFile(join(root, '.claude', 'commands', 'readiness.md'), 'My own readiness.\n')
+    const out = await outdatedRules(root)
+    expect(out.files).toEqual([])
+    expect(out.changed.map((c) => c.file)).toEqual(['.claude/commands/readiness.md'])
+    expect(out.changed[0].source).toMatch(/commands[\\/]readiness\.md$/)
+    expect(rulesNotice(out)).toMatch(/You changed a file of grndwrk's, and this grndwrk has a newer one: \.claude\/commands\/readiness\.md\. Yours is kept\./)
+    expect(changedRulesDetail(out.changed)).toContain("grndwrk's: ")
+    // Changed, but grndwrk ships what it first installed: nothing to say.
+    await init(root)
+    await writeFile(join(root, '.claude', 'commands', 'readiness.md'), 'Mine again.\n')
+    const m2 = JSON.parse(await readFile(manifest(), 'utf8'))
+    expect(m2['readiness.md']).not.toBe(hash('Mine again.\n'))
   })
 
   it('lists a command new in this grndwrk', async () => {

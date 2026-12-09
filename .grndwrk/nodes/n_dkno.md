@@ -5,6 +5,7 @@ title: I think the sidebar when having something open should display the full ti
 topic: panels and list
 topic_by: claude
 page: Feedback
+screen: p_dmnht1
 altitude: 2
 links: [n_low0]
 status: settled

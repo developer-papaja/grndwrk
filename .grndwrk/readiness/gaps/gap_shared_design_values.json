@@ -1,0 +1,16 @@
+{
+  "id": "gap_shared_design_values",
+  "area": "design foundation",
+  "title": "One set of design values for the Comment button and the phone packages",
+  "why": "The web button, iOS and Android each copy the accent and pick their own text sizes, so a change of look is made three times by hand and drifts.",
+  "near": ["n_ph5kq2", "n_78thgf", "n_bz8p"],
+  "severity": "nice",
+  "page": "Feedback",
+  "topic": "look and feel",
+  "altitude": 2,
+  "suggestions": [
+    { "title": "Named values in each package with the map's names and values where they overlap, kept in step by a line in clients/TESTING.md", "why": "Small change, no build step; the rule keeps them the same" },
+    { "title": "One tokens file in the repository that a script writes into CSS, Swift and Kotlin", "why": "One source, but a build step for three platforms" },
+    { "title": "Enough for now: the button and the packages keep their own values", "why": "Nothing to add; CLAUDE.md already says the button keeps its own sizes" }
+  ]
+}

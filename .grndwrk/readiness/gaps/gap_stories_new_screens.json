@@ -1,0 +1,16 @@
+{
+  "id": "gap_stories_new_screens",
+  "area": "core flows",
+  "title": "Stories for the newest screens",
+  "why": "Documents, Features, Feature, Sign in to the map and All projects are built with no story, so Status cannot say whether they are done and an agent has no criteria to check them against.",
+  "near": ["n_hzef23", "n_htewko"],
+  "severity": "nice",
+  "page": "Product",
+  "topic": "stories",
+  "altitude": 2,
+  "suggestions": [
+    { "title": "Three stories: read what steers the agent (Documents), see features across screens (Features), and open the map from the store's page (Sign in, All projects)", "why": "One story per thing a person does there, ticked against the code at once" },
+    { "title": "One story per screen", "why": "Simple to check, but Feature and Features say the same thing twice" },
+    { "title": "Enough for now: these screens need no story", "why": "Status keeps counting them as parts without stories" }
+  ]
+}

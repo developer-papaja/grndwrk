@@ -11,7 +11,7 @@ Judge whether this project's grndwrk map holds enough to start building, and wri
 
 **Every question goes in the map.** A question for the person is always a `claude-asks` entry in the thread of the thought, screen or persona it is about (or a new `type: question` thought when none fits), never only in your reply: the person answers in the map, and a question that is only in the chat is lost. If you ask something in the chat, write it to the thread too before the reply ends. End your reply with every question you put in the map this time, under "Waiting for you in the map:", one line each: what it is about with its id (`p_k2m4ab`), then the question in a few words; never leave one only in the middle of a long reply. The map shows them as New at the top of its Inbox. When the person answers in the chat, write the answer as a `you` entry whose first line quotes the question (`> Which screen is this about?`), so it closes there. Never write questions as checkboxes or a list in a card's notes: the map does not show them as questions. A plain `claude` entry closes every open question before it, so write one after open questions only when they are really settled; to add context while they are open, put it in the question or in another `claude-asks`. `/questions` gathers what a chat left out.
 
-**Threads.** A thread is the `## Thread` section at the end of a card's or screen's file, plus the files in `.grndwrk/threads/<its id>/`, one entry each, read in file-name order. Wherever this command adds an entry to a thread, write it as a new file there instead of into the card or screen: `.grndwrk/threads/<id>/<Unix time in milliseconds>-<two random lowercase letters or digits>.md` (the time now, read from the clock with `date +%s000`, never guessed: entries are read in file-name order, so an entry named later than it was written stays below the answers to it, and a question there never closes), holding
+**Threads.** A thread is the `## Thread` section at the end of a card's or screen's file, plus the files in `.grndwrk/threads/<its id>/`, one entry each, read in file-name order. Wherever this command adds an entry to a thread, write it as a new file there instead of into the card or screen: `.grndwrk/threads/<id>/<Unix time in milliseconds>-<two random lowercase letters or digits>.md` (such as `1796379490060-e6.md`: mind the dash; `npx grndwrk check` names an entry the map cannot read) (the time now, read from the clock with `date +%s000`, never guessed: entries are read in file-name order, so an entry named later than it was written stays below the answers to it, and a question there never closes), holding
 
 ```md
 ---
@@ -21,7 +21,7 @@ date: 2026-10-14
 The question, and an Options: list when there is one.
 ```
 
-`who` is `claude-asks` for a question, `you` for an answer the person gave in the chat, and `claude` for anything else. Leave the card's or screen's own file untouched when all you add is an entry: two people adding to the same thread then never collide in git. A card or screen you create in this run may hold its first entries in its own file.
+`who` is `claude-asks` for a question, `you` for an answer the person gave in the chat, and `claude` for anything else. Leave the card's or screen's own file untouched when all you add is an entry: two people adding to the same thread then never collide in git. The one exception is a thought's `summary:` line: when you add to a thought's thread, update that one line, as the map's rules say (a clash in git on one line is rare and small). A card or screen you create in this run may hold its first entries in its own file.
 
 **Changed answers.** An entry with `replaces: <run>` is the person's newer answer, and the entry it names no longer counts. An answer with `after_claude: true` that no later `who: claude` entry names in `takes_up:` was changed after you acted on it: take it up again, then add a `who: claude` entry with `takes_up: <its run>` saying what you changed.
 
@@ -51,6 +51,14 @@ Gaps are one file each, `readiness/gaps/<gap id>.json`, holding that one gap's o
 - Write gaps for it into `gaps.json` with `"screen": "<id>"`, keeping every other gap as it is. Close its own gaps that are answered.
 - Do not rewrite `report.md`, `foundations.json` or `focus.json`; add one line under a `## Parts` heading in `report.md` for this screen instead (replace that screen's line if it is there).
 - Report back on that part only.
+
+`$ARGUMENTS` may instead name one feature: an id from `.grndwrk/features/` (like `f_k2m4ab`) or its name. A feature is something a person does with the product across the screens it touches (`screens:` in its file, in the order a person meets them). Judge what is left before that small part can be built, which in an existing project is mostly what readiness is:
+- Read the feature's file and thread, every screen in its `screens:`, the thoughts whose `feature:` names it (case aside), the thoughts on its screens without a `feature:` (a thought naming another feature belongs to that one, not this), the stories of its screens, and the gaps with `"screen"` on one of them.
+- Judge: is it clear where it lives (which screens, and what each does for it), what it should do and what is out of it, which questions are still open, and whether a story with acceptance criteria covers it.
+- Write `verdict:` (`ready to build`, `ready to prototype` or `not ready`) and `checked:` (today, from `date +%F`, even when the verdict is the same) into the feature's frontmatter, changing only those two lines.
+- Then add one entry to its thread, a file in `.grndwrk/threads/<feature id>/` as above: the verdict, and what is left as a short numbered list, the most important first. Make it `who: claude-asks`, ending in the question "Which of these should be settled before it is built?" with the items as its Options: a plain `claude` entry would close every question still open in the thread. A feature has no `summary:` line; leave the file's other lines alone. Ask what only the person can answer as further `claude-asks` entries after it, each with Options when there are natural choices, and never ask again what is already open there.
+- A gap you find that sits on one screen goes into `gaps/` with `"screen"` as above. Never rewrite `report.md`, `foundations.json` or `focus.json` for a feature, and never change its name, purpose or screens.
+- Report back on that feature only.
 
 Without an argument, judge the whole project as below.
 
@@ -225,3 +233,5 @@ Write only those five files inside `.grndwrk/readiness/`, and drafts inside `.gr
 ## Report back
 
 End with what closed since the last check, then the verdict in one sentence, then the smallest set of things to add as a short list. Then the foundations in one line ("5 of 8 in place: no design philosophy, CLAUDE.md thin on structure, tokens partly") and which drafts you wrote. Then the focus list, the most important first, in one line each ("Focus on this next: 1. your design system is not complete, 2. nothing is tested"). Then say that Status shows the focus list at the top and each foundation with a suggestion to copy for your agent.
+
+**Language.** Write everything in the language `language:` in `.grndwrk/project.md` names, and your reply too; without it, in the language the person writes to you in. `ASD-STE100` is Simplified Technical English: follow the Language section of `.grndwrk/CLAUDE.md`. Never translate what someone else wrote, ids, field names or code.

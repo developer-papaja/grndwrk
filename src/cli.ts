@@ -49,6 +49,10 @@ Options for start:
   --lan        let phones on the same Wi-Fi send comments (GrndwrkFeedback
                finds this Mac by itself). They can only add comments.
   --lan-port <n>  port for that (default: the map's port plus two)
+  --tailscale  with --app: open the product with the Comment button from your
+               other devices on Tailscale, such as a phone away from the
+               office. Each device is allowed once in the map. The map itself
+               stays on this Mac.
 `
 
 async function main() {
@@ -60,6 +64,7 @@ async function main() {
       app: { type: 'string' },
       'app-port': { type: 'string' },
       lan: { type: 'boolean', default: false },
+      tailscale: { type: 'boolean', default: false },
       'lan-port': { type: 'string' },
       open: { type: 'boolean', default: true },
       dev: { type: 'boolean', default: false },
@@ -123,10 +128,24 @@ async function main() {
     const findings = await checkMap(join(root, GW_DIR))
     console.log(formatFindings(findings))
     // Said to the agent that runs this, so it can tell the person; never a reason to fail.
-    const { outdatedRules, rulesNotice, knownLatest, npmNotice } = await import('./updates.js')
-    const notes = [rulesNotice(await outdatedRules(root)), npmNotice(await knownLatest())].filter(Boolean)
+    const { outdatedRules, rulesNotice, changedRulesDetail, knownLatest, npmNotice } = await import('./updates.js')
+    const rules = await outdatedRules(root)
+    const notes = [rulesNotice(rules), npmNotice(await knownLatest())].filter(Boolean)
     if (notes.length) console.log(`\n${notes.map((n) => `Update: ${n}`).join('\n')}\nTell the person; run grndwrk init only if they say so.`)
+    const detail = changedRulesDetail(rules.changed)
+    if (detail) console.log(detail)
     return void process.exit(findings.length ? 1 : 0)
+  }
+
+  // The caption your agent puts over the page while it records a step of its own test (n_1mp8q0).
+  if (command === 'proof') {
+    if (positionals[1] !== 'caption') {
+      console.error('Usage: grndwrk proof caption   (prints the script that captions a recorded step)')
+      process.exit(1)
+    }
+    const { readFile } = await import('node:fs/promises')
+    process.stdout.write(await readFile(join(PACKAGE_ROOT, 'templates', 'proof-caption.js'), 'utf8'))
+    return
   }
 
   if (command === 'why') {
@@ -213,7 +232,7 @@ async function main() {
     }
     const appPort = values['app-port'] ? Number(values['app-port']) : undefined
     const lanPort = values['lan-port'] ? Number(values['lan-port']) : undefined
-    const { url, appUrl, lanUrls, lanCode, relayUrl } = await startServer({ gwDir: join(root, GW_DIR), port, dev: values.dev, app, appPort, lan: values.lan, lanPort })
+    const { url, appUrl, lanUrls, lanCode, relayUrl, tailnetUrls, tailnetProblem } = await startServer({ gwDir: join(root, GW_DIR), port, dev: values.dev, app, appPort, lan: values.lan, lanPort, tailscale: values.tailscale })
     const actual = Number(new URL(url).port)
     console.log(`grndwrk is running at ${url}\nWatching ${gwDir}`)
     // --port moves the project for good; a new project keeps the port it got.
@@ -237,13 +256,20 @@ async function main() {
       console.log(`    <script src="${url}/__grndwrk/feedback.js" defer></script>`)
       console.log(`  In Laravel: @env('local') <script src="${url}/__grndwrk/feedback.js" defer></script> @endenv`)
     }
+    if (tailnetUrls) {
+      console.log(`Your product with the Comment button on your other devices on Tailscale: ${tailnetUrls.join(', ')}`)
+      console.log('  Each device is allowed once in the map the first time it opens it. The map itself stays on this Mac.')
+      console.log(`  Pages that load scripts or styles straight from ${app!.hostname} on another port (a Vite dev server) miss them there; build them first.`)
+    }
+    if (tailnetProblem) console.log(tailnetProblem)
     if (lanUrls) {
       console.log(`Phones on this network can send comments: ${lanUrls.join(', ') || 'no network found'}`)
       console.log(`  Pairing code: ${lanCode}. Enter it once on a phone, or allow the phone in the map. Delete .grndwrk/lan-code for a new code, .grndwrk/lan-devices.json to unpair every phone.`)
+      console.log('  A phone that does not find this Mac by itself (some Wi-Fi networks hide devices from each other): long press the grndwrk button, Connect with the Mac\'s address, and type the address above.')
       console.log('  Only comments can be sent from there. The map stays on this Mac.')
     }
     if (relayUrl) console.log(`Colleagues' phones send comments through the relay at ${relayUrl}. Invite them in the map: the globe at the bottom of the rail.`)
-    const behind = updates.rulesNotice(await updates.outdatedRules(root).catch(() => ({ files: [], installedBy: null })))
+    const behind = updates.rulesNotice(await updates.outdatedRules(root).catch(() => ({ files: [], installedBy: null, changed: [] })))
     if (behind) console.log(behind)
     console.log('Press Ctrl+C to stop.')
     void latest.then((v) => {

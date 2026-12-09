@@ -15,11 +15,13 @@
       console.warn(`grndwrk comments through the team's ${window.__grndwrkRelayConfig ? 'relay' : 'store'} only run on ${remote.site}. Remove this script from the page.`)
       return
     }
-  } else if (!/^(localhost|127\.0\.0\.1|\[::1\])$|\.(test|localhost)$/.test(location.hostname)) {
+  } else if (!/^(localhost|127\.0\.0\.1|\[::1\])$|\.(test|localhost|ts\.net)$|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(location.hostname)) {
     // A tool for your own machine: localhost, or a local development name like
-    // shop.test (Herd, Valet) or shop.localhost. On any other address it does
-    // nothing and says why, so it never reaches the people using the product.
-    console.warn('grndwrk comments only run on this machine (localhost, *.test, *.localhost). Remove this script from the page.')
+    // shop.test (Herd, Valet) or shop.localhost, or this Mac on the person's
+    // Tailscale network (grndwrk --tailscale: a 100.64.0.0/10 address or a
+    // *.ts.net name). On any other address it does nothing and says why, so it
+    // never reaches the people using the product.
+    console.warn('grndwrk comments only run on this machine (localhost, *.test, *.localhost) or over Tailscale. Remove this script from the page.')
     return
   }
   // Comments go back to the grndwrk the script came from: the proxy, or the
@@ -120,6 +122,18 @@
       button.mac svg { width: 14px; height: 14px; }
       .mark { position: fixed; pointer-events: none; border: 2px solid #14ae5c; background: rgba(20,174,92,.08); border-radius: 4px; display: none; }
       .tcard textarea { margin-top: 8px; }
+      .t-dots { display: flex; gap: 4px; flex-wrap: wrap; margin: 6px 0 8px; }
+      .t-dots button { width: 22px; height: 22px; border-radius: 11px; border: 0; font: 600 10.5px/1 inherit; cursor: pointer; background: rgba(255,255,255,.08); color: rgba(232,230,227,.7); }
+      .t-dots button.on { outline: 2px solid #0d99ff; outline-offset: 1px; }
+      .t-dots button.ok { background: rgba(20,174,92,.25); color: #6ee7a8; }
+      .t-dots button.bad { background: rgba(244,63,94,.25); color: #fda4af; }
+      .t-dots button.end { width: auto; padding: 0 8px; }
+      .t-step { white-space: pre-wrap; font-size: 13px; line-height: 1.45; }
+      .t-place { margin-top: 6px; }
+      .t-step .chk-note { display: flex; gap: 4px; align-items: center; margin-top: 4px; font-size: 11px; }
+      .t-step .chk-icon { display: inline-grid; }
+      .t-step .chk-icon svg { width: 14px; height: 14px; }
+      .t-place.lost { color: #fbbf24; }
       .steps { list-style: none; margin: 4px 0 0; padding: 0; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; overflow: hidden; }
       .steps li { display: flex; gap: 8px; align-items: flex-start; padding: 7px 8px; font-size: 12.5px; }
       .steps li + li { border-top: 1px solid rgba(255,255,255,.06); }
@@ -222,7 +236,7 @@
     <div class="mark"></div>
     <div class="panel">
       <div class="head"><h3>Ready to test</h3><button class="x panel-close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6l12 12" /></svg></button></div>
-      <div class="muted">Fixes your agent built for comments made on this site. Test one: it opens its page and shows the steps.</div>
+      <div class="muted">Everything your agent built that waits for you to test. Test one: it takes you through the steps, one at a time.</div>
       <div class="items"></div>
     </div>
     <div class="tcard" role="dialog" aria-label="Test a fix">
@@ -230,7 +244,16 @@
       <div class="head"><h3 class="t-title"></h3><button class="x t-close" title="Close, test later"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6l12 12" /></svg></button></div>
       <div class="label">You wrote</div><div class="text quote t-said"></div>
       <div class="label">What changed</div><div class="text t-fix"></div>
-      <div class="t-test-wrap"><div class="label">To test <span class="t-count"></span></div><div class="text t-test"></div><ol class="steps t-steps"></ol></div>
+      <div class="t-test-wrap"><div class="label">To test <span class="t-count"></span></div><div class="text t-test"></div><ol class="steps t-steps"></ol>
+        <div class="t-one" style="display:none">
+          <div class="t-dots"></div>
+          <div class="t-step"></div>
+          <div class="t-place muted"></div>
+          <textarea class="t-step-note" style="display:none" placeholder="What is wrong in this step?"></textarea>
+          <div class="row t-step-row"><button class="b t-skip" title="Leave this step unmarked">Skip</button><span class="grow"></span><button class="b no t-sno">No</button><button class="b ok t-sok">Works</button></div>
+        </div>
+        <div class="t-end text" style="display:none"></div>
+      </div>
       <div class="t-reject" style="display:none"><textarea class="t-note" placeholder="What is still wrong?"></textarea></div>
       <div class="row">
         <button class="b mac t-show" title="Show this comment in grndwrk's map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25" /></svg>Map</button>
@@ -591,6 +614,8 @@
     pill.classList.toggle('on', on)
     barGo.classList.toggle('on', on)
     hint.style.display = on ? 'block' : 'none'
+    // A phone has no Esc and no clicks: say it the way it is used there.
+    if (on) hint.textContent = TOUCH ? 'Tap what you want to comment on. Tap Comment again to stop.' : 'Click what you want to comment on. Esc to stop.'
     document.documentElement.style.cursor = on ? 'crosshair' : ''
     if (!on) {
       box.style.display = 'none'
@@ -936,6 +961,8 @@
   }
 
   const ours = (e) => e.composedPath().includes(host)
+  /** A phone or tablet: a finger, no mouse to hover with. */
+  const TOUCH = matchMedia('(hover: none) and (pointer: coarse)').matches
   const OFF = ':disabled, [aria-disabled="true"]'
   /** What is under the pointer. A disabled control often takes no pointer events
    *  (`disabled:pointer-events-none`), so the event lands on what holds it: look inside that for one. */
@@ -952,17 +979,35 @@
   }
   // While picking, the page underneath gets no clicks: the click picks. A disabled control
   // gets no click, mousedown or mouseup at all, only pointer events, so there pointerup picks.
+  // So does a finger: iOS Safari sends no click for a tap on plain text (nothing it counts as
+  // clickable), so a tap there picked nothing and the comment card never opened. A finger that
+  // moved scrolled the page instead, and picks nothing.
   let pickedUp = 0
+  let downAt = null
   for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
     window.addEventListener(
       type,
       (e) => {
         if (type === 'click' && !ours(e) && Date.now() - pickedUp < 600) return (e.preventDefault(), e.stopImmediatePropagation())
         if (!picking || ours(e)) return
-        e.preventDefault()
-        e.stopImmediatePropagation()
+        const finger = e.pointerType === 'touch' || e.pointerType === 'pen'
+        if (type === 'pointerdown') downAt = { x: e.clientX, y: e.clientY }
+        // A finger's pointerdown is left alone, so the page can still scroll under it.
+        if (!(finger && type === 'pointerdown')) {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+        }
         if (type === 'click') openCard(meaningful(hit(e)))
-        else if (type === 'pointerup' && e.target instanceof Element && e.target.closest(':disabled')) {
+        else if (type === 'pointerup' && finger) {
+          const still = downAt && Math.abs(e.clientX - downAt.x) < 10 && Math.abs(e.clientY - downAt.y) < 10
+          downAt = null
+          if (!still) return
+          pickedUp = Date.now()
+          // What is under the finger, as it was lifted: show it, as the pointer does on hover.
+          const el = meaningful(hit(e))
+          place(el)
+          openCard(el)
+        } else if (type === 'pointerup' && e.target instanceof Element && e.target.closest(':disabled')) {
           pickedUp = Date.now()
           openCard(meaningful(hit(e)))
         }
@@ -1134,7 +1179,7 @@
       const b = document.createElement('b')
       b.textContent = t.title
       const where = document.createElement('span')
-      where.textContent = t.path
+      where.textContent = t.path || 'Starts where you are'
       words.append(b, where)
       const go = document.createElement('button')
       go.className = 'b send'
@@ -1165,6 +1210,8 @@
     try { sessionStorage.setItem(TESTING, t.id) } catch {}
     // On its own page: go there first; the card opens again when it has loaded.
     // Only ever a page on this site: anything else is not followed.
+    // Nothing says where it starts: here, on the page the person is on.
+    if (!t.path) return showTest(t)
     let to = null
     try { to = new URL(t.path, location.origin) } catch {}
     if (!to || to.origin !== location.origin || !/^\/(?![/\\])/.test(t.path)) return flash('That fix points outside this site')
@@ -1180,26 +1227,182 @@
     $('.t-fix').textContent = t.fix || 'Your agent did not say.'
     $('.t-test').textContent = t.test
     $('.t-test-wrap').style.display = t.test ? 'block' : 'none'
-    // The steps as a checklist, each marked works or not; the plain text only for a grndwrk that sends no steps.
-    marks = {}
     const steps = Array.isArray(t.steps) ? t.steps.filter((s) => typeof s === 'string') : []
     // How far the agent checked each step itself: a test that ran, a look, or out of date.
     checks = Array.isArray(t.checks) ? t.checks : []
     $('.t-test').style.display = steps.length ? 'none' : 'block'
-    drawSteps(steps)
     rejecting(false)
     note.value = ''
     tcard.style.display = 'block'
     marked = null
+    if (steps.length) return guide(t, steps)
+    // A grndwrk that sends no steps: the plain text, and Approve or Reject at once.
+    $('.t-one').style.display = $('.t-end').style.display = 'none'
+    $('.t-steps').style.display = 'none'
+    $('.t-reject').parentElement.querySelector('.row:last-child').style.display = ''
     try { marked = t.selector ? document.querySelector(t.selector) : null } catch {}
+    sideAndMark()
+  }
+  /** The card on the side away from what it marks, so it never covers it. */
+  function sideAndMark() {
     if (marked) marked.scrollIntoView({ block: 'center', behavior: 'instant' })
-    // On the side away from what it marks, so the card never covers it.
     const r = marked?.getBoundingClientRect()
     const left = r && r.left + r.width / 2 > window.innerWidth / 2
     Object.assign(tcard.style, left ? { left: '16px', right: 'auto', top: '16px' } : { left: 'auto', right: '16px', top: '16px' })
     placeMark()
   }
-  let marks = {}
+
+  // One step at a time (n_exhy0w): the card goes to the step's page, marks what to
+  // look at, and asks Works, No (with a note) or Skip. The run is kept in this
+  // browser per test and round, so a page change, a reload or closing the card
+  // and testing again later carries on where it stopped.
+  let run = null
+  const RUN = (t) => `grndwrk.run:${t.id}:${t.round || ''}`
+  function saveRun() {
+    if (!current || !run) return
+    try { localStorage.setItem(RUN(current), JSON.stringify(run)) } catch {}
+  }
+  function guide(t, steps) {
+    run = null
+    try { run = JSON.parse(localStorage.getItem(RUN(t)) || 'null') } catch {}
+    if (!run || typeof run !== 'object' || !Array.isArray(run.marks)) run = { at: 0, marks: [], notes: [] }
+    // Carry on at the first step not marked yet, unless the run stopped on another one.
+    if (typeof run.at !== 'number' || run.at < 0 || run.at > steps.length) run.at = Math.max(0, run.marks.findIndex((m, i) => !m && i < steps.length))
+    $('.t-steps').style.display = 'none'
+    $('.t-one').style.display = 'block'
+    showStep(t, steps)
+  }
+  function placeOf(t, i) {
+    const p = Array.isArray(t.places) ? t.places[i] : null
+    return p && typeof p === 'object' ? p : null
+  }
+  function showStep(t, steps) {
+    const i = run.at
+    const end = i >= steps.length
+    const lastRow = tcard.querySelector(':scope > .row')
+    $('.t-count').textContent = `${run.marks.filter((m) => m === 'ok').length} of ${steps.length} work`
+    // The dots: each step, marked as it went, and the end.
+    const dots = $('.t-dots')
+    dots.replaceChildren(...steps.map((_, j) => {
+      const d = document.createElement('button')
+      d.type = 'button'
+      d.textContent = run.marks[j] === 'ok' ? '✓' : run.marks[j] === 'bad' ? '✕' : String(j + 1)
+      d.className = `${run.marks[j] || ''}${j === i ? ' on' : ''}`
+      d.title = `Step ${j + 1}`
+      d.addEventListener('click', () => go(t, steps, j))
+      return d
+    }), (() => {
+      const d = document.createElement('button')
+      d.type = 'button'
+      d.className = `end${end ? ' on' : ''}`
+      d.textContent = 'End'
+      d.addEventListener('click', () => go(t, steps, steps.length))
+      return d
+    })())
+    $('.t-step').style.display = $('.t-place').style.display = $('.t-step-row').style.display = end ? 'none' : ''
+    $('.t-end').style.display = end ? 'block' : 'none'
+    lastRow.style.display = end ? '' : 'none'
+    $('.t-step-note').style.display = 'none'
+    marked = null
+    if (end) {
+      const bad = run.marks.filter((m) => m === 'bad').length
+      const ok = run.marks.filter((m) => m === 'ok').length
+      const left = steps.length - bad - ok
+      $('.t-end').textContent = [bad ? `${bad} of ${steps.length} do not work.` : ok === steps.length ? `All ${steps.length} work.` : `${ok} of ${steps.length} work.`, left ? `Not tried: ${left}.` : ''].filter(Boolean).join(' ')
+      // Any No: sending it back comes first, with the notes already written.
+      note.value = steps.map((s, j) => (run.marks[j] === 'bad' ? `Step ${j + 1} (${s.length > 60 ? s.slice(0, 57) + '...' : s}): ${run.notes[j] || 'does not work'}` : '')).filter(Boolean).join('\n')
+      const works = steps.map((_, j) => j + 1).filter((j) => run.marks[j - 1] === 'ok')
+      if (bad && works.length) note.value += `\nSteps that work: ${works.join(', ')}.`
+      rejecting(bad > 0)
+      mark.style.display = 'none'
+      return
+    }
+    rejecting(false)
+    $('.t-step').textContent = `${i + 1}. ${steps[i]}`
+    const c = checks[i]
+    if (c && typeof c === 'object' && Object.hasOwn(CHECKED, c.kind)) {
+      // How far the agent checked this step itself, with the map's icon for it.
+      const said = Object.assign(document.createElement('div'), { className: `muted chk-note ${c.kind}` })
+      const icon = Object.assign(document.createElement('span'), { className: `chk-icon ${c.kind}` })
+      icon.append(checkIcon(c.kind))
+      said.append(icon, ` ${typeof c.note === 'string' && c.note ? `${CHECKED[c.kind]}: ${c.note}` : CHECKED[c.kind]}`)
+      $('.t-step').append(said)
+    }
+    const p = placeOf(t, i) || (i === 0 && t.selector ? { kind: 'here', selector: t.selector } : null)
+    const where = $('.t-place')
+    where.classList.remove('lost')
+    where.textContent = ''
+    if (p && p.kind === 'terminal') where.textContent = 'Do this in the terminal.'
+    else if (p && p.kind === 'map') where.textContent = 'Do this in grndwrk\'s map.'
+    else if (p && p.kind === 'screen') where.textContent = `In the app: ${p.screen}.`
+    else if (p && p.kind === 'web' && typeof p.path === 'string' && location.pathname !== p.path) {
+      // Another page of this site: go there; the card carries on when it has loaded.
+      if (!/^\/(?![/\\])[^\s?#]*$/.test(p.path)) where.textContent = 'This step names a page outside this site; it is not followed.'
+      else {
+        saveRun()
+        try { sessionStorage.setItem(TESTING, t.id) } catch {}
+        return location.assign(p.path)
+      }
+    }
+    if (p && (p.text || p.id || p.selector)) findAndMark(p, where)
+    else sideAndMark()
+    saveRun()
+  }
+  function go(t, steps, j) {
+    run.at = Math.max(0, Math.min(steps.length, j))
+    showStep(t, steps)
+  }
+  /** The element a step names: by id or test id, or by its visible words; tried for three seconds while the page draws. */
+  function findAndMark(p, where) {
+    const started = Date.now()
+    const look = () => {
+      let el = null
+      try {
+        if (p.selector) el = document.querySelector(p.selector)
+        else if (p.id) el = document.getElementById(p.id) || document.querySelector(`[data-testid="${CSS.escape(p.id)}"]`)
+        else if (p.text) {
+          const want = p.text.trim().toLowerCase()
+          const all = [...document.querySelectorAll('button, a, label, h1, h2, h3, h4, [role], input[type=submit], summary, th, li, p, span, td')]
+            .filter((e) => !e.closest('grndwrk-feedback') && e.getClientRects().length)
+          const name = (e) => (e.getAttribute('aria-label') || e.value || e.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase()
+          const exact = all.filter((e) => name(e) === want)
+          const some = exact.length ? exact : all.filter((e) => name(e).includes(want))
+          el = some.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height)[0] || null
+        }
+      } catch {}
+      if (el) {
+        marked = el
+        where.textContent = p.text ? `"${p.text}" is marked.` : 'Marked on the page.'
+        return sideAndMark()
+      }
+      if (Date.now() - started < 3000) return setTimeout(look, 250)
+      where.classList.add('lost')
+      where.textContent = p.text ? `Could not find "${p.text}" here. Look for it yourself.` : 'Could not find it here. Look for it yourself.'
+      sideAndMark()
+    }
+    look()
+  }
+  function markStep(how) {
+    if (!current || !run) return
+    const steps = current.steps
+    const i = run.at
+    if (how === 'bad' && $('.t-step-note').style.display === 'none') {
+      // No: say what is wrong first, then No again moves on.
+      $('.t-step-note').style.display = 'block'
+      $('.t-step-note').value = run.notes[i] || ''
+      $('.t-sno').textContent = 'Next'
+      return $('.t-step-note').focus()
+    }
+    if (how === 'bad') run.notes[i] = $('.t-step-note').value.trim()
+    run.marks[i] = how === 'skip' ? undefined : how
+    $('.t-sno').textContent = 'No'
+    run.at = i + 1
+    showStep(current, steps)
+  }
+  $('.t-sok').addEventListener('click', () => markStep('ok'))
+  $('.t-sno').addEventListener('click', () => markStep('bad'))
+  $('.t-skip').addEventListener('click', () => markStep('skip'))
+  $('.t-step-note').addEventListener('keydown', (e) => e.stopPropagation())
   let checks = []
   const CHECKED = { automated: 'Tested automatically', agent: 'Checked by your agent', outdated: 'Looks out of date' }
   // The map's icons: a beaker for a test that ran, sparkles for the agent's own look, a clock for out of date.
@@ -1222,73 +1425,15 @@
     svg.append(path)
     return svg
   }
-  function drawSteps(steps) {
-    const list = $('.t-steps')
-    list.replaceChildren()
-    list.style.display = steps.length ? 'block' : 'none'
-    $('.t-count').textContent = steps.length ? `${steps.filter((_, i) => marks[i] === 'ok').length} of ${steps.length} work` : ''
-    steps.forEach((step, i) => {
-      const li = document.createElement('li')
-      li.className = marks[i] || ''
-      const n = document.createElement('span')
-      n.className = 'n'
-      n.textContent = marks[i] === 'ok' ? '✓' : marks[i] === 'bad' ? '✕' : String(i + 1)
-      const s = document.createElement('span')
-      s.className = 's'
-      s.textContent = step
-      // How far the agent checked this step itself: an icon in a column of its own, so they line up; hover or a click spells it out.
-      const slot = document.createElement('span')
-      slot.className = 'chk-slot'
-      const c = checks[i]
-      if (c && typeof c === 'object' && Object.hasOwn(CHECKED, c.kind)) {
-        const words = typeof c.note === 'string' && c.note ? `${CHECKED[c.kind]}: ${c.note}` : CHECKED[c.kind]
-        const icon = document.createElement('button')
-        icon.type = 'button'
-        icon.className = `chk-icon ${c.kind}`
-        icon.title = words
-        icon.setAttribute('aria-label', words)
-        icon.append(checkIcon(c.kind))
-        const said = document.createElement('span')
-        said.className = `chk-note ${c.kind}`
-        said.textContent = words
-        said.hidden = true
-        icon.addEventListener('click', () => { said.hidden = !said.hidden })
-        s.append(said)
-        slot.append(icon)
-      }
-      const m = document.createElement('span')
-      m.className = 'm'
-      for (const [mark, label, cls] of [['ok', 'Works', 'w'], ['bad', 'No', 'f']]) {
-        const b = document.createElement('button')
-        b.textContent = label
-        b.className = `${cls}${marks[i] === mark ? ' on' : ''}`
-        b.title = mark === 'ok' ? 'This step works' : 'This step does not work'
-        b.addEventListener('click', () => {
-          marks[i] = marks[i] === mark ? undefined : mark
-          if (marks[i] === 'bad') {
-            // Start the note with the steps that do not work.
-            note.value = steps.map((x, j) => (marks[j] === 'bad' ? `Step ${j + 1} (${x.length > 60 ? x.slice(0, 57) + '...' : x}): ` : '')).filter(Boolean).join('\n')
-            rejecting(true)
-            note.focus()
-          }
-          drawSteps(steps)
-        })
-        m.append(b)
-      }
-      li.append(n, s)
-      // The column is there only when the agent checked any step.
-      if (checks.some((x) => x && typeof x === 'object' && Object.hasOwn(CHECKED, x.kind))) li.append(slot)
-      li.append(m)
-      list.append(li)
-    })
-  }
   function placeMark() {
     if (!marked?.isConnected || tcard.style.display !== 'block') return (mark.style.display = 'none')
     const r = marked.getBoundingClientRect()
     Object.assign(mark.style, { display: 'block', left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px` })
   }
-  function closeTest() {
+  function closeTest(done) {
+    if (done && current) try { localStorage.removeItem(RUN(current)) } catch {}
     current = null
+    run = null
     tcard.style.display = 'none'
     mark.style.display = 'none'
     try { sessionStorage.removeItem(TESTING) } catch {}
@@ -1305,14 +1450,14 @@
       if (said !== 'sent') return flash(store ? (said === 'asked' || said === 'join' ? 'The store did not take this browser\'s link. Paste a new one.' : 'The store did not take it. Try again.') : said === 'asked' ? 'This browser is not allowed yet.' : 'The relay did not take it. Try again.')
       flash(works ? 'Approved. It is marked fixed once your team\'s grndwrk reads it.' : 'Rejected. It goes back to your agent with your note.')
       tests = tests.filter((t) => t.id !== current.id)
-      closeTest()
+      closeTest(true)
       return showTestCount()
     }
     try {
-      const res = await fetch(`${base}/__grndwrk/tested`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: current.id, works, note: works ? '' : note.value }) })
+      const res = await fetch(`${base}/__grndwrk/tested`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: current.id, works, note: works ? '' : note.value, ...(current.round ? { round: current.round } : {}) }) })
       if (!res.ok) throw new Error()
       flash(works ? 'Approved. Marked fixed.' : 'Rejected. It goes back to your agent with your note.')
-      closeTest()
+      closeTest(true)
       loadTests()
     } catch {
       flash('grndwrk did not take it. Try again.')
@@ -1321,7 +1466,7 @@
   pillTest.addEventListener('pointerdown', (e) => e.stopPropagation())
   barTest.addEventListener('click', openTests)
   $('.panel-close').addEventListener('click', () => (panel.style.display = 'none'))
-  $('.t-close').addEventListener('click', closeTest)
+  $('.t-close').addEventListener('click', () => closeTest())
   /**
    * Writing what is still wrong: Approve is out of reach until Back, so a
    * slip cannot approve what was being rejected, and the note is kept.
@@ -1551,6 +1696,13 @@
   window.addEventListener('pointerdown', (e) => gmenu.style.display === 'block' && !e.composedPath().includes(gmenu) && !e.composedPath().includes($('.bar-more')) && closeMenu(), true)
 
   // A test started on another page continues here, once its page has loaded.
+  // Opened from the map's Test in the product: #grndwrk-test=<id>. The address carries no
+  // authority: only a test this site's own list offers is started.
+  const testAsked = /^#grndwrk-test=([A-Za-z0-9_-]{1,64})$/.exec(location.hash)
+  if (testAsked) {
+    try { history.replaceState(history.state, '', location.pathname + location.search) } catch {}
+    try { sessionStorage.setItem(TESTING, testAsked[1]) } catch {}
+  }
   loadTests().then((list) => {
     let id = null
     try { id = sessionStorage.getItem(TESTING) } catch {}

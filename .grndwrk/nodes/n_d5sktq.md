@@ -4,6 +4,7 @@ type: idea
 title: The drawn or list switch in the Sitemap stays in place
 topic: navigation
 page: Feedback
+screen: p_18kih1
 altitude: 2
 links: []
 status: settled

@@ -4,6 +4,8 @@ type: idea
 title: See a screen's purpose and who it is for wherever the screen is looked at, above all while testing
 topic: working with Claude
 page: Feedback
+screen: p_40zs7s
+feature: This screen
 altitude: 3
 links: [n_kk4fxs]
 status: open

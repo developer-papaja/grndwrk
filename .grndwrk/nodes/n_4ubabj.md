@@ -6,7 +6,7 @@ topic: working with Claude
 page: Product
 altitude: 1
 links: []
-status: open
+status: settled
 created: 2026-11-16
 answers: gap_lint
 by: Måns Brengesjö

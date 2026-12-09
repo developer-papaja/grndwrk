@@ -4,8 +4,10 @@ type: feature
 title: The web button can comment on a disabled button
 topic: comments
 page: Feedback
+screen: p_i90hex
 altitude: 1
-status: open
+links: []
+status: settled
 created: 2026-11-27
 built: 2026-11-27
 by: Måns Brengesjö

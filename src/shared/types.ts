@@ -73,8 +73,18 @@ export type ServerEvent =
   | { type: 'site:request'; origin: string }
   /** That site was answered. */
   | { type: 'site:done'; origin: string }
+  /** A device on the Tailscale network opened the product (--tailscale); the map asks the person to allow it. */
+  | { type: 'device:request'; device: TailnetDevice }
+  /** That device was answered or removed. */
+  | { type: 'device:done'; ip: string }
   /** A phone joined through the relay and waits to be allowed, or no longer does: the map asks again. */
   | { type: 'relay:waiting' }
+
+/** A device on the person's Tailscale network: its address, and its name there when Tailscale says it. */
+export interface TailnetDevice {
+  ip: string
+  name?: string
+}
 
 /** A phone asking to send comments, as the map shows it. */
 export interface PairRequest {
@@ -306,6 +316,31 @@ export const PERSONA_DEVICES = ['laptop', 'desktop', 'phone', 'tablet'] as const
  * with its industry and size. Personas say how common they are in each one,
  * and who wears the hat there.
  */
+/**
+ * A feature of the product: something a person does that can run across
+ * several screens ("Book a visit"), one file each in `features/` (`f_` ids),
+ * with a short name to talk about it by (n_hzef23). A screen's own
+ * `features:` list stays as it is; a thought belongs to a feature when its
+ * `feature:` names it.
+ */
+export interface Feature {
+  id: string
+  name: string
+  /** What it lets a person do, in a sentence. */
+  purpose: string
+  /** The screens it touches, in order, by id. */
+  screens: string[]
+  /** data, code, docs, or inferred when the agent guessed. */
+  source: string
+  created: string
+  /** What `/readiness <feature>` said last: ready to build, ready to prototype or not ready; and the day it checked. */
+  verdict?: string
+  checked?: string
+  /** Notes, and the thread. */
+  body: string
+  error?: string
+}
+
 export interface Segment {
   id: string
   name: string

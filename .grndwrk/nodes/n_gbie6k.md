@@ -4,9 +4,10 @@ type: feature
 title: Comment on a running Android app, as on iOS
 topic: comments
 page: Feedback
+screen: p_ioyijy
 altitude: 3
 links: [n_lk8q2v, n_0fe7zi]
-status: open
+status: settled
 created: 2026-11-17
 built: 2026-11-18
 summary: "Built and checked in the emulator: the button stays above sheets, picks inside them, and Speak falls back online."

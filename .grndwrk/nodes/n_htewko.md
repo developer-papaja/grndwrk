@@ -6,7 +6,7 @@ topic: the map
 page: Feedback
 altitude: 4
 links: [n_284d3k, n_kk4fxs]
-status: open
+status: settled
 summary: "Firebase from init, asking only the project id, tested and working (not committed). The rest of the idea (colleagues, a custom page) is still open."
 created: 2026-11-16
 answers: gap_storage

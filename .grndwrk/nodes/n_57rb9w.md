@@ -4,9 +4,10 @@ type: feature
 title: Guiding principles listed in the left panel, with a panel of their own
 topic: the map
 page: Product
+screen: p_fvs9ga
 altitude: 2
 links: [n_gp7r3x]
-status: open
+status: settled
 created: 2026-11-18
 built: 2026-11-18
 by: Måns Brengesjö

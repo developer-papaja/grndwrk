@@ -4,6 +4,8 @@ type: idea
 title: Filters in one place, combined
 topic: panels and list
 page: Feedback
+screen: p_fvs9ga
+feature: Filters
 altitude: 3
 links: [n_5w923b, n_rsi4qt]
 status: settled

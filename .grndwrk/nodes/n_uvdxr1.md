@@ -4,9 +4,11 @@ type: feature
 title: Show which test steps were already checked automatically or by the agent, and which are left for me
 topic: working with Claude
 page: Feedback
+screen: p_dmnht1
+feature: To test
 altitude: 2
 links: [n_99xafl, n_8bdpka]
-status: open
+status: settled
 created: 2026-11-17
 built: 2026-11-18
 summary: "Built: step marks, later Checked marks, folded reports and threads, summaries and ids. Your test is left."

@@ -1,6 +1,7 @@
 import { join, relative } from 'node:path'
 import { readdir, readFile } from './store/fs.js'
 import { readMatter } from './store/matter.js'
+import { entryFileTime } from './store/threads.js'
 
 /**
  * `grndwrk check`: reads every file in `.grndwrk/` the way the map does and
@@ -15,7 +16,7 @@ export interface Finding {
   message: string
 }
 
-const MATTER_DIRS = ['nodes', 'stories', 'screens', 'personas', 'segments', 'releases']
+const MATTER_DIRS = ['nodes', 'stories', 'screens', 'personas', 'segments', 'features', 'releases']
 const ENTRY_FILE = /^\d{9,13}-[a-z0-9]{2}\.md$/
 
 export async function checkMap(gwDir: string): Promise<Finding[]> {
@@ -56,7 +57,17 @@ export async function checkMap(gwDir: string): Promise<Finding[]> {
 
   for (const owner of await list(join(gwDir, 'threads'))) {
     let open = 0
-    for (const file of (await list(join(gwDir, 'threads', owner))).filter((f) => ENTRY_FILE.test(f))) {
+    const files = await list(join(gwDir, 'threads', owner))
+    // A name the map does not take is an entry nobody sees: say so, with the name it should have (n_3a54rv).
+    for (const file of files) {
+      if (file.startsWith('.') || ENTRY_FILE.test(file)) continue
+      const at = rel(join(gwDir, 'threads', owner, file))
+      const noDash = /^(\d{13})([a-z0-9]{2})\.md$/.exec(file)
+      if (noDash) findings.push({ file: at, kind: 'fix', message: `Named without the dash before the last two characters. The map reads it, but rename it to ${noDash[1]}-${noDash[2]}.md.` })
+      else findings.push({ file: at, kind: 'error', message: `Not named like a thread entry, so the map leaves it out. Name it <Unix time in milliseconds>-<two lowercase letters or digits>.md, such as ${Date.now()}-a7.md, with the time it was written.` })
+    }
+    const entries = files.filter((f) => entryFileTime(f) !== null).sort((a, b) => (entryFileTime(a) ?? 0) - (entryFileTime(b) ?? 0) || (a < b ? -1 : 1))
+    for (const file of entries) {
       const m = await read(join(gwDir, 'threads', owner, file))
       const who = String(m?.data.who ?? '').trim().toLowerCase()
       if (who === 'claude-asks') open++

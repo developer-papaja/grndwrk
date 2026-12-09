@@ -5,6 +5,8 @@ title: Point out plainly what is missing or weak and what to focus on next
 topic: working with Claude
 topic_by: claude
 page: Feedback
+screen: p_0j0edp
+feature: Focus
 altitude: 4
 links: [n_0pvl]
 status: settled

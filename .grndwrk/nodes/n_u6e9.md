@@ -5,6 +5,7 @@ title: I think we need a way to use a list of the nodes as well. It's not super 
 topic: panels and list
 topic_by: claude
 page: Feedback
+screen: p_zqwjzr
 altitude: 2
 links: [n_1cta, n_71ls]
 status: settled

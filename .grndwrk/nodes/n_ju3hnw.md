@@ -4,6 +4,8 @@ type: idea
 title: A menu on the web button, like the phone's long press, with testing in it
 topic: comments
 page: Feedback
+screen: p_40zs7s
+feature: Menu
 altitude: 2
 links: []
 status: settled

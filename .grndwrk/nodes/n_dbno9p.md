@@ -4,6 +4,8 @@ type: decision
 title: A project says once whether it ships versions or deploys, and the agent recommends which
 topic: stories
 page: Product
+screen: p_6nmjgc
+feature: Releases
 altitude: 3
 links: [n_rls4vq]
 status: settled

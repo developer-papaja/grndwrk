@@ -14,6 +14,7 @@ import type { Sites } from './sites.js'
 import { listScreens } from '../store/screens.js'
 import { listPersonas } from '../store/personas.js'
 import { screenContext } from '../shared/screen-context.js'
+import { isTailnetHost, type Tailnet } from './tailnet.js'
 
 /**
  * Sits in front of the product's dev server and adds the comment overlay to
@@ -30,6 +31,13 @@ export interface ProxyOptions {
   nodes: NodeSync
   /** The map's address, to open a comment in it from the page. */
   uiUrl?: () => string
+  /**
+   * With --tailscale, a second proxy on this Mac's Tailscale address: it answers
+   * that address and MagicDNS names, and only devices allowed in the map (n_cs5yiu).
+   */
+  tailnet?: { devices: Tailnet; own: string[] }
+  /** Shared by the proxies of one grndwrk, so the hourly limits hold for all of them together. */
+  used?: OverlayCtx['used']
 }
 
 const PREFIX = '/__grndwrk/'
@@ -71,8 +79,9 @@ export async function handleOverlay(req: IncomingMessage, res: ServerResponse, c
     if ((name === 'feedback.js' || name === 'screenshot.js') && req.method === 'GET') {
       // Only for local development pages: a site on the internet that tries to
       // load them (to learn whether grndwrk runs here) gets nothing.
+      // A page on this server itself (the proxy, also over Tailscale) loads them too.
       const referer = typeof req.headers.referer === 'string' ? req.headers.referer : ''
-      if (referer && !isDevOrigin(referer)) {
+      if (referer && !isDevOrigin(referer) && !sameHost(referer, req.headers.host)) {
         res.writeHead(403).end()
         return true
       }
@@ -169,7 +178,7 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
     res.writeHead(403).end()
     return
   }
-  if (name === 'tests' && req.method === 'GET') return reply(200, { tests: await webTests(ctx.store, site) })
+  if (name === 'tests' && req.method === 'GET') return reply(200, { tests: await webTests(ctx.store, site, await listScreens(ctx.gwDir)) })
   // The screen the page is, for the button's menu: its purpose and who it is for, from the map.
   if (name === 'screen' && req.method === 'GET') {
     const path = new URL(req.url ?? '/', 'http://x').searchParams.get('path') ?? '/'
@@ -180,13 +189,13 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
   if (req.method !== 'POST' || !(req.headers['content-type'] ?? '').startsWith('application/json')) return reply(415, { error: 'Send JSON' })
   const body = JSON.parse((await readAll(req, 20_000)).toString('utf8'))
   if (name === 'tested') {
-    const state = await testedOnWeb(ctx.store, site, body)
+    const state = await testedOnWeb(ctx.store, site, body, await listScreens(ctx.gwDir))
     if (!state) return reply(404, { error: 'No fix to test by that id' })
     await ctx.nodes.sync()
     return reply(200, { state })
   }
   if (name !== 'show') return reply(405, { error: 'Not here' })
-  const id = await webTestId(ctx.store, site, body?.id)
+  const id = await webTestId(ctx.store, site, body?.id, await listScreens(ctx.gwDir))
   if (!id || !ctx.uiUrl) return reply(404, { error: 'No fix to test by that id' })
   reply(200, { opened: await openOnMac(id, ctx.uiUrl()) })
 }
@@ -214,10 +223,19 @@ export function isDevOrigin(origin: string): boolean {
   }
 }
 
+/** Whether an address is on the server the request came to (by Host). */
+function sameHost(address: string, host: string | undefined): boolean {
+  try {
+    return !!host && new URL(address).host === host.toLowerCase()
+  } catch {
+    return false
+  }
+}
+
 const isLocalName = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1'
 
-export function createProxy({ target, gwDir, store, nodes, ca, uiUrl }: ProxyOptions): Server {
-  const overlay: OverlayCtx = { gwDir, store, nodes, uiUrl }
+export function createProxy({ target, gwDir, store, nodes, ca, uiUrl, tailnet, used }: ProxyOptions): Server {
+  const overlay: OverlayCtx = { gwDir, store, nodes, uiUrl, used: used ?? { hour: 0, comments: 0, bytes: 0 } }
   const own = proxyName(target)
   const secure = target.protocol === 'https:'
   // Local https sites (Herd, Valet, mkcert) are signed by a certificate this
@@ -227,7 +245,11 @@ export function createProxy({ target, gwDir, store, nodes, ca, uiUrl }: ProxyOpt
   const server = createServer(async (req, res) => {
     // No single request may end grndwrk: a path such as '//' threw here (security audit run-5).
     try {
-      if (!isLocal(req.headers.host, own)) return res.writeHead(403).end('Forbidden')
+      if (tailnet) {
+        if (!isTailnetHost(req.headers.host, tailnet.own)) return res.writeHead(403).end('Forbidden')
+        const device = await tailnet.devices.check(req.socket.remoteAddress ?? '')
+        if (device !== 'allowed') return notAllowedYet(req, res, device)
+      } else if (!isLocal(req.headers.host, own)) return res.writeHead(403).end('Forbidden')
       if (await handleOverlay(req, res, overlay)) return
       forward(req, res)
     } catch {
@@ -287,8 +309,8 @@ export function createProxy({ target, gwDir, store, nodes, ca, uiUrl }: ProxyOpt
   }
 
   // Live reload and other websockets go straight through.
-  server.on('upgrade', (req, socket, head) => {
-    if (!isLocal(req.headers.host, own)) return socket.destroy()
+  server.on('upgrade', async (req, socket, head) => {
+    if (tailnet ? !isTailnetHost(req.headers.host, tailnet.own) || (await tailnet.devices.check(req.socket.remoteAddress ?? '')) !== 'allowed' : !isLocal(req.headers.host, own)) return socket.destroy()
     const port = Number(target.port) || (secure ? 443 : 80)
     const open = (ready: () => void) =>
       secure
@@ -310,6 +332,21 @@ export function createProxy({ target, gwDir, store, nodes, ca, uiUrl }: ProxyOpt
   })
 
   return server
+}
+
+/**
+ * A device on the tailnet nobody allowed yet: a page that says so and looks
+ * again every few seconds, so it opens by itself once allowed in the map. Only
+ * this, never the product. Anything but a page gets a bare 403.
+ */
+function notAllowedYet(req: IncomingMessage, res: ServerResponse, state: 'asked' | 'denied') {
+  if (req.method !== 'GET' || !(req.headers.accept ?? '').includes('text/html')) return res.writeHead(403).end()
+  const text =
+    state === 'asked'
+      ? 'This device waits to be allowed. On the Mac, allow it in the grndwrk map; this page opens by itself then.'
+      : 'This device was not allowed in grndwrk on the Mac. Ask whoever runs it; they can allow it after restarting grndwrk.'
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${state === 'asked' ? '<meta http-equiv="refresh" content="4">' : ''}<title>grndwrk</title></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#1e1e1e;color:#e8e6e3;font:16px/1.5 system-ui,-apple-system,sans-serif"><p style="max-width:28em;margin:24px">${text}</p></body></html>`
+  res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" }).end(page)
 }
 
 /** What this Mac trusts and Node's own list, for local https sites. Node's list alone where the Mac's cannot be read. */

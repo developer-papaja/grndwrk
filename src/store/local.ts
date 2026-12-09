@@ -74,3 +74,23 @@ export async function rememberTab(gwDir: string, port: number | null): Promise<v
   await writeFile(file(gwDir), JSON.stringify({ ...data, tab: port }, null, 2) + '\n')
   await keepOutOfGit(gwDir, 'local.json')
 }
+
+/**
+ * What the person wants to see of the agent's own test runs (n_1mp8q0): a video,
+ * pictures, both or none. Each person's own, on this machine: the agent reads it
+ * here and saves what it records in `.grndwrk/proof/`, which git leaves out.
+ */
+export type Proof = 'video' | 'pictures' | 'both' | 'none'
+export const PROOFS: Proof[] = ['video', 'pictures', 'both', 'none']
+
+export async function proofSetting(gwDir: string): Promise<Proof | null> {
+  const v = (await read(gwDir)).proof
+  return PROOFS.includes(v as Proof) ? (v as Proof) : null
+}
+
+export async function setProof(gwDir: string, proof: Proof): Promise<void> {
+  const data = await read(gwDir)
+  if (data.proof !== proof) await writeFile(file(gwDir), JSON.stringify({ ...data, proof }, null, 2) + '\n')
+  await keepOutOfGit(gwDir, 'local.json')
+  await keepOutOfGit(gwDir, 'proof/')
+}

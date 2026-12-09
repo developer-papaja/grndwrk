@@ -4,6 +4,7 @@ type: idea
 title: Mark questions I cannot answer myself as waiting for someone, and go through them with that person
 topic: working with Claude
 page: Feedback
+screen: p_9l0rlp
 altitude: 3
 links: []
 status: settled

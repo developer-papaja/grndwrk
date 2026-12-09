@@ -4,6 +4,8 @@ type: idea
 title: Better zoom in the sitemap
 topic: look and feel
 page: Feedback
+screen: p_18kih1
+feature: Drawing
 altitude: 2
 links: []
 status: settled
