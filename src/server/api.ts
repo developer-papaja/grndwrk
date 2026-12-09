@@ -22,6 +22,7 @@ import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
 import { docOnDisk, listDocs, readDoc } from './docs.js'
 import { PERSONA_CHOICES, PERSONA_LISTS, PERSONA_SECTIONS, type NodeInput, type PersonaInSegment } from '../shared/types.js'
+import { WAITING_OWNER } from '../shared/waiting.js'
 import { broadcast, noteTab, subscribe, type NodeSync } from './events.js'
 import { readWaiting, setPersonalInfo, setWaiting } from '../store/waiting.js'
 import type { Pairings } from './pairing.js'
@@ -574,14 +575,21 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     if (url.pathname === '/api/waiting' && method === 'GET') return send(res, 200, await readWaiting(ctx.gwDir))
     if (url.pathname === '/api/waiting' && method === 'POST') {
       const input = (await readBody(req)) as { on?: unknown; question?: unknown; for?: unknown; clear?: unknown }
-      if (typeof input.on !== 'string' || !/^(?:n|p|pe)_[A-Za-z0-9_]{1,60}$/.test(input.on)) throw new BadInput('on must be the id of a thought, a screen or a persona')
+      if (typeof input.on !== 'string' || !WAITING_OWNER.test(input.on)) throw new BadInput('on must be the id of a thought, a screen, a persona or a gap')
       if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > 5000) throw new BadInput('question must be the question asked')
       if (input.for !== undefined && input.for !== null && typeof input.for !== 'string') throw new BadInput('for must be a name, or empty')
       const on = input.on
-      const known = (await ctx.store.get(on).then(() => true, () => false)) ||
-        (await listScreens(ctx.gwDir)).some((s) => s.id === on) ||
-        (await listPersonas(ctx.gwDir)).some((p) => p.id === on)
-      if (!known) throw new NotFound(on)
+      // A gap waits only while it blocks; clearing works on any gap still in the map.
+      if (on.startsWith('gap_')) {
+        const gap = (await readReadiness(ctx.gwDir)).gaps.find((g) => g.id === on)
+        if (!gap) throw new NotFound(on)
+        if (input.clear !== true && gap.severity !== 'blocking') throw new BadInput('only a blocking gap can wait for someone')
+      } else {
+        const known = (await ctx.store.get(on).then(() => true, () => false)) ||
+          (await listScreens(ctx.gwDir)).some((s) => s.id === on) ||
+          (await listPersonas(ctx.gwDir)).some((p) => p.id === on)
+        if (!known) throw new NotFound(on)
+      }
       const out = await setWaiting(ctx.gwDir, { on, question: input.question, for: input.for as string | null | undefined, clear: input.clear === true })
       // Names kept on this Mac change no file in the map: other tabs are told here.
       broadcast({ type: 'file:change', path: 'waiting/' })

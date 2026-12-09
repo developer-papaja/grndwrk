@@ -181,6 +181,10 @@
                         >
                           <span class="block text-tag opacity-70" x-text="'Missing · ' + it.gap.severity + ' · ' + $store.gw.label($store.gw.altitudeWords[it.altitude])"></span>
                           <span class="line-clamp-3" x-text="it.gap.title"></span>
+                          <span x-show="$store.gw.gapWaitingLabel(it.gap)" class="mt-1 flex w-fit items-center gap-1 rounded bg-violet-300/15 px-1 text-tag text-violet-300" data-gap-waiting>
+                            <svg class="size-3"><use href="#i-users" /></svg>
+                            <span x-text="$store.gw.gapWaitingLabel(it.gap)"></span>
+                          </span>
                         </button>
                       </template>
                     </div>
@@ -294,6 +298,7 @@
                         <span class="min-w-0 flex-1">
                           <span class="block" x-text="'Missing: ' + it.gap.title"></span>
                           <span class="mt-0.5 block text-fog/45" x-text="it.gap.why"></span>
+                          <span x-show="$store.gw.gapWaitingLabel(it.gap)" class="mt-0.5 block text-violet-300" x-text="$store.gw.gapWaitingLabel(it.gap)"></span>
                         </span>
                         <span class="mt-0.5 h-fit shrink-0 text-tag opacity-70" x-text="it.gap.severity"></span>
                       </button>
@@ -3579,6 +3584,13 @@
             </button>
           </template>
         </div>
+        <!-- Blocking gaps that wait for the same person: they are on the map, not in the Inbox -->
+        <div x-show="$store.gw.inbox.length && $store.gw.waitingFilter && $store.gw.waitingGapsShown.length" id="waiting-gaps" class="mt-3 flex flex-wrap items-center gap-1.5 text-body text-fog/60">
+          <span>Blocking gaps that wait too:</span>
+          <template x-for="g in $store.gw.waitingGapsShown" :key="g.id">
+            <button class="rounded-md border border-dashed border-rose-400/50 px-2 py-0.5 text-rose-200/90 hover:bg-tint/8" @click="$store.gw.showGapInMap(g.id)" x-text="g.title"></button>
+          </template>
+        </div>
         <p x-show="$store.gw.inbox.length && $store.gw.waitingFilter && !$store.gw.inboxShown.length" class="mt-6 text-fog/60">None of these left. <button class="text-accent hover:underline" @click="$store.gw.setWaitingFilter('')">Show all questions</button></p>
 
         <ol class="mt-6 flex flex-col gap-3" id="inbox">
@@ -3912,6 +3924,30 @@
                 <template x-for="s in $store.gw.gapSuggestions()" :key="s.title">
                   <button class="rounded-lg border border-line px-3 py-2 text-left text-fog/85 hover:border-accent/60 hover:bg-accent/10" :title="s.why" @click="$store.gw.pickOption(s.title)" x-text="s.title"></button>
                 </template>
+              </div>
+            </div>
+            <!-- A blocking gap only someone else can answer: Waiting for…, as on a question -->
+            <div x-show="$store.gw.selectedGap.severity === 'blocking' && !$store.gw.selectedGap.answered_by" x-data="waitingItem('gap')" id="gap-waiting" class="relative" @click.outside="$store.gw.waitingMenu === wi.key && ($store.gw.waitingMenu = '')" @keydown.escape.stop="$store.gw.waitingMenu = ''">
+              <button class="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-body" :class="$store.gw.waitingOf(wi) ? 'bg-violet-300/15 text-violet-300' : 'text-fog/45 hover:bg-tint/8 hover:text-fog'" :title="'Mark as waiting for someone else\'s answer'" @click="$store.gw.toggleWaitingMenu(wi.key)">
+                <svg class="size-3.5"><use href="#i-users" /></svg>
+                <span x-text="$store.gw.waitingLabel(wi) || 'Waiting for…'"></span>
+              </button>
+              <div x-show="$store.gw.waitingMenu === wi.key" x-transition.opacity.duration.100ms class="menu-pop left-0 top-8 w-60">
+                <template x-for="p in $store.gw.waiting.people" :key="p">
+                  <button class="menu-item" @click="$store.gw.setWaitingFor(wi, p)">
+                    <span class="min-w-0 flex-1 truncate" x-text="p"></span>
+                    <svg x-show="$store.gw.waitingFor(wi) === p" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
+                  </button>
+                </template>
+                <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.setWaitingFor(wi, $store.gw.waitingName.trim())">
+                  <input x-model="$store.gw.waitingName" maxlength="60" placeholder="New name" class="min-w-0 flex-1 rounded-md border border-line bg-shade/20 px-2 py-1 text-body text-fog outline-none focus:border-accent/60" />
+                  <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim()">Add</button>
+                </form>
+                <button class="menu-item" @click="$store.gw.setWaitingFor(wi, null)">
+                  <span class="min-w-0 flex-1"><span class="block">Waiting for an answer</span><span class="block text-body text-fog/45">From someone, not named</span></span>
+                  <svg x-show="$store.gw.waitingOf(wi) && !$store.gw.waitingOf(wi).for" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
+                </button>
+                <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" @click="$store.gw.setWaitingFor(wi, null, true)">Not waiting</button>
               </div>
             </div>
             <form x-show="!$store.gw.selectedGap.answered_by" @submit.prevent="$store.gw.answerGap(true)">

@@ -100,6 +100,30 @@ describe('questions waiting for someone', () => {
     await expect(readFile(local, 'utf8')).rejects.toThrow()
   })
 
+  it('marks a blocking gap as waiting, reads it back and clears it', async () => {
+    const title = 'Which font the screens use'
+    let w = await setWaiting(gw, { on: 'gap_type-scale', question: title, for: 'Person 1' })
+    const [file] = await marks()
+    expect(file).toBe(`${waitingKey('gap_type-scale', title)}.json`)
+    expect(await mark(file)).toMatchObject({ on: 'gap_type-scale', question: title })
+    w = await readWaiting(gw)
+    expect(w.items).toEqual([expect.objectContaining({ on: 'gap_type-scale', question: title, for: 'Person 1' })])
+    w = await setWaiting(gw, { on: 'gap_type-scale', question: title, clear: true })
+    expect(w.items).toEqual([])
+    expect(await marks()).toEqual([])
+  })
+
+  it('refuses an owner that is no thought, screen, persona or gap, and never writes outside its folder', async () => {
+    for (const on of ['gap_../x', 'gap_a/b', 'gap_', 'x_abc123', '../n_abc', 'gap_a.b']) {
+      await expect(setWaiting(gw, { on, question: Q })).rejects.toThrow()
+    }
+    expect(await marks()).toEqual([])
+    // A file named like a gap's mark but with a dot in the id is not read.
+    await mkdir(join(gw, 'waiting'), { recursive: true })
+    await writeFile(join(gw, 'waiting', 'gap_a.b-0000abcd.json'), JSON.stringify({ on: 'gap_a.b', question: 'x', since: '2026-12-09' }))
+    expect((await readWaiting(gw)).items).toEqual([])
+  })
+
   it('skips a file that cannot be read', async () => {
     await mkdir(join(gw, 'waiting'), { recursive: true })
     await writeFile(join(gw, 'waiting', 'n_abc123-0000abcd.json'), '{ not json')
@@ -130,6 +154,21 @@ describe('the waiting API', () => {
     expect((await post('/api/waiting', { on: '../x', question: Q })).status).toBe(400)
     expect((await post('/api/waiting', { on: n.id, question: '' })).status).toBe(400)
     expect((await post('/api/waiting', { on: n.id, question: Q, for: 3 })).status).toBe(400)
+  })
+
+  it('marks a blocking gap, and refuses a gap that does not block or is not there', async () => {
+    await mkdir(join(gw, 'readiness', 'gaps'), { recursive: true })
+    const gap = (id: string, severity: string) => writeFile(join(gw, 'readiness', 'gaps', `${id}.json`), JSON.stringify({ id, area: 'design', title: `Gap ${id}`, why: 'x', near: [], severity }))
+    await gap('gap_typography', 'blocking')
+    await gap('gap_icons', 'nice')
+    const res = await post('/api/waiting', { on: 'gap_typography', question: 'Gap gap_typography', for: 'Person 1' })
+    expect(res.status).toBe(200)
+    expect((await res.json()).items[0]).toMatchObject({ on: 'gap_typography', for: 'Person 1' })
+    expect((await post('/api/waiting', { on: 'gap_icons', question: 'Gap gap_icons' })).status).toBe(400)
+    expect((await post('/api/waiting', { on: 'gap_nothere', question: 'Gap' })).status).toBe(404)
+    expect((await post('/api/waiting', { on: 'gap_../x', question: 'Gap' })).status).toBe(400)
+    const cleared = await post('/api/waiting', { on: 'gap_typography', question: 'Gap gap_typography', clear: true })
+    expect((await cleared.json()).items).toEqual([])
   })
 
   it('says whether the map may hold names', async () => {

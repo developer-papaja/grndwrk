@@ -137,7 +137,7 @@ Someone who sends a pull request records their work in this repo's `.grndwrk/` l
   threads/
     <id>/<run>.md       # one thread entry per file, for a node or a screen (older maps keep the thread in the node's file; both are read)
   waiting/
-    <owner id>-<key>.json # one open question marked as waiting for someone's answer, {on, question, since, for?}; key is a hash of the question's first line (`waitingKey`)
+    <owner id>-<key>.json # one open question marked as waiting for someone's answer, {on, question, since, for?}; key is a hash of the question's first line (`waitingKey`); the owner is a thought, screen or persona, or a blocking gap (`gap_` id, its title as the question, `WAITING_OWNER`)
   files/
     <node id>/<name>    # images pasted into a node, linked from its notes
   stories/
