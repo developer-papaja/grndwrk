@@ -195,6 +195,22 @@ select.field option {
   background: var(--color-panel);
 }
 
+/*
+ * Text fields grow with what is typed, a line at a time, and shrink back when
+ * text is removed or sent, so nobody drags a corner or scrolls a small box.
+ * Past half the window they scroll. rows="2" keeps two lines as the least.
+ * Browsers without field-sizing get the same from fitTextarea in main.ts.
+ * The prompt window's field fills its window and is left as it is.
+ */
+textarea.field:not(#prompt-text) {
+  field-sizing: content;
+  resize: none;
+  max-height: 50vh;
+}
+textarea.field[rows='2']:not(#prompt-text) {
+  min-height: calc(2lh + 0.75rem + 2px);
+}
+
 [x-cloak] {
   display: none !important;
 }
