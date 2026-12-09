@@ -16,6 +16,14 @@ import { isNewComment, isRelayComment, needsSeen } from '../../src/shared/unseen
 import { markSeen as postSeen } from './api'
 import { fetchProof, saveProofSetting, type ProofFile, type ProofSetting } from './api'
 import { applyMeeting, fetchMeetings, type Meeting, type MeetingItem } from './api'
+import { fetchCurrentMeeting, logMeeting, retryMeetingCall, saveTranscriberModel, sendMeetingAudio, startMeetingCall, stopMeetingCall, type RecordingMeeting, type Transcriber } from './api'
+
+// The recorder and its microphone, kept outside the store: Alpine must not wrap them.
+let recorder: MediaRecorder | null = null
+let micStream: MediaStream | null = null
+let recTimer: ReturnType<typeof setInterval> | null = null
+/** Pieces of sound go to grndwrk one after another, in the order they were recorded. */
+let sending: Promise<void> = Promise.resolve()
 import { isPrinciple, PROGRESS, PROGRESS_WORDS, progressOfNode, progressOfStory, showsProgress, type Progress, type ProgressFilter } from '../../src/shared/progress'
 import { parseCapture, sameTitle } from './capture'
 import { fetchProject, fetchWaiting, saveWaiting, savePersonalInfo, type WaitingState } from './api'
@@ -1306,6 +1314,139 @@ export const state = Alpine.reactive({
     // Nothing says where: the product's start page, and the steps from there.
     if (!path || !sitePath(path)) path = '/'
     return `${this.runtime.app.replace(/\/+$/, '')}${path}#grndwrk-test=${encodeURIComponent(n.id)}`
+  },
+  // Recording a meeting on this Mac (n_izim2g step 2): this tab records the sound; what is on screen is logged.
+  rec: null as RecordingMeeting | null,
+  recTranscriber: null as Transcriber | null,
+  recOpen: false,
+  recTitle: '',
+  recModel: '',
+  recElapsed: 0,
+  recProblem: '',
+  async loadRecording() {
+    try {
+      const r = await fetchCurrentMeeting()
+      this.recTranscriber = r.transcriber
+      // A meeting another tab records: shown, but only the tab that records can stop it.
+      if (!recorder) this.rec = r.meeting
+    } catch {
+      // Offline: asked again on reconnect.
+    }
+  },
+  openRecording() {
+    this.recOpen = !this.recOpen
+    if (this.recOpen) void this.loadRecording()
+  },
+  get recClock(): string {
+    const s = Math.floor(this.recElapsed / 1000)
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  },
+  /** Recording here, in this tab (not only somewhere). */
+  get recHere(): boolean {
+    return !!this.rec && this.rec.state === 'recording' && this.recElapsed >= 0 && recorder !== null
+  },
+  async saveRecModel() {
+    try {
+      this.recTranscriber = await saveTranscriberModel(this.recModel)
+      this.recModel = ''
+      this.recProblem = ''
+    } catch (err) {
+      this.recProblem = errorText(err)
+    }
+  },
+  async startRecording() {
+    this.recProblem = ''
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    } catch {
+      this.recProblem = 'The microphone was not allowed. Allow it for this page in the browser, then start again.'
+      return
+    }
+    try {
+      const m = await startMeetingCall(this.recTitle)
+      this.rec = m
+      const type = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
+      recorder = new MediaRecorder(micStream, { mimeType: type })
+      recorder.ondataavailable = (e) => {
+        if (!e.data.size || !this.rec) return
+        const id = this.rec.id
+        sending = sending.then(() => sendMeetingAudio(id, e.data)).catch((err) => {
+          this.recProblem = errorText(err)
+        })
+      }
+      recorder.start(5000)
+      const t0 = Date.now()
+      this.recElapsed = 0
+      recTimer = setInterval(() => (this.recElapsed = Date.now() - t0), 1000)
+      this.recOpen = false
+      this.recTitle = ''
+      // What is on screen now is logged by the watcher in main.ts, which sees the meeting start.
+      this.flash('Recording. It is transcribed on this Mac when you stop.')
+    } catch (err) {
+      for (const t of micStream?.getTracks() ?? []) t.stop()
+      micStream = null
+      this.recProblem = errorText(err)
+    }
+  },
+  async stopRecording() {
+    const m = this.rec
+    if (!m) return
+    if (recorder && recorder.state !== 'inactive') {
+      const done = new Promise<void>((ok) => recorder!.addEventListener('stop', () => ok(), { once: true }))
+      recorder.stop()
+      await done
+    }
+    await sending
+    for (const t of micStream?.getTracks() ?? []) t.stop()
+    recorder = null
+    micStream = null
+    if (recTimer) clearInterval(recTimer)
+    recTimer = null
+    try {
+      await stopMeetingCall(m.id)
+      this.flash('Stopped. Transcribing on this Mac; the Inbox says when it is done.')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+    this.rec = null
+    this.recOpen = false
+    await this.loadMeetings()
+  },
+  /** What is on screen now, for the meeting's log: the view and what is open in it. */
+  onScreenNow(): Record<string, unknown> {
+    const at = Date.now()
+    const n = this.selected
+    if (this.view === 'map' && n) return { at, kind: 'thought', id: n.id, title: n.title }
+    if (this.view === 'sitemap' && this.sitemapPanel === 'feature' && this.feature) return { at, kind: 'feature', id: this.feature.id, title: this.feature.name }
+    if (this.view === 'sitemap' && this.screen) return { at, kind: 'screen', id: this.screen.id, title: this.screen.title }
+    return { at, kind: 'view', title: ({ focus: 'Inbox', map: 'Map', sitemap: 'Sitemap', personas: 'Personas', readiness: 'Status', docs: 'Documents', deliverables: 'Deliverables', projects: 'All projects' } as Record<string, string>)[this.view] ?? this.view }
+  },
+  logOnScreen() {
+    if (this.rec?.state === 'recording' && recorder) void logMeeting(this.rec.id, [this.onScreenNow()]).catch(() => {})
+  },
+  /** Mark: this matters, about what is on screen now. */
+  markMeeting() {
+    if (!this.rec || !recorder) return
+    const now = this.onScreenNow()
+    void logMeeting(this.rec.id, [{ ...now, kind: 'mark', text: String(now.title ?? '') }]).then(
+      () => this.flash('Marked'),
+      () => {},
+    )
+  },
+  async retryMeeting(id: string) {
+    try {
+      await retryMeetingCall(id)
+      await this.loadMeetings()
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /** Meetings recorded here, waiting for /meeting (or failed to transcribe). */
+  get recordedMeetings(): Meeting[] {
+    return this.meetings.filter((m) => !m.proposed && !!m.state && m.state !== 'recording')
+  },
+  meetingPrompt(m: Meeting): string {
+    return `/meeting .grndwrk/meetings/${m.id}`
   },
   // What was said in a meeting (n_izim2g): the agent's /meeting proposes, the person picks in the Inbox.
   meetings: [] as Meeting[],

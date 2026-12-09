@@ -94,3 +94,13 @@ export async function setProof(gwDir: string, proof: Proof): Promise<void> {
   await keepOutOfGit(gwDir, 'local.json')
   await keepOutOfGit(gwDir, 'proof/')
 }
+
+/** All of local.json, for settings kept elsewhere (the meeting's transcriber). */
+export async function readLocal(gwDir: string): Promise<Record<string, unknown>> {
+  return read(gwDir)
+}
+
+export async function writeLocal(gwDir: string, data: Record<string, unknown>): Promise<void> {
+  await writeFile(file(gwDir), JSON.stringify(data, null, 2) + '\n')
+  await keepOutOfGit(gwDir, 'local.json')
+}

@@ -89,6 +89,8 @@
       .steps button:disabled { opacity: .35; cursor: default; }
       .steps svg { width: 14px; height: 14px; }
       .card .on-what { font-size: 12px; color: #e8e6e3; margin-bottom: 8px; line-height: 1.35; }
+      .rec-dot { display: none; width: 8px; height: 8px; border-radius: 4px; background: #f43f5e; animation: gwpulse 1.4s ease-in-out infinite; }
+      @keyframes gwpulse { 50% { opacity: .35; } }
       .pill-test { display: none; align-items: center; gap: 5px; margin: -8px -12px -8px 2px; padding: 8px 12px 8px 9px; border-left: 1px solid rgba(255,255,255,.18); border-radius: 0 999px 999px 0; }
       .pill-test:hover { background: rgba(255,255,255,.08); }
       .pill.on .pill-test { border-left-color: rgba(255,255,255,.4); }
@@ -228,7 +230,7 @@
       <button class="fold" title="Fold into a small tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m19.5 8.25-7.5 7.5-7.5-7.5" /></svg></button>
     </div>
     <button class="tab" title="grndwrk: open the bar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" /></svg>grndwrk</button>
-    <button class="pill" title="Comment on this page (${ALT}+C). Drag to move it; drop it on the bottom edge for a bar. Hold it down, or right-click, for more.">
+    <button class="pill" title="Comment on this page (${ALT}+C). Drag to move it; drop it on the bottom edge for a bar. Hold it down, or right-click, for more."><span class="rec-dot" title="A meeting is recording on this Mac"></span>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" /></svg>
       <span>Comment</span>
       <span class="pill-test" title="Fixes ready to test on this site"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.75 3.104v5.714a2.25 2.25 0 0 1-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 0 1 4.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0 1 12 15a9.065 9.065 0 0 0-6.23-.693L5 14.5m14.8.8 1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0 1 12 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5" /></svg><span class="pill-count"></span></span>
@@ -1571,6 +1573,7 @@
     }
     const rule = () => items.push(document.createElement('hr'))
     if (tests.length) item(tests.length === 1 ? 'Test 1 fix' : `Test ${tests.length} fixes`, openTests)
+    if (meeting) item('Mark this moment in the meeting', markMeeting)
     item('Comment on this page', () => setPicking(true))
     if (waiting) item(`Save ${waiting} waiting ${waiting === 1 ? 'comment' : 'comments'} as a file`, saveFile)
     if (store) {
@@ -1698,6 +1701,55 @@
   // A test started on another page continues here, once its page has loaded.
   // Opened from the map's Test in the product: #grndwrk-test=<id>. The address carries no
   // authority: only a test this site's own list offers is started.
+  // A meeting recording on this Mac (n_izim2g): a red dot on the button, and the pages opened and what was
+  // clicked are logged with their time, so what is said is tied to what was on screen. Never a field's value.
+  // Only on the product's own pages (the server answers nothing elsewhere), never through the relay or a store.
+  let meeting = null
+  let lastClick = ''
+  const sendMeeting = (events) => {
+    if (!meeting || relay) return
+    fetch(`${base}/__grndwrk/meeting-log`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events }) }).catch(() => {})
+  }
+  const logPage = () => sendMeeting([{ at: Date.now(), kind: 'page', path: location.pathname, title: document.title.slice(0, 120) }])
+  async function checkMeeting() {
+    if (relay || document.visibilityState !== 'visible') return
+    let now = null
+    try {
+      const res = await fetch(`${base}/__grndwrk/meeting`, { cache: 'no-store' })
+      now = res.ok ? (await res.json()).meeting : null
+    } catch {}
+    const started = !meeting && now
+    meeting = now
+    for (const d of root.querySelectorAll('.rec-dot')) d.style.display = meeting ? 'inline-block' : 'none'
+    if (started) logPage()
+  }
+  function markMeeting() {
+    sendMeeting([{ at: Date.now(), kind: 'mark', path: location.pathname, text: lastClick }])
+    flash('Marked in the meeting')
+  }
+  document.addEventListener('click', (e) => {
+    if (!meeting || e.composedPath().some((n) => n === host)) return
+    const el = e.target instanceof Element ? e.target.closest('button, a, [role=button], [role=tab], [role=menuitem], label, summary, input[type=submit], input[type=button]') : null
+    if (!el) return
+    // What the person sees on it, never what a field holds.
+    const words = (el.getAttribute('aria-label') || (el instanceof HTMLInputElement ? el.value : el.textContent) || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+    lastClick = words
+    sendMeeting([{ at: Date.now(), kind: 'click', path: location.pathname, text: words }])
+  }, true)
+  addEventListener('popstate', logPage)
+  for (const k of ['pushState', 'replaceState']) {
+    const orig = history[k]
+    history[k] = function (...args) {
+      const before = location.pathname
+      const out = orig.apply(this, args)
+      if (location.pathname !== before) logPage()
+      return out
+    }
+  }
+  checkMeeting()
+  setInterval(checkMeeting, 5000)
+  document.addEventListener('visibilitychange', checkMeeting)
+
   const testAsked = /^#grndwrk-test=([A-Za-z0-9_-]{1,64})$/.exec(location.hash)
   if (testAsked) {
     try { history.replaceState(history.state, '', location.pathname + location.search) } catch {}

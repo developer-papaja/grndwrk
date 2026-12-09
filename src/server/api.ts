@@ -19,6 +19,7 @@ import { changeOwnEntry, EntryRefused, removeOwnEntry } from '../store/threads.j
 import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../store/local.js'
 import { listProof, openProof } from '../store/proof.js'
 import { applyMeeting, listMeetings } from '../store/meetings.js'
+import { addAudio, addLog, currentMeeting, meetingInfo, setTranscriberModel, startMeeting, stopMeeting, transcribe, transcriber } from './meeting.js'
 import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
 import { docOnDisk, listDocs, readDoc } from './docs.js'
@@ -76,6 +77,18 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       } catch (err) {
         throw new BadInput(err instanceof Error ? err.message : String(err))
       }
+    }
+
+    // A meeting's sound, as raw bytes like a picture: a page on another site cannot send an audio type without asking first.
+    const audioMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/audio$/)
+    if (audioMatch && method === 'POST') {
+      if (!/^audio\//.test(String(req.headers['content-type'] ?? ''))) throw new BadInput('Send the sound as audio/webm')
+      try {
+        await addAudio(ctx.gwDir, audioMatch[1], await readRaw(req, 20_000_000))
+      } catch (err) {
+        throw new BadInput((err as Error).message)
+      }
+      return send(res, 200, { ok: true })
     }
 
     if ((method === 'POST' || method === 'PATCH') && !isJson(req)) return send(res, 415, { error: 'Send JSON' })
@@ -396,6 +409,45 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       const segment = await setOnlyHere(ctx.gwDir, segmentAct[1], b.on)
       if (!segment) throw new NotFound(segmentAct[1])
       return send(res, 200, segment)
+    }
+    // Recording a meeting on this Mac (n_izim2g step 2): the map's tab sends the sound, the map and the button log what was on screen.
+    if (url.pathname === '/api/meetings/current' && method === 'GET') {
+      const t = await transcriber(ctx.gwDir)
+      return send(res, 200, { meeting: await currentMeeting(ctx.gwDir), transcriber: { command: !!t.command, model: t.model } })
+    }
+    if (url.pathname === '/api/meetings/start' && method === 'POST') {
+      const b = (await readBody(req)) as { title?: unknown }
+      return send(res, 200, await startMeeting(ctx.gwDir, typeof b.title === 'string' ? b.title : ''))
+    }
+    if (url.pathname === '/api/meetings/transcriber' && method === 'PATCH') {
+      const b = (await readBody(req)) as { model?: unknown }
+      try {
+        await setTranscriberModel(ctx.gwDir, typeof b.model === 'string' ? b.model : '')
+      } catch (err) {
+        throw new BadInput((err as Error).message)
+      }
+      const t = await transcriber(ctx.gwDir)
+      return send(res, 200, { command: !!t.command, model: t.model })
+    }
+    const recMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/(log|stop|retry)$/)
+    if (recMatch && method === 'POST') {
+      const [, id, what] = recMatch
+      if (what === 'log') {
+        const b = (await readBody(req)) as { events?: unknown }
+        return send(res, 200, { logged: await addLog(ctx.gwDir, id, Array.isArray(b.events) ? b.events : []) })
+      }
+      if (what === 'stop') {
+        try {
+          return send(res, 200, await stopMeeting(ctx.gwDir, id))
+        } catch (err) {
+          throw new BadInput((err as Error).message)
+        }
+      }
+      const info = await meetingInfo(ctx.gwDir, id)
+      if (info?.state !== 'failed') throw new BadInput('Only a meeting whose transcribing failed is tried again')
+      info.state = 'transcribing'
+      void transcribe(ctx.gwDir, info)
+      return send(res, 200, info)
     }
     // What was said in a meeting, waiting to be picked (n_izim2g): on this machine only, written by the agent's /meeting.
     if (url.pathname === '/api/meetings' && method === 'GET') return send(res, 200, await listMeetings(ctx.gwDir))

@@ -739,7 +739,20 @@ export interface ProofFile { name: string; kind: 'video' | 'picture'; step: numb
 export const fetchRuntime = async () => ({ app: null as string | null, proxied: false, proof: null as ProofSetting | null })
 // A meeting's transcript and proposals stay on the Mac that made them: a store's page has none.
 export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string }
-export interface Meeting { id: string; title: string; date: string; items: MeetingItem[] }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean }
+export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string }
+export interface Transcriber { command: boolean; model: string | null }
+// Meetings are recorded and transcribed on a Mac, never through a store's page.
+const onMac = async (): Promise<never> => {
+  throw new Error('Meetings are recorded on your Mac, in its own grndwrk')
+}
+export const fetchCurrentMeeting = async () => ({ meeting: null as RecordingMeeting | null, transcriber: { command: false, model: null } as Transcriber })
+export const startMeetingCall = (_title: string): Promise<RecordingMeeting> => onMac()
+export const stopMeetingCall = (_id: string): Promise<RecordingMeeting> => onMac()
+export const retryMeetingCall = (_id: string): Promise<RecordingMeeting> => onMac()
+export const logMeeting = async (_id: string, _events: Record<string, unknown>[]) => ({ logged: 0 })
+export const saveTranscriberModel = (_model: string): Promise<Transcriber> => onMac()
+export const sendMeetingAudio = (_id: string, _piece: Blob): Promise<void> => onMac()
 export const fetchMeetings = async () => [] as Meeting[]
 export const applyMeeting = async (_id: string, _pick: unknown): Promise<Meeting> => {
   throw new Error('Meetings are kept on each Mac, not in the store')

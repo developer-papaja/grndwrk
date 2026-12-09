@@ -85,6 +85,14 @@ Alpine.effect(() => {
 // grey while grndwrk is not connected, with a red dot while someone waits to be
 // allowed (a number was too small to read at a tab's size; the title has the count).
 const xml = (text: string) => text.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`)
+// While a meeting records in this tab, what comes on screen is logged with its time (n_izim2g).
+let lastOnScreen = ''
+Alpine.effect(() => {
+  const key = [state.view, state.selectedId, state.screenId, state.featureId, state.sitemapPanel, state.rec?.id].join('|')
+  if (key === lastOnScreen) return
+  lastOnScreen = key
+  if (state.rec) state.logOnScreen()
+})
 function badgeIcon(initials: string, color: string, connected: boolean, waiting: number): string {
   const letters = initials.slice(0, 3)
   const size = letters.length > 2 ? 11 : letters.length > 1 ? 14 : 18
@@ -163,6 +171,7 @@ const handlers = {
     void state.loadScreens()
     void state.loadFeatures()
     void state.loadMeetings()
+    void state.loadRecording()
     void state.loadPersonas()
     void state.loadPairRequests()
     void state.loadSiteRequests()

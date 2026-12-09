@@ -15,6 +15,7 @@ import { listScreens } from '../store/screens.js'
 import { listPersonas } from '../store/personas.js'
 import { screenContext } from '../shared/screen-context.js'
 import { isTailnetHost, plainIp, type Tailnet } from './tailnet.js'
+import { addLog, currentMeeting } from './meeting.js'
 
 /**
  * Sits in front of the product's dev server and adds the comment overlay to
@@ -104,11 +105,11 @@ export async function handleOverlay(req: IncomingMessage, res: ServerResponse, c
     // Testing built fixes on the page they were made on. Only for the page's
     // own server (the proxy) or a site the person allowed, never asking, and
     // only that site's own comments that are ready to test.
-    if (['tests', 'tested', 'show', 'screen'].includes(name) && req.method !== 'OPTIONS') {
+    if (['tests', 'tested', 'show', 'screen', 'meeting', 'meeting-log'].includes(name) && req.method !== 'OPTIONS') {
       await handleTests(req, res, ctx, name, origin, sameOrigin, cors)
       return true
     }
-    if (['feedback', 'tested', 'show'].includes(name) && req.method === 'OPTIONS') {
+    if (['feedback', 'tested', 'show', 'meeting-log'].includes(name) && req.method === 'OPTIONS') {
       // The browser asks before a page on another origin sends JSON. Only local development addresses get a yes.
       if (!cors['Access-Control-Allow-Origin']) {
         res.writeHead(403).end()
@@ -184,6 +185,11 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
   // Tailscale device included) or the --app address. Another allowed site gets only the comments made on it.
   const product = sameOrigin || !origin || (!!ctx.product && origin === ctx.product)
   if (name === 'tests' && req.method === 'GET') return reply(200, { tests: await webTests(ctx.store, site, await listScreens(ctx.gwDir), product) })
+  // A meeting recording on this Mac (n_izim2g): the product's button shows it and logs the pages and clicks. The product only.
+  if (name === 'meeting' && req.method === 'GET') {
+    const m = product ? await currentMeeting(ctx.gwDir) : null
+    return reply(200, { meeting: m ? { id: m.id, title: m.title, started: m.started } : null })
+  }
   // The screen the page is, for the button's menu: its purpose and who it is for, from the map.
   if (name === 'screen' && req.method === 'GET') {
     const path = new URL(req.url ?? '/', 'http://x').searchParams.get('path') ?? '/'
@@ -193,6 +199,12 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
   }
   if (req.method !== 'POST' || !(req.headers['content-type'] ?? '').startsWith('application/json')) return reply(415, { error: 'Send JSON' })
   const body = JSON.parse((await readAll(req, 20_000)).toString('utf8'))
+  if (name === 'meeting-log') {
+    const m = product ? await currentMeeting(ctx.gwDir) : null
+    if (!m) return reply(404, { error: 'No meeting is recording' })
+    const events = Array.isArray(body?.events) ? (body.events as unknown[]).map((e) => (e && typeof e === 'object' ? { ...(e as object), where: site } : e)) : []
+    return reply(200, { logged: await addLog(ctx.gwDir, m.id, events) })
+  }
   if (name === 'tested') {
     const state = await testedOnWeb(ctx.store, site, body, await listScreens(ctx.gwDir), product)
     if (!state) return reply(404, { error: 'No fix to test by that id' })

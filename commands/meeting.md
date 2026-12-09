@@ -16,7 +16,7 @@ Read the transcript of a meeting and propose what should go into this project's 
 
 ## Propose
 
-One item for each thing worth keeping. Fewer, clear items beat many small ones; skip small talk and what was only repeated.
+One item for each thing worth keeping. Fewer, clear items beat many small ones; skip small talk and what was only repeated. Skip what the map already holds (a thought, a decision or an answer that says the same): name it in your report instead. Propose only what is new or changes something, and then name the thought it adds to in `text` (`Adds to n_abc123.`).
 
 - **comment**: something said about a screen (what is wrong, unclear or should change there). Give `screen` (its `p_` id) and, when clear, `feature` (as that screen lists it, or a feature across screens by its name).
 - **answer**: something said that answers a question open in the map. Give `on` (the thought's, screen's or feature's id) and `question` (the question's first line, exactly as it is written there). Only when it really answers it; a half answer is a `thought` that says what is still open.
@@ -25,7 +25,7 @@ One item for each thing worth keeping. Fewer, clear items beat many small ones; 
 
 A decision or a thought about one screen may give `screen` (and `feature`) too, like a comment. When it settles or adds to a thought already in the map, say so in `text` with that thought's id (`Settles n_abc123.`).
 
-Each item: a short `title` in plain words (the person reads it at a glance), `text` with a sentence or two of what was meant, `quote` with the words as said (shortened with "..." when long), and `at` with when it was said. Keep `title` and `text` in the map's language (see Language below); leave `quote` as it was said.
+Each item: a short `title` in plain words (the person reads it at a glance), `text` with a sentence or two of what was meant, `quote` with the words as said (shortened with "..." when long), and `at` with when it was said, as the transcript's time for those words (`04:12`; in a meeting grndwrk recorded, the `[04:12]` before the line). Keep `title` and `text` in the map's language (see Language below); leave `quote` as it was said.
 
 ## Write
 

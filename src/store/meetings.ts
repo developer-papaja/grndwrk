@@ -53,6 +53,11 @@ export interface Meeting {
   title: string
   date: string
   items: Proposal[]
+  /** A meeting grndwrk recorded: where it is (recording, transcribing, transcribed, failed), and why it failed. */
+  state?: string
+  problem?: string
+  /** Whether /meeting has proposed anything from it yet. */
+  proposed: boolean
 }
 
 const one = (v: unknown, max: number) => (typeof v === 'string' ? cleanText(v).replace(/\s+/g, ' ').trim().slice(0, max) : '')
@@ -112,10 +117,21 @@ export async function listMeetings(gwDir: string): Promise<Meeting[]> {
 export async function readMeeting(gwDir: string, id: string): Promise<Meeting | null> {
   if (!ID.test(id)) return null
   const p = (await readJson(join(dir(gwDir, id), 'proposals.json'))) as Record<string, unknown> | null
-  if (!p || !Array.isArray(p.items)) return null
+  // A meeting grndwrk recorded, with or without proposals yet.
+  const rec = (await readJson(join(dir(gwDir, id), 'meeting.json'))) as Record<string, unknown> | null
+  if (!(p && Array.isArray(p.items)) && !rec) return null
   const state = ((await readJson(join(dir(gwDir, id), 'state.json'))) ?? {}) as Record<string, { state: 'added' | 'dropped'; added?: string }>
-  const items = p.items.slice(0, 200).map((it) => parseItem(it, state)).filter((x): x is Proposal => !!x)
-  return { id, title: one(p.title, 120) || 'A meeting', date: /^\d{4}-\d{2}-\d{2}$/.test(String(p.date)) ? String(p.date) : '', items }
+  const items = p && Array.isArray(p.items) ? p.items.slice(0, 200).map((it) => parseItem(it, state)).filter((x): x is Proposal => !!x) : []
+  const date = String(p?.date ?? rec?.date ?? '')
+  return {
+    id,
+    title: one(p?.title, 120) || one(rec?.title, 120) || 'A meeting',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
+    items,
+    proposed: !!(p && Array.isArray(p.items)),
+    ...(typeof rec?.state === 'string' ? { state: one(rec.state, 20) } : {}),
+    ...(typeof rec?.problem === 'string' ? { problem: one(rec.problem, 400) } : {}),
+  }
 }
 
 /** Where a thought made from a meeting says it came from. */

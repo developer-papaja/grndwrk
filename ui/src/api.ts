@@ -118,7 +118,21 @@ export const fetchProof = (id: string) => request<ProofFile[]>('GET', `/api/proo
 export const saveProofSetting = (proof: ProofSetting) => request<{ proof: ProofSetting }>('PATCH', '/api/local', { proof })
 // What was said in a meeting, waiting to be picked (n_izim2g); on this Mac only.
 export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string }
-export interface Meeting { id: string; title: string; date: string; items: MeetingItem[] }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean }
+export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string }
+export interface Transcriber { command: boolean; model: string | null }
+// Recording a meeting on this Mac (n_izim2g step 2).
+export const fetchCurrentMeeting = () => request<{ meeting: RecordingMeeting | null; transcriber: Transcriber }>('GET', '/api/meetings/current')
+export const startMeetingCall = (title: string) => request<RecordingMeeting>('POST', '/api/meetings/start', { title })
+export const stopMeetingCall = (id: string) => request<RecordingMeeting>('POST', `/api/meetings/${encodeURIComponent(id)}/stop`, {})
+export const retryMeetingCall = (id: string) => request<RecordingMeeting>('POST', `/api/meetings/${encodeURIComponent(id)}/retry`, {})
+export const logMeeting = (id: string, events: Record<string, unknown>[]) => request<{ logged: number }>('POST', `/api/meetings/${encodeURIComponent(id)}/log`, { events })
+export const saveTranscriberModel = (model: string) => request<Transcriber>('PATCH', '/api/meetings/transcriber', { model })
+/** A piece of the sound, as the recorder hands it over. */
+export async function sendMeetingAudio(id: string, piece: Blob): Promise<void> {
+  const res = await fetch(`/api/meetings/${encodeURIComponent(id)}/audio`, { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: piece })
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'The sound was not kept')
+}
 export const fetchMeetings = () => request<Meeting[]>('GET', '/api/meetings').catch(() => [] as Meeting[])
 export const applyMeeting = (id: string, pick: { add: { id: string; title?: string; text?: string }[]; drop: string[] }) => request<Meeting>('POST', `/api/meetings/${encodeURIComponent(id)}/apply`, pick)
 export const fetchPairRequests = () => request<PairRequest[]>('GET', '/api/pair').catch(() => [] as PairRequest[])

@@ -10,7 +10,7 @@ status: open
 created: 2026-12-09
 built: 2026-12-09
 by: Måns Brengesjö
-summary: "Step 1 built, not committed: /meeting and the From the meeting list in the Inbox. Recording comes next."
+summary: "Steps 1 and 2 built, not committed: /meeting with the From the meeting list, and recording on the Mac. The phone comes next."
 ---
 When I show a feature to a colleague, on my phone or in the browser, everything we say is what I later have to write to the agent myself. I want Start meeting: it records the discussion while we go through the UI, transcribes it, and the feedback lands in the map directly. Sometimes it is a presentation of things in grndwrk instead.
 
