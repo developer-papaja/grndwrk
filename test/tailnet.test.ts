@@ -51,7 +51,10 @@ describe('--tailscale (n_cs5yiu)', () => {
     const own = ['100.101.2.3', 'clinic-mac.tail1234.ts.net']
     expect(isTailnetHost('100.101.2.3:7778', own)).toBe(true)
     expect(isTailnetHost('Clinic-Mac.tail1234.ts.net:7778', own)).toBe(true)
-    expect(isTailnetHost('other.tail1234.ts.net', own)).toBe(true)
+    expect(isTailnetHost('clinic-mac:7778', own)).toBe(true)
+    // Another ts.net name, even in the same tailnet: not this Mac's.
+    expect(isTailnetHost('other.tail1234.ts.net', own)).toBe(false)
+    expect(isTailnetHost('attacker.tail9999.ts.net', own)).toBe(false)
     // Another address, a domain a web page could own (DNS rebinding), localhost: refused.
     expect(isTailnetHost('100.101.2.4:7778', own)).toBe(false)
     expect(isTailnetHost('evil.example', own)).toBe(false)
@@ -127,5 +130,23 @@ describe('--tailscale (n_cs5yiu)', () => {
     expect(button.body).toContain('ts\\.net')
     // A page elsewhere still gets nothing.
     expect((await get(port, '/__grndwrk/feedback.js', host, { referer: 'https://evil.example/' })).status).toBe(403)
+  })
+
+  it('never passes on what a device says about where it is, only its own address', async () => {
+    let seen: Record<string, unknown> = {}
+    const app = createServer((req, res) => {
+      seen = req.headers
+      res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok')
+    })
+    const devices = { check: async () => 'allowed' } as unknown as Tailnet
+    const proxy = createProxy({ target: new URL(`http://localhost:${await listen(app)}`), gwDir: gw, store, nodes: new NodeSync(() => store.list()), tailnet: { devices, own: ['100.101.2.3'] } })
+    servers.push(app, proxy)
+    const port = await listen(proxy)
+    await get(port, '/api', `100.101.2.3:${port}`, { 'x-forwarded-for': '127.0.0.1', 'x-real-ip': '127.0.0.1', forwarded: 'for=127.0.0.1', 'x-forwarded-host': 'localhost' })
+    // The test connects from 127.0.0.1, so that is the device's own address here; what it claimed is gone.
+    expect(seen['x-forwarded-for']).toBe('127.0.0.1')
+    expect(seen['x-real-ip']).toBeUndefined()
+    expect(seen.forwarded).toBeUndefined()
+    expect(seen['x-forwarded-host']).toBeUndefined()
   })
 })

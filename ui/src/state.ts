@@ -1290,7 +1290,7 @@ export const state = Alpine.reactive({
   testInProductUrl(entry: number): string {
     const n = this.selected
     if (!n || !this.runtime.proxied || !this.runtime.app || this.testableEntry !== entry) return ''
-    const sitePath = (p: string) => /^\/(?![/\\])[^\s?#]*$/.test(p) && !p.includes('..')
+    const sitePath = (p: string) => /^\/(?![/\\])[^\s?#%]*$/.test(p) && !p.includes('..')
     const read = this.testSteps(this.thread[entry]?.text ?? '')
     let path = read.places.find((p) => p?.kind === 'web' && !!p.path && sitePath(p.path))?.path ?? ''
     if (!path && typeof n.extra?.url === 'string') {
@@ -5493,7 +5493,8 @@ export function md(text: string): string {
 
 const SANITIZE = {
   FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'option', 'svg', 'math', 'iframe', 'object', 'embed', 'video', 'audio', 'source', 'link', 'meta', 'base', 'template', 'dialog'],
-  FORBID_ATTR: ['style', 'srcset', 'action', 'formaction', 'autofocus', 'tabindex', 'id', 'name'],
+  // No class either: the map's own classes (fixed inset-0 z-50) would let a file draw a fake panel over the map.
+  FORBID_ATTR: ['style', 'class', 'srcset', 'action', 'formaction', 'autofocus', 'tabindex', 'id', 'name'],
   ALLOW_DATA_ATTR: false,
 }
 

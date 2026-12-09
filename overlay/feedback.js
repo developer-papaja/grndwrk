@@ -1337,7 +1337,7 @@
     else if (p && p.kind === 'screen') where.textContent = `In the app: ${p.screen}.`
     else if (p && p.kind === 'web' && typeof p.path === 'string' && location.pathname !== p.path) {
       // Another page of this site: go there; the card carries on when it has loaded.
-      if (!/^\/(?![/\\])[^\s?#]*$/.test(p.path)) where.textContent = 'This step names a page outside this site; it is not followed.'
+      if (!/^\/(?![/\\])[^\s?#%]*$/.test(p.path) || p.path.includes('..')) where.textContent = 'This step names a page outside this site; it is not followed.'
       else {
         saveRun()
         try { sessionStorage.setItem(TESTING, t.id) } catch {}

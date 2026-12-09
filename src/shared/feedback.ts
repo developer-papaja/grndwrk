@@ -89,7 +89,8 @@ export function stepPlace(step: string): { text: string; place: StepPlace | null
   const on = target(parts[1])
   if (!on) return { text: step, place: null }
   // A path on this site only: no other host, no backslash, no query, no spaces.
-  if (/^\/(?![/\\])[A-Za-z0-9._~%/:@!$&'()*+,;=-]*$/.test(where) && !where.includes('..')) return { text, place: { kind: 'web', path: where, ...on } }
+  // No % either: an encoded dot or slash (.%2e, %2F) would pass the checks and be decoded by the product.
+  if (/^\/(?![/\\])[A-Za-z0-9._~/:@!$&'()*+,;=-]*$/.test(where) && !where.includes('..')) return { text, place: { kind: 'web', path: where, ...on } }
   if (/^[\p{L}\p{N}][\p{L}\p{N} ._'-]{0,60}$/u.test(where)) return { text, place: { kind: 'screen', screen: where, ...on } }
   return { text: step, place: null }
 }

@@ -42,7 +42,9 @@ export const plainIp = (ip: string) => ip.replace(/^::ffff:/, '')
 export function isTailnetHost(host: string | undefined, own: string[]): boolean {
   const name = (host ?? '').replace(/:\d+$/, '').toLowerCase()
   if (!name) return false
-  return own.includes(name) || /^[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$/.test(name)
+  // Only this Mac's own: its addresses, its MagicDNS name, and that name's first part (MagicDNS answers it too).
+  // Any other ts.net name belongs to someone, maybe another tailnet, and is refused.
+  return own.includes(name) || own.some((o) => o.endsWith('.ts.net') && o.split('.')[0] === name)
 }
 
 /** Where the Tailscale command line is: on the PATH, or inside the Mac app. */

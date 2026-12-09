@@ -65,13 +65,17 @@ describe('a built thought tested in the product (n_exhy0w)', () => {
     const id = (await store.create({ title: 'Book from the list', type: 'idea' })).upserted[0].id
     const steps = 'Built.\n\nTo test:\n1. Press Book. [at: /visits/new · "Book"]\n2. Run the check. [at: terminal]'
     await store.update(id, { built: '2026-12-08', body: appendEntry('', 'claude', steps, '2026-12-08') })
-    const [t] = (await webTests(store, 'http://shop.localhost:7778', [screen])) as Record<string, unknown>[]
+    // Another allowed site, not the product, gets none of the project's built thoughts.
+    expect(await webTests(store, 'http://other.localhost:3000', [screen])).toEqual([])
+    const [t] = (await webTests(store, 'http://shop.localhost:7778', [screen], true)) as Record<string, unknown>[]
     expect(t).toMatchObject({ id, kind: 'thought', path: '/visits/new', steps: ['Press Book.', 'Run the check.'] })
     expect(t.places).toEqual([{ kind: 'web', path: '/visits/new', text: 'Book' }, { kind: 'terminal' }])
     // Another round's result settles nothing.
-    expect(await testedOnWeb(store, 'http://shop.localhost:7778', { id, works: true, round: '0000000000000000' }, [screen])).toBeNull()
+    expect(await testedOnWeb(store, 'http://shop.localhost:7778', { id, works: true, round: '0000000000000000' }, [screen], true)).toBeNull()
+    await expect(testedOnWeb(store, 'http://shop.localhost:7778', { id, works: true }, [screen], true)).rejects.toThrow(/round/)
+    expect(await testedOnWeb(store, 'http://other.localhost:3000', { id, works: true, round: fixRound((await store.get(id))!.body) }, [screen])).toBeNull()
     const n = (await store.get(id))!
-    expect(await testedOnWeb(store, 'http://shop.localhost:7778', { id, works: true, round: fixRound(n.body) }, [screen])).toBe('fixed')
+    expect(await testedOnWeb(store, 'http://shop.localhost:7778', { id, works: true, round: fixRound(n.body) }, [screen], true)).toBe('fixed')
     const done = (await store.get(id))!
     expect(done.status).toBe('settled')
     expect(done.body).toContain('Tested in the browser: it works. Marked done.')
@@ -81,7 +85,7 @@ describe('a built thought tested in the product (n_exhy0w)', () => {
     await store.update(a, { built: '2026-12-08', screen: 'p_visits', body: appendEntry('', 'claude', 'Built.\n\nTo test:\n1. Look at it.', '2026-12-08') } as never)
     const b = (await store.create({ title: 'Nowhere', type: 'idea' })).upserted[0].id
     await store.update(b, { built: '2026-12-08', body: appendEntry('', 'claude', 'Built.\n\nTo test:\n1. Run it.', '2026-12-08') })
-    const list = (await webTests(store, 'http://shop.localhost:7778', [screen])) as Record<string, unknown>[]
+    const list = (await webTests(store, 'http://shop.localhost:7778', [screen], true)) as Record<string, unknown>[]
     expect(list.map((t) => [t.id, t.path]).sort()).toEqual([[a, '/visits'], [b, '']].sort())
   })
 })

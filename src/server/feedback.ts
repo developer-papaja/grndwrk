@@ -416,7 +416,7 @@ function webTestOf(n: GNode | undefined, origin: string): GNode | null {
   return n && at && feedbackState(n) === 'ready' && at.origin === origin && /^\/(?![/\\])/.test(at.pathname) ? n : null
 }
 
-const sitePath = (p: string) => /^\/(?![/\\])/.test(p) && !/[\s?#]/.test(p) && !p.includes('..')
+const sitePath = (p: string) => /^\/(?![/\\])/.test(p) && !/[\s?#%]/.test(p) && !p.includes('..')
 
 /**
  * Anything else ready to test that the site's button guides the person through
@@ -442,10 +442,10 @@ function thoughtTestOf(n: GNode | undefined, screens: Screen[]): { node: GNode; 
  * test. What the page needs to show them: the words, what changed, the steps,
  * and where (the path, and the element by selector and label).
  */
-export async function webTests(store: NodeStore, origin: string, screens: Screen[] = []) {
+export async function webTests(store: NodeStore, origin: string, screens: Screen[] = [], product = false) {
   const all = await store.list()
-  // Thoughts the agent built, guided through one step at a time like the comments' fixes.
-  const thoughts = all.flatMap((n) => {
+  // Thoughts the agent built, guided through one step at a time like the comments' fixes: on the product only.
+  const thoughts = (product ? all : []).flatMap((n) => {
     const t = thoughtTestOf(n, screens)
     if (!t) return []
     const { fix, test, checks } = lastFix(n.body)
@@ -475,25 +475,25 @@ export async function webTests(store: NodeStore, origin: string, screens: Screen
 }
 
 /** The person tested a built fix on the site it was made on: `{ id, works, note? }`. */
-export async function testedOnWeb(store: NodeStore, origin: string, body: unknown, screens: Screen[] = []): Promise<'fixed' | 'incoming' | null> {
+export async function testedOnWeb(store: NodeStore, origin: string, body: unknown, screens: Screen[] = [], product = false): Promise<'fixed' | 'incoming' | null> {
   const b = (body ?? {}) as Record<string, unknown>
-  if (typeof b.id !== 'string' || typeof b.works !== 'boolean') throw new BadInput('Send { id, works, note? }')
+  if (typeof b.id !== 'string' || typeof b.works !== 'boolean' || typeof b.round !== 'string') throw new BadInput('Send { id, round, works, note? }')
   const found = (await store.list()).find((x) => x.id === b.id)
-  // A result for another round (the agent built again since) settles nothing.
-  if (typeof b.round === 'string' && found && b.round !== fixRound(found.body)) return null
+  // A result for another round (the agent built again since), or one sent again later, settles nothing.
+  if (!found || b.round !== fixRound(found.body)) return null
   const n = webTestOf(found, origin)
   if (n) return settle(store, n, b.works, b.note, 'in the browser')
-  const t = thoughtTestOf(found, screens)
+  const t = product ? thoughtTestOf(found, screens) : null
   if (!t) return null
   // A phone's comment tested in the browser settles as a comment does; a thought as the map does.
   return isFeedback(t.node) ? settle(store, t.node, b.works, b.note, 'in the browser') : testedInMap(store, t.node.id, { works: b.works, note: b.note }, 'in the browser')
 }
 
 /** A comment made on this site, ready to test, that may be opened in the map. */
-export async function webTestId(store: NodeStore, origin: string, id: unknown, screens: Screen[] = []): Promise<string | null> {
+export async function webTestId(store: NodeStore, origin: string, id: unknown, screens: Screen[] = [], product = false): Promise<string | null> {
   if (typeof id !== 'string') return null
   const n = (await store.list()).find((x) => x.id === id)
-  return webTestOf(n, origin)?.id ?? thoughtTestOf(n, screens)?.node.id ?? null
+  return webTestOf(n, origin)?.id ?? (product ? thoughtTestOf(n, screens)?.node.id : null) ?? null
 }
 
 /** Delete comments the device sent, when it still holds their keys. Returns the ids deleted. */

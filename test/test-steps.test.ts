@@ -143,7 +143,7 @@ describe('where a step happens (n_exhy0w)', () => {
     ])
   })
   it('never takes a place that leads off the site, and leaves a malformed one in the words', () => {
-    for (const bad of ['//evil.example', '/\\evil', 'https://evil.example/x', '/a/../b', '/a?x=1', '/a b']) {
+    for (const bad of ['//evil.example', '/\\evil', 'https://evil.example/x', '/a/../b', '/a?x=1', '/a b', '/a/.%2e/.%2e/x', '/%2F%2Fevil.example', '/%5Cevil']) {
       expect(stepPlace(`Open it. [at: ${bad} · "Go"]`).place).toBeNull()
     }
     expect(stepPlace('Open it. [at: /a · <script>]').place).toBeNull()

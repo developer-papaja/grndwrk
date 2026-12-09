@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { listProof, readProof } from '../src/store/proof.js'
+import { listProof, openProof } from '../src/store/proof.js'
 import { proofSetting, setProof } from '../src/store/local.js'
 
 let gw: string
@@ -34,12 +34,12 @@ describe('what the agent recorded of its own test runs (n_1mp8q0)', () => {
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, 'run.webm'), webm)
     await writeFile(join(dir, 'fake.webm'), '<script>alert(1)</script>')
-    expect((await readProof(gw, 'n_book01', 'run.webm'))?.type).toBe('video/webm')
-    expect(await readProof(gw, 'n_book01', 'fake.webm')).toBeNull()
-    expect(await readProof(gw, 'n_book01', '../run.webm')).toBeNull()
+    expect((await openProof(gw, 'n_book01', 'run.webm'))?.type).toBe('video/webm')
+    expect(await openProof(gw, 'n_book01', 'fake.webm')).toBeNull()
+    expect(await openProof(gw, 'n_book01', '../run.webm')).toBeNull()
     await writeFile(join(gw, 'secret.png'), png)
     await symlink(join(gw, 'secret.png'), join(dir, 'linked.png'))
-    expect(await readProof(gw, 'n_book01', 'linked.png')).toBeNull()
+    expect(await openProof(gw, 'n_book01', 'linked.png')).toBeNull()
   })
 
   it('keeps the setting on this machine, and the folder out of git', async () => {

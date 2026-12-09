@@ -14,7 +14,7 @@ import type { Sites } from './sites.js'
 import { listScreens } from '../store/screens.js'
 import { listPersonas } from '../store/personas.js'
 import { screenContext } from '../shared/screen-context.js'
-import { isTailnetHost, type Tailnet } from './tailnet.js'
+import { isTailnetHost, plainIp, type Tailnet } from './tailnet.js'
 
 /**
  * Sits in front of the product's dev server and adds the comment overlay to
@@ -52,6 +52,8 @@ export interface OverlayCtx {
   nodes: NodeSync
   /** Sites the person allowed. Without it only the page's own server (the proxy) may send. */
   sites?: Sites
+  /** The product's own origin (`--app`): with the proxy's own pages, the only place that may test the project's built thoughts. */
+  product?: string
   /** The map's address, to open a comment in it. */
   uiUrl?: () => string
   /** Kept per server: what came in during the current hour. */
@@ -178,7 +180,10 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
     res.writeHead(403).end()
     return
   }
-  if (name === 'tests' && req.method === 'GET') return reply(200, { tests: await webTests(ctx.store, site, await listScreens(ctx.gwDir)) })
+  // The project's own built thoughts and phone fixes go only to the product: the proxy's own pages (an allowed
+  // Tailscale device included) or the --app address. Another allowed site gets only the comments made on it.
+  const product = sameOrigin || !origin || (!!ctx.product && origin === ctx.product)
+  if (name === 'tests' && req.method === 'GET') return reply(200, { tests: await webTests(ctx.store, site, await listScreens(ctx.gwDir), product) })
   // The screen the page is, for the button's menu: its purpose and who it is for, from the map.
   if (name === 'screen' && req.method === 'GET') {
     const path = new URL(req.url ?? '/', 'http://x').searchParams.get('path') ?? '/'
@@ -189,13 +194,13 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
   if (req.method !== 'POST' || !(req.headers['content-type'] ?? '').startsWith('application/json')) return reply(415, { error: 'Send JSON' })
   const body = JSON.parse((await readAll(req, 20_000)).toString('utf8'))
   if (name === 'tested') {
-    const state = await testedOnWeb(ctx.store, site, body, await listScreens(ctx.gwDir))
+    const state = await testedOnWeb(ctx.store, site, body, await listScreens(ctx.gwDir), product)
     if (!state) return reply(404, { error: 'No fix to test by that id' })
     await ctx.nodes.sync()
     return reply(200, { state })
   }
   if (name !== 'show') return reply(405, { error: 'Not here' })
-  const id = await webTestId(ctx.store, site, body?.id, await listScreens(ctx.gwDir))
+  const id = await webTestId(ctx.store, site, body?.id, await listScreens(ctx.gwDir), product)
   if (!id || !ctx.uiUrl) return reply(404, { error: 'No fix to test by that id' })
   reply(200, { opened: await openOnMac(id, ctx.uiUrl()) })
 }
@@ -260,7 +265,13 @@ export function createProxy({ target, gwDir, store, nodes, ca, uiUrl, tailnet, u
 
   function forward(req: IncomingMessage, res: ServerResponse) {
     const here = `http://${req.headers.host}`
-    const headers = { ...req.headers, host: target.host, 'accept-encoding': 'identity' }
+    const headers: Record<string, string | string[] | undefined> = { ...req.headers, host: target.host, 'accept-encoding': 'identity' }
+    if (tailnet) {
+      // A device over Tailscale says nothing about where it is: what it sent is dropped, and its own address is
+      // passed on, so a dev server that trusts 127.0.0.1 (a debug bar, a console) does not take it for this Mac.
+      for (const k of Object.keys(headers)) if (k === 'forwarded' || k === 'x-real-ip' || k.startsWith('x-forwarded-')) delete headers[k]
+      headers['x-forwarded-for'] = plainIp(req.socket.remoteAddress ?? '')
+    }
     // The product sees requests from itself, as when visited directly.
     for (const k of ['origin', 'referer'] as const) {
       if (typeof headers[k] === 'string') headers[k] = (headers[k] as string).replace(here, target.origin)

@@ -85,6 +85,9 @@ export function formatFindings(findings: Finding[]): string {
   if (!findings.length) return 'Every file in the map reads.'
   const label = { error: 'Does not read', fix: 'Fix', question: 'Hidden question' }
   // Messages quote the files, which can come from anyone through git: no control characters reach the terminal.
-  const plain = (t: string) => t.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '')
-  return findings.map((f) => `${label[f.kind]}: ${plain(f.file)}\n  ${plain(f.message)}`).join('\n')
+  // Newlines too: a file name holding one could print a line of its own that reads as grndwrk's (an Update line agents act on).
+  const plain = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')
+  // A path with anything unusual is printed quoted and escaped, so it is plainly a name, never words of grndwrk's.
+  const path = (p: string) => (/^[A-Za-z0-9._@+/-]+$/.test(p) ? p : JSON.stringify(p))
+  return findings.map((f) => `${label[f.kind]}: ${path(f.file)}\n  ${plain(f.message)}`).join('\n')
 }

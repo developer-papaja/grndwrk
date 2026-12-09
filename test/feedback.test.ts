@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { NodeStore } from '../src/store/nodes.js'
 import { NodeSync } from '../src/server/events.js'
 import { createFeedback, importFeedback, markSuspiciousComments, parseFeedback, storiesFor } from '../src/server/feedback.js'
+import { fixRound } from '../src/server/feedback.js'
 import { createProxy, inject } from '../src/server/proxy.js'
 import { appendEntry } from '../src/shared/thread.js'
 import { createLanServer } from '../src/server/lan.js'
@@ -790,15 +791,20 @@ describe('the Comment button loaded by the product itself', () => {
       expect(list).toEqual([{ id: n.id, kind: 'comment', round: expect.stringMatching(/^[0-9a-f]{16}$/), title: 'Cart total is wrong', text: 'Cart total is wrong', fix: 'Fixed the sum.', test: '1. Add two items', steps: ['Add two items'], path: '/cart', selector: 'main > .total', label: 'Total' }])
       // A site not allowed gets nothing; an allowed one cannot touch another site's comment.
       expect((await tests('https://other.test')).status).toBe(403)
-      expect((await post('tested', 'https://shop.test', { id: other.id, works: true })).status).toBe(404)
+      const round = list[0].round
+      const otherRound = fixRound((await store.list()).find((x) => x.id === other.id)!.body)
+      expect((await post('tested', 'https://shop.test', { id: other.id, works: true, round: otherRound })).status).toBe(404)
+      // No round, or another round's: nothing is settled.
+      expect((await post('tested', 'https://shop.test', { id: n.id, works: true })).status).toBe(400)
+      expect((await post('tested', 'https://shop.test', { id: n.id, works: true, round: '0000000000000000' })).status).toBe(404)
       // Rejected: back to incoming, the note quoted.
-      expect(await (await post('tested', 'https://shop.test', { id: n.id, works: false, note: 'Still off by one' })).json()).toEqual({ state: 'incoming' })
+      expect(await (await post('tested', 'https://shop.test', { id: n.id, works: false, note: 'Still off by one', round })).json()).toEqual({ state: 'incoming' })
       const back = (await store.list()).find((x) => x.id === n.id)!
       expect(back.extra?.built).toBeFalsy()
       expect(back.body).toContain('Tested in the browser: rejected, not fixed yet.')
       expect(back.body).toContain('> Still off by one')
       // Only built fixes can be settled.
-      expect((await post('tested', 'https://shop.test', { id: n.id, works: true })).status).toBe(404)
+      expect((await post('tested', 'https://shop.test', { id: n.id, works: true, round: fixRound((await store.list()).find((x) => x.id === n.id)!.body) })).status).toBe(404)
     } finally {
       server.close()
     }

@@ -17,7 +17,7 @@ import { listReleases } from '../store/releases.js'
 import { listShots, readShot } from '../store/shots.js'
 import { changeOwnEntry, EntryRefused, removeOwnEntry } from '../store/threads.js'
 import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../store/local.js'
-import { listProof, readProof } from '../store/proof.js'
+import { listProof, openProof } from '../store/proof.js'
 import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
 import { docOnDisk, listDocs, readDoc } from './docs.js'
@@ -687,25 +687,33 @@ export async function handleFiles(req: IncomingMessage, res: ServerResponse, gwD
   if (proof && req.method === 'GET') {
     const id = decodeSegment(proof[1])
     const name = decodeSegment(proof[2])
-    const found = id === null || name === null ? null : await readProof(gwDir, id, name)
+    const found = id === null || name === null ? null : await openProof(gwDir, id, name)
     if (!found) {
       res.writeHead(404).end()
       return true
     }
-    const head = { 'Content-Type': found.type, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' }
+    // Only the map's own page may show it: another site cannot even embed it to learn that it exists.
+    const head = { 'Content-Type': found.type, 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes', 'Cross-Origin-Resource-Policy': 'same-origin' }
     const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''))
-    const size = found.data.length
+    const size = found.size
+    const send = (status: number, extra: Record<string, string | number>, start: number, end: number) => {
+      res.writeHead(status, { ...head, ...extra, 'Content-Length': size ? end - start + 1 : 0 })
+      if (!size) return res.end()
+      const stream = found.stream(start, end)
+      stream.on('error', () => res.destroy())
+      stream.pipe(res)
+    }
     if (range && (range[1] || range[2])) {
       const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]))
       const end = range[1] && range[2] ? Math.min(size - 1, Number(range[2])) : size - 1
-      if (start >= size || start > end) {
+      if (!Number.isSafeInteger(start) || start >= size || start > end) {
         res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end()
         return true
       }
-      res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 }).end(found.data.subarray(start, end + 1))
+      send(206, { 'Content-Range': `bytes ${start}-${end}/${size}` }, start, end)
       return true
     }
-    res.writeHead(200, { ...head, 'Content-Length': size }).end(found.data)
+    send(200, {}, 0, size - 1)
     return true
   }
   const shot = url.pathname.match(/^\/shots\/(web|ios|android)\/([^/]+)$/)
@@ -713,7 +721,7 @@ export async function handleFiles(req: IncomingMessage, res: ServerResponse, gwD
     const name = decodeSegment(shot[2])
     const found = name === null ? null : await readShot(gwDir, shot[1], name)
     if (!found) res.writeHead(404).end()
-    else res.writeHead(200, { 'Content-Type': found.type, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' }).end(found.data)
+    else res.writeHead(200, { 'Content-Type': found.type, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' }).end(found.data)
     return true
   }
   const m = url.pathname.match(/^\/files\/([^/]+)\/([^/]+)$/)
@@ -725,7 +733,7 @@ export async function handleFiles(req: IncomingMessage, res: ServerResponse, gwD
     res.writeHead(404).end()
     return true
   }
-  res.writeHead(200, { 'Content-Type': image.type, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' }).end(image.data)
+  res.writeHead(200, { 'Content-Type': image.type, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' }).end(image.data)
   return true
 }
 

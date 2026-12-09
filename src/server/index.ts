@@ -76,7 +76,7 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
     app ? [app.origin] : [],
   )
   // Kept by every server with the Comment button together, so the hourly limits are one.
-  const overlay: OverlayCtx = { gwDir, store, nodes, sites, uiUrl: () => comments.uiUrl, used: { hour: 0, comments: 0, bytes: 0 } }
+  const overlay: OverlayCtx = { gwDir, store, nodes, sites, uiUrl: () => comments.uiUrl, used: { hour: 0, comments: 0, bytes: 0 }, ...(app ? { product: new URL(app).origin } : {}) }
 
   // --tailscale: devices on the person's tailnet open the product through the proxy, each allowed once in the map.
   const self = tailscale && app ? await tailnetSelf() : undefined

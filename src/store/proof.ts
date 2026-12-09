@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { LinkRefused, readdir, readFile, stat } from './fs.js'
+import { createReadStream } from 'node:fs'
+import { open, readdir, stat } from './fs.js'
 
 /**
  * What the agent recorded while it tried its own work (n_1mp8q0): videos and
@@ -49,20 +50,33 @@ export async function listProof(gwDir: string, id: string): Promise<ProofFile[]>
       const ext = name.split('.').pop()!.toLowerCase()
       const step = /^step-?(\d{1,2})(?:\D|$)/i.exec(name)
       out.push({ name, kind: TYPES[ext].startsWith('video') ? 'video' : 'picture', step: step ? Number(step[1]) : null, at: Math.round(s.mtimeMs), size: s.size })
-    } catch (err) {
-      if (!(err instanceof LinkRefused)) continue
+    } catch {
+      // A link, or a file gone meanwhile: not listed.
     }
   }
   return out
 }
 
-/** One file to serve, checked by its bytes, or null. */
-export async function readProof(gwDir: string, id: string, name: string): Promise<{ type: string; data: Buffer } | null> {
+/**
+ * One file to serve, checked by its first bytes, or null: its type, size, and a
+ * way to read a part of it, so a video that seeks never reads the whole file
+ * again. The path is checked for links (`fs.ts`) before anything is opened.
+ */
+export async function openProof(gwDir: string, id: string, name: string): Promise<{ type: string; size: number; stream: (start: number, end: number) => NodeJS.ReadableStream } | null> {
   if (!ID.test(id) || !NAME.test(name)) return null
+  const path = join(gwDir, 'proof', id, name)
   try {
-    const data = await readFile(join(gwDir, 'proof', id, name))
-    const type = proofType(data.subarray(0, 16))
-    return type ? { type, data } : null
+    const s = await stat(path)
+    if (!s.isFile()) return null
+    const fh = await open(path, 'r')
+    const head = Buffer.alloc(16)
+    try {
+      await fh.read(head, 0, 16, 0)
+    } finally {
+      await fh.close()
+    }
+    const type = proofType(head)
+    return type ? { type, size: s.size, stream: (start, end) => createReadStream(path, { start, end }) } : null
   } catch {
     return null
   }
