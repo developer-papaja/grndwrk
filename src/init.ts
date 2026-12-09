@@ -32,7 +32,7 @@ export async function init(projectRoot: string, options: { ask?: (question: stri
     await mkdir(join(gw, dir), { recursive: true })
   }
   // What belongs to this machine stays out of git from the start, before anything writes it.
-  for (const entry of ['local.json', 'lan-code', 'lan-devices.json', 'shots/', 'store-sync.json', 'proof/']) await keepOutOfGit(gw, entry)
+  for (const entry of ['local.json', 'lan-code', 'lan-devices.json', 'shots/', 'store-sync.json', 'proof/', 'meetings/']) await keepOutOfGit(gw, entry)
   // Where the map is kept: asked once, for a map not started yet, so one from the store comes in before anything is written.
   const fresh = !(await exists(join(gw, 'project.md'))) && !(await exists(join(gw, 'store.json')))
   if (fresh) await decideStore(projectRoot, gw, options.ask)

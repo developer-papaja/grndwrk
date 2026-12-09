@@ -8,8 +8,9 @@ altitude: 3
 links: [n_lij9fr, n_nzlfi6, n_cwrz7t, n_km57fu, n_j3ppbc]
 status: open
 created: 2026-12-09
+built: 2026-12-09
 by: Måns Brengesjö
-summary: "An idea with a plan from Fable, not built: record a walkthrough of the product, and turn what was said into comments, answers and thoughts."
+summary: "Step 1 built, not committed: /meeting and the From the meeting list in the Inbox. Recording comes next."
 ---
 When I show a feature to a colleague, on my phone or in the browser, everything we say is what I later have to write to the agent myself. I want Start meeting: it records the discussion while we go through the UI, transcribes it, and the feedback lands in the map directly. Sometimes it is a presentation of things in grndwrk instead.
 

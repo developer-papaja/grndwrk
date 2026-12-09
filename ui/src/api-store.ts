@@ -737,6 +737,13 @@ export const placeShot = async (_file: string, _screen: string): Promise<Screen[
 export type ProofSetting = 'video' | 'pictures' | 'both' | 'none'
 export interface ProofFile { name: string; kind: 'video' | 'picture'; step: number | null; at: number; size: number }
 export const fetchRuntime = async () => ({ app: null as string | null, proxied: false, proof: null as ProofSetting | null })
+// A meeting's transcript and proposals stay on the Mac that made them: a store's page has none.
+export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[] }
+export const fetchMeetings = async () => [] as Meeting[]
+export const applyMeeting = async (_id: string, _pick: unknown): Promise<Meeting> => {
+  throw new Error('Meetings are kept on each Mac, not in the store')
+}
 // The agent's recordings stay on the Mac that made them: a store's page has none.
 export const fetchProof = async (_id: string) => [] as ProofFile[]
 export const saveProofSetting = async (_proof: ProofSetting): Promise<{ proof: ProofSetting }> => {

@@ -805,9 +805,9 @@
         >
           <svg class="size-5"><use :href="'#' + v[2]" /></svg>
           <span
-            x-show="v[0] === 'focus' && $store.gw.inbox.length"
+            x-show="v[0] === 'focus' && $store.gw.inboxBadge"
             class="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-tag font-semibold text-white"
-            x-text="$store.gw.inbox.length"
+            x-text="$store.gw.inboxBadge"
           ></span>
           <span
             x-show="v[0] === 'sitemap' && $store.gw.screenQuestions"
@@ -3561,7 +3561,40 @@
         </div>
         <p class="mt-1 text-body text-fog/50">What your agent asked you. Answer here; it reads the answer the next time a command runs.</p>
 
-        <div x-show="!$store.gw.inbox.length" id="focus-done" class="mt-10 flex flex-col items-start gap-3">
+        <!-- From the meeting (n_izim2g): what /meeting proposed from a transcript; the person picks what goes into the map -->
+        <template x-for="m in $store.gw.openMeetings" :key="m.id">
+          <section class="meeting mt-6 rounded-xl border border-accent/40 bg-panel p-4" :data-meeting="m.id">
+            <div class="flex items-baseline gap-2">
+              <span class="rounded bg-accent/15 px-1.5 py-0.5 text-body font-medium text-accent">From the meeting</span>
+              <span class="min-w-0 flex-1 truncate font-medium text-fog" x-text="m.title"></span>
+              <span class="shrink-0 text-body text-fog/40" x-text="m.date"></span>
+            </div>
+            <p class="mt-1 text-body text-fog/55">Tick what should go into the map. Click a title to change it.</p>
+            <ul class="mt-3 divide-y divide-tint/8 rounded-lg border border-line">
+              <template x-for="i in $store.gw.openItems(m)" :key="i.id">
+                <li class="flex items-start gap-3 px-3 py-2.5" :class="!$store.gw.meetingPicked(m, i) && 'opacity-55'">
+                  <button type="button" role="checkbox" :aria-checked="$store.gw.meetingPicked(m, i)" :aria-label="'Add ' + i.title" class="mt-0.5 grid size-4 shrink-0 place-items-center rounded border" :class="$store.gw.meetingPicked(m, i) ? 'border-accent bg-accent text-white' : 'border-line'" @click="$store.gw.toggleMeetingItem(m, i)">
+                    <svg x-show="$store.gw.meetingPicked(m, i)" class="size-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
+                  </button>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-tag font-medium uppercase tracking-wide text-fog/45" x-text="$store.gw.meetingKindLabel(i)"></div>
+                    <input class="mt-0.5 w-full rounded border border-transparent bg-transparent px-1 py-0.5 text-title font-medium text-fog hover:border-line focus:border-accent focus:outline-none" :value="$store.gw.meetingTitle(m, i)" :aria-label="'Title of ' + i.title" @input="$store.gw.setMeetingTitle(m, i, $event.target.value)" />
+                    <p x-show="i.text" class="mt-0.5 line-clamp-2 px-1 text-body text-fog/70" x-text="i.text"></p>
+                    <p x-show="i.quote" class="mt-1 border-l-2 border-tint/15 pl-2 text-body italic text-fog/50" x-text="'\u201C' + i.quote + '\u201D' + (i.at ? ' · ' + i.at : '')"></p>
+                  </div>
+                </li>
+              </template>
+            </ul>
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" class="rounded-md bg-accent px-3 py-1.5 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-40" :disabled="!$store.gw.pickedCount(m)" @click="$store.gw.pickFromMeeting(m, 'picked')" x-text="'Add ' + $store.gw.pickedCount(m) + ' ticked'"></button>
+              <button type="button" class="rounded-md border border-line px-3 py-1.5 text-body text-fog/80 hover:bg-tint/8 hover:text-fog" @click="$store.gw.pickFromMeeting(m, 'all')">Add all</button>
+              <span class="flex-1"></span>
+              <button type="button" class="rounded-md px-3 py-1.5 text-body text-fog/55 hover:bg-tint/8 hover:text-fog" @click="$store.gw.pickFromMeeting(m, 'none')">Nothing</button>
+            </div>
+          </section>
+        </template>
+
+        <div x-show="!$store.gw.inbox.length && !$store.gw.openMeetings.length" id="focus-done" class="mt-10 flex flex-col items-start gap-3">
           <span class="grid size-10 place-items-center rounded-full bg-emerald-400/15 text-emerald-300">
             <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
           </span>

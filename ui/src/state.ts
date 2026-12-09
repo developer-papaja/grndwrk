@@ -15,6 +15,7 @@ import { criteriaOf, storyStatusLabel, tickCriterion, type Criterion } from '../
 import { isNewComment, isRelayComment, needsSeen } from '../../src/shared/unseen'
 import { markSeen as postSeen } from './api'
 import { fetchProof, saveProofSetting, type ProofFile, type ProofSetting } from './api'
+import { applyMeeting, fetchMeetings, type Meeting, type MeetingItem } from './api'
 import { isPrinciple, PROGRESS, PROGRESS_WORDS, progressOfNode, progressOfStory, showsProgress, type Progress, type ProgressFilter } from '../../src/shared/progress'
 import { parseCapture, sameTitle } from './capture'
 import { fetchProject, fetchWaiting, saveWaiting, savePersonalInfo, type WaitingState } from './api'
@@ -1305,6 +1306,69 @@ export const state = Alpine.reactive({
     // Nothing says where: the product's start page, and the steps from there.
     if (!path || !sitePath(path)) path = '/'
     return `${this.runtime.app.replace(/\/+$/, '')}${path}#grndwrk-test=${encodeURIComponent(n.id)}`
+  },
+  // What was said in a meeting (n_izim2g): the agent's /meeting proposes, the person picks in the Inbox.
+  meetings: [] as Meeting[],
+  async loadMeetings() {
+    this.meetings = await fetchMeetings()
+  },
+  /** Meetings with something still to pick. */
+  get openMeetings(): Meeting[] {
+    return this.meetings.filter((m) => m.items.some((i) => i.state === 'open'))
+  },
+  openItems(m: Meeting): MeetingItem[] {
+    return m.items.filter((i) => i.state === 'open')
+  },
+  get meetingOpenCount(): number {
+    return this.openMeetings.reduce((n, m) => n + this.openItems(m).length, 0)
+  },
+  /** The rail's Inbox count: questions, and what waits to be picked from a meeting. */
+  get inboxBadge(): number {
+    return this.inbox.length + this.meetingOpenCount
+  },
+  /** Items left unticked (everything starts ticked), and titles the person changed, by meeting and item. */
+  meetingSkip: {} as Record<string, boolean>,
+  meetingTitles: {} as Record<string, string>,
+  meetingKey(m: Meeting, i: MeetingItem): string {
+    return `${m.id}:${i.id}`
+  },
+  meetingPicked(m: Meeting, i: MeetingItem): boolean {
+    return !this.meetingSkip[this.meetingKey(m, i)]
+  },
+  toggleMeetingItem(m: Meeting, i: MeetingItem) {
+    const k = this.meetingKey(m, i)
+    this.meetingSkip = { ...this.meetingSkip, [k]: !this.meetingSkip[k] }
+  },
+  meetingTitle(m: Meeting, i: MeetingItem): string {
+    return this.meetingTitles[this.meetingKey(m, i)] ?? i.title
+  },
+  setMeetingTitle(m: Meeting, i: MeetingItem, value: string) {
+    this.meetingTitles = { ...this.meetingTitles, [this.meetingKey(m, i)]: value }
+  },
+  pickedCount(m: Meeting): number {
+    return this.openItems(m).filter((i) => this.meetingPicked(m, i)).length
+  },
+  /** What an item becomes, in words. */
+  meetingKindLabel(i: MeetingItem): string {
+    if (i.kind === 'comment') {
+      const sc = this.screens.find((s) => s.id === i.screen)
+      return sc ? `Comment on ${sc.title}${i.feature ? ` · ${i.feature}` : ''}` : 'Comment'
+    }
+    if (i.kind === 'answer') return `Answer to: ${i.question ?? 'a question'}`
+    return i.kind === 'decision' ? 'Decision' : 'New thought'
+  },
+  /** Add the ticked items and drop the rest, add all, or drop all. */
+  async pickFromMeeting(m: Meeting, how: 'picked' | 'all' | 'none') {
+    const open = this.openItems(m)
+    const add = how === 'none' ? [] : open.filter((i) => how === 'all' || this.meetingPicked(m, i))
+    const drop = open.filter((i) => !add.includes(i)).map((i) => i.id)
+    try {
+      const saved = await applyMeeting(m.id, { add: add.map((i) => ({ id: i.id, title: this.meetingTitle(m, i) })), drop })
+      this.meetings = this.meetings.map((x) => (x.id === saved.id ? saved : x))
+      this.flash(add.length ? `Added ${add.length} from the meeting${drop.length ? `, left out ${drop.length}` : ''}` : 'Nothing added from the meeting')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
   },
   // What the agent recorded of its own test runs (n_1mp8q0): on this Mac only, in .grndwrk/proof/<id>/.
   proofFiles: {} as Record<string, ProofFile[]>,

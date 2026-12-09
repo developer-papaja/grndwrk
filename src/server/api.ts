@@ -18,6 +18,7 @@ import { listShots, readShot } from '../store/shots.js'
 import { changeOwnEntry, EntryRefused, removeOwnEntry } from '../store/threads.js'
 import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../store/local.js'
 import { listProof, openProof } from '../store/proof.js'
+import { applyMeeting, listMeetings } from '../store/meetings.js'
 import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
 import { docOnDisk, listDocs, readDoc } from './docs.js'
@@ -395,6 +396,20 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       const segment = await setOnlyHere(ctx.gwDir, segmentAct[1], b.on)
       if (!segment) throw new NotFound(segmentAct[1])
       return send(res, 200, segment)
+    }
+    // What was said in a meeting, waiting to be picked (n_izim2g): on this machine only, written by the agent's /meeting.
+    if (url.pathname === '/api/meetings' && method === 'GET') return send(res, 200, await listMeetings(ctx.gwDir))
+    const meetingMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/apply$/)
+    if (meetingMatch && method === 'POST') {
+      const b = (await readBody(req)) as { add?: unknown; drop?: unknown }
+      const add = Array.isArray(b.add)
+        ? b.add.slice(0, 200).flatMap((x) => (x && typeof x === 'object' && typeof (x as { id?: unknown }).id === 'string' ? [{ id: (x as { id: string }).id, title: (x as { title?: unknown }).title as string | undefined, text: (x as { text?: unknown }).text as string | undefined }] : []))
+        : []
+      const drop = Array.isArray(b.drop) ? b.drop.filter((x): x is string => typeof x === 'string').slice(0, 200) : []
+      const me = await gitUser(ctx.gwDir)
+      const meeting = await applyMeeting(ctx.gwDir, ctx.store, meetingMatch[1], { add, drop }, me ?? undefined)
+      await ctx.nodes.sync()
+      return send(res, 200, meeting)
     }
     // Features across screens (n_hzef23): listed, added by name, renamed and given screens in the Sitemap.
     if (url.pathname === '/api/features' && method === 'GET') return send(res, 200, await listFeatures(ctx.gwDir))

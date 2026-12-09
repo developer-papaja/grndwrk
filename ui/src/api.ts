@@ -116,6 +116,11 @@ export const fetchRuntime = () => request<{ app: string | null; proxied: boolean
 // What the agent recorded of its own test runs, on this Mac only (n_1mp8q0).
 export const fetchProof = (id: string) => request<ProofFile[]>('GET', `/api/proof/${encodeURIComponent(id)}`).catch(() => [] as ProofFile[])
 export const saveProofSetting = (proof: ProofSetting) => request<{ proof: ProofSetting }>('PATCH', '/api/local', { proof })
+// What was said in a meeting, waiting to be picked (n_izim2g); on this Mac only.
+export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[] }
+export const fetchMeetings = () => request<Meeting[]>('GET', '/api/meetings').catch(() => [] as Meeting[])
+export const applyMeeting = (id: string, pick: { add: { id: string; title?: string; text?: string }[]; drop: string[] }) => request<Meeting>('POST', `/api/meetings/${encodeURIComponent(id)}/apply`, pick)
 export const fetchPairRequests = () => request<PairRequest[]>('GET', '/api/pair').catch(() => [] as PairRequest[])
 export const answerPairRequest = (id: string, allow: boolean) => request<{ ok: true }>('POST', `/api/pair/${encodeURIComponent(id)}`, { allow })
 export interface AllowedSite { origin: string; kept: boolean }

@@ -162,6 +162,7 @@ const handlers = {
     void state.loadDeliverables()
     void state.loadScreens()
     void state.loadFeatures()
+    void state.loadMeetings()
     void state.loadPersonas()
     void state.loadPairRequests()
     void state.loadSiteRequests()
@@ -210,6 +211,7 @@ const handlers = {
       void state.loadSiteRequests()
     }
     else if (event.type === 'file:change' && event.path.startsWith('shots/')) void state.loadShots()
+    else if (event.type === 'file:change' && event.path.startsWith('meetings/')) void state.loadMeetings()
     else if (event.type === 'file:change' && event.path.startsWith('proof/')) {
       const id = event.path.split('/')[1]
       if (id && state.selectedId === id) void state.loadProof(id)
