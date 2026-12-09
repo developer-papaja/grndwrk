@@ -4,12 +4,12 @@ type: idea
 title: Working on a feature showed everything on the screens it touches
 topic: the map
 page: Product
-screen: p_fvs9ga
-feature: Work on one part
 altitude: 2
 links: [n_hzef23]
-status: open
+status: settled
 created: 2026-12-09
+screen: p_fvs9ga
+feature: Work on one part
 by: Måns Brengesjö
 built: 2026-12-09
 summary: "Built, not committed: working on a feature holds only its own thoughts, stories, gaps and questions. Yours to test."
