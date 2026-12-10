@@ -490,4 +490,165 @@ final class VetClinicUITests: XCTestCase {
     XCTAssertFalse(app.buttons["Mark this moment"].exists)
     closeMenu()
   }
+
+  // MARK: Comments here (n_ycyesy)
+
+  /// Pick an element and send a comment on it.
+  private func comment(on element: XCUIElement, _ words: String) {
+    wait(grndwrk, 20).tap()
+    sleep(1)
+    wait(element).tap()
+    wait(app.buttons["Comment"]).tap()
+    wait(app.textViews.firstMatch).typeText(words)
+    app.navigationBars["Comment"].buttons["Send"].tap()
+    sleep(3)
+  }
+
+  private func launch(_ extra: [String: String] = [:]) {
+    for (k, v) in extra { app.launchEnvironment[k] = v }
+    app.launch()
+    wait(grndwrk, 20)
+    sleep(3)
+  }
+
+  private func pin(_ n: Int) -> XCUIElement { app.buttons["grndwrk-pin-\(n)"] }
+  private var counts: XCUIElement { app.staticTexts["grndwrk-here-counts"] }
+
+  /// Step 1: comments with their place. Book and Bella on Appointments, Luna on Patients, then Milo, a visit
+  /// only there with VET_MORE_VISITS=1. Then mark Book's fix built and Bella fixed in the map (see testHere2Pins).
+  func testHere1Comments() {
+    launch()
+    comment(on: app.buttons["book"], "Book is easy to miss")
+    comment(on: app.staticTexts["Bella, 09:00, vaccination"], "Bella's row should show the vet")
+    app.cells.staticTexts["Patients"].firstMatch.tap()
+    wait(app.navigationBars["Patients"])
+    comment(on: app.buttons["Luna"], "Luna is cut off")
+    app.terminate()
+    launch(["VET_MORE_VISITS": "1"])
+    comment(on: app.staticTexts["Milo, 11:00, dental"], "Milo needs the vet's name")
+    shot("h01-comments-sent")
+  }
+
+  /// Step 2, after the map changed: Book's fix built, Bella fixed, and Max on Patients commented from an Android
+  /// phone (not this one's). The menu counts them, the pins, the card, Test, the list, Show fixed, Go there, Show where.
+  func testHere2Pins() {
+    launch()
+    grndwrk.press(forDuration: 1.3)
+    let count = wait(app.staticTexts["grndwrk-menu-here-count"], 8, "the menu's count")
+    XCTAssertEqual(count.label, "2 comments on this screen")
+    shot("\(prefix)h02-menu-count")
+    app.buttons["grndwrk-menu-here"].tap()
+    wait(pin(1), 8, "a pin on Book")
+    XCTAssertEqual(pin(1).label, "Comment 1 of 2, on the button Book, fix ready to test.")
+    XCTAssertFalse(pin(2).exists, "Milo is not on this screen now")
+    XCTAssertEqual(counts.label, "1 comment here, 1 not found.")
+    shot("\(prefix)h03-pins")
+
+    // The card: what it was about, its state, what changed, Test.
+    pin(1).tap()
+    wait(app.staticTexts["grndwrk-here-position"])
+    XCTAssertEqual(app.staticTexts["grndwrk-here-position"].label, "1 of 2")
+    XCTAssertTrue(app.staticTexts["On the button \u{201C}Book\u{201D}"].exists)
+    XCTAssertTrue(app.staticTexts["Book is easy to miss"].exists)
+    XCTAssertTrue(app.staticTexts["What changed"].exists)
+    wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'As it looked on '")).firstMatch, 5, "the picture")
+    shot("\(prefix)h04-card")
+    // The next one is Milo, not found: said so, with its picture.
+    app.buttons["Next comment"].tap()
+    wait(app.staticTexts["Not on this screen now. It may be further down, in a dialog or a tab, or gone."], 5)
+    shot("\(prefix)h05-card-not-found")
+    app.buttons["Previous comment"].tap()
+    wait(app.buttons["grndwrk-here-test"]).tap()
+    wait(text("Step 1 of 2"), 8, "the test card")
+    shot("\(prefix)h06-test-from-card")
+    app.buttons["Stop testing"].tap()
+
+    // The list: this screen, not found, other screens; Show fixed brings Bella in, dimmed.
+    grndwrk.press(forDuration: 1.3)
+    wait(app.buttons["grndwrk-menu-here"], 8).tap()
+    wait(app.buttons["grndwrk-here-list"]).tap()
+    wait(app.staticTexts["Not found on this screen"])
+    XCTAssertTrue(app.staticTexts["Other screens"].exists)
+    XCTAssertTrue(app.staticTexts["Patients \u{00B7} 2"].exists, "Luna and Max on Patients")
+    shot("\(prefix)h07-list")
+    app.switches["grndwrk-here-fixed"].tap()
+    sleep(1)
+    shot("\(prefix)h08-list-show-fixed")
+    app.navigationBars.buttons["Done"].tap()
+    // Bella sits above Book: pin 1 now, dimmed, with its check mark.
+    wait(pin(2), 5, "Bella, fixed")
+    XCTAssertEqual(pin(1).label, "Comment 1 of 3, on the text Bella, 09:00, vaccination, fixed.")
+    XCTAssertEqual(pin(2).label, "Comment 2 of 3, on the button Book, fix ready to test.")
+    shot("\(prefix)h09-fixed-pin")
+
+    // Go there: the app opens Patients, the pins show there; Max is from an Android phone.
+    app.buttons["grndwrk-here-list"].tap()
+    wait(app.staticTexts["Not found on this screen"])
+    app.tables.firstMatch.swipeUp()
+    wait(app.buttons["Go there, Patients"]).tap()
+    wait(app.navigationBars["Patients"], 5, "the app went to Patients")
+    wait(pin(1), 6, "a pin on Patients")
+    XCTAssertTrue(pin(2).exists)
+    shot("\(prefix)h10-patients-pins")
+    let max = (0..<2).map { pin($0 + 1) }.first { $0.label.contains("Max") }
+    XCTAssertNotNil(max, "Max's pin")
+    max?.tap()
+    wait(app.staticTexts["Made on an Android phone."], 5)
+    wait(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'As it looked'")).firstMatch, 6, "its picture from grndwrk")
+    shot("\(prefix)h11-card-android")
+    app.buttons["Close"].tap()
+    app.buttons["grndwrk-here-done"].tap()
+    XCTAssertFalse(pin(1).exists, "Done ends it")
+    app.navigationBars.buttons.firstMatch.tap()
+
+    // Show comments: On this screen and By screen; a comment's page has Show where.
+    tapMenu("Show comments")
+    // Book, and Milo, which is not found here: both made on this screen.
+    wait(app.cells.staticTexts["On this screen \u{00B7} 2"], 8)
+    XCTAssertTrue(app.cells.staticTexts["By screen"].exists)
+    shot("\(prefix)h12-overview")
+    app.cells.staticTexts["Sent to grndwrk"].tap()
+    wait(app.cells.staticTexts["Luna is cut off"]).tap()
+    wait(app.buttons["grndwrk-show-where"]).tap()
+    wait(app.navigationBars["Patients"], 6, "Show where went to Patients")
+    wait(app.staticTexts["Luna is cut off"], 6, "and opened its card")
+    shot("\(prefix)h13-show-where")
+  }
+
+  /// Step 3: Book renamed and two visits above it. Book changed since (found by its id), Milo found again.
+  func testHere3Changed() {
+    launch(["VET_BOOK_LABEL": "Book a visit", "VET_MORE_VISITS": "1"])
+    grndwrk.press(forDuration: 1.3)
+    wait(app.buttons["grndwrk-menu-here"], 8).tap()
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Comment' AND label CONTAINS 'Book'")).firstMatch
+    // At the largest text sizes Book is further down: not pinned until scrolled to, then pinned within a second or so.
+    if !book.waitForExistence(timeout: 8) {
+      XCTAssertTrue(counts.label.contains("not found"), counts.label)
+      shot("\(prefix)h14a-book-further-down")
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)))
+      sleep(2)
+    }
+    wait(book, 8)
+    XCTAssertTrue(book.label.contains("Changed or moved since."), book.label)
+    if prefix.isEmpty { XCTAssertEqual(counts.label, "2 comments here.") }
+    shot("\(prefix)h14-changed-pins")
+    if book.isHittable && prefix.isEmpty { book.tap() } else {
+      // At the largest text sizes the capsule can cover the pin: the list opens the same card.
+      app.buttons["grndwrk-here-list"].tap()
+      wait(app.cells.staticTexts["Book is easy to miss"]).tap()
+    }
+    wait(app.staticTexts["Changed since the comment. It said \u{201C}Book\u{201D}, now \u{201C}Book a visit\u{201D}. That may be the fix."], 5)
+    shot("\(prefix)h15-card-changed")
+  }
+
+  /// Step 4: two visits above Book, its words the same: moved since.
+  func testHere4Moved() {
+    launch(["VET_MORE_VISITS": "1"])
+    grndwrk.press(forDuration: 1.3)
+    wait(app.buttons["grndwrk-menu-here"], 8).tap()
+    let book = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Comment' AND label CONTAINS 'Book'")).firstMatch
+    wait(book, 8).tap()
+    wait(app.staticTexts["Moved or resized since the comment."], 5)
+    shot("\(prefix)h16-card-moved")
+  }
 }

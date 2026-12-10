@@ -7,7 +7,7 @@ import UIKit
 /// Pull down to check again.
 @MainActor
 final class CommentsController: UITableViewController {
-  enum Mode: Equatable { case overview, toTest, waiting, sent, meetings }
+  enum Mode: Equatable { case overview, toTest, waiting, sent, meetings, here, byScreen }
 
   private weak var overlay: OverlayController?
   private let mode: Mode
@@ -28,7 +28,7 @@ final class CommentsController: UITableViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = ["Comments", "Ready to test", "Waiting to be sent", "Sent to grndwrk", "Meetings"][[Mode.overview, .toTest, .waiting, .sent, .meetings].firstIndex(of: mode)!]
+    title = ["Comments", "Ready to test", "Waiting to be sent", "Sent to grndwrk", "Meetings", "Comments", "Comments"][[Mode.overview, .toTest, .waiting, .sent, .meetings, .here, .byScreen].firstIndex(of: mode)!]
     tableView.register(UITableViewCell.self, forCellReuseIdentifier: "c")
     if mode == .overview {
       navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
@@ -57,6 +57,7 @@ final class CommentsController: UITableViewController {
       await Outbox.sync()
       await Guide.refresh()
       await Meetings.work()
+      if mode == .overview { await overlay?.here.load() }
       reload()
       refreshControl?.endRefreshing()
     }
@@ -76,8 +77,9 @@ final class CommentsController: UITableViewController {
     case .toTest: items = Guide.all
     case .waiting: items = Outbox.waiting
     case .sent: items = Outbox.sent.filter { $0.state != "ready" }
-    case .meetings: items = []
+    case .meetings, .here, .byScreen: items = []
     }
+    hereCount = mode == .overview ? overlay?.here.countHere() ?? 0 : 0
     meetings = Meetings.list
     var actions: [UIMenuElement] = []
     if mode == .overview || mode == .waiting, Outbox.count > 0 {
@@ -166,12 +168,16 @@ final class CommentsController: UITableViewController {
   // MARK: Overview
 
   /// The overview's rows: the connection, then one row per list.
+  /// The comments made on the screen in view (n_ycyesy), as the overview last counted them.
+  private var hereCount = 0
+
   private var lists: [(mode: Mode, title: String, count: Int, icon: String, color: UIColor)] {
-    [
+    (hereCount > 0 ? [(Mode.here, PlaceText.overviewRow(hereCount), hereCount, "mappin.and.ellipse", UIColor.systemBlue)] : []) + [
       (.toTest, "Ready to test", Guide.all.count, "checkmark.seal", .systemBlue),
       (.waiting, "Waiting to be sent", Outbox.count, "tray.and.arrow.up", .systemOrange),
       (.sent, "Sent to grndwrk", Outbox.sent.filter { $0.state != "ready" }.count, "paperplane", .systemGray),
       (.meetings, "Meetings", Meetings.list.count + (Meetings.joined == nil ? 0 : 1), "waveform", .systemRed),
+      (.byScreen, PlaceText.byScreen, 0, "rectangle.stack", .systemBlue),
     ]
   }
 
@@ -201,6 +207,7 @@ final class CommentsController: UITableViewController {
     case .meetings: return meetingRows.isEmpty ? "No meetings on this phone. Long press the grndwrk button, Start a meeting." : "Only the transcript is kept, in grndwrk. A sent meeting leaves this list after a day."
     case .waiting: return items.isEmpty ? "Nothing waits." : "They go by themselves once grndwrk is reachable. Or share them as a file."
     case .sent: return items.isEmpty ? "Nothing sent yet." : "In grndwrk they are on the Feedback page, in a topic per screen. Deleting one here deletes it there too."
+    case .here, .byScreen: return nil
     }
   }
 
@@ -242,7 +249,8 @@ final class CommentsController: UITableViewController {
       content.image = UIImage(systemName: list.icon)
       content.imageProperties.tintColor = list.color
       content.text = list.title
-      content.secondaryText = "\(list.count)"
+      // On this screen · 3 and By screen carry no count of their own on the right.
+      content.secondaryText = list.mode == .here || list.mode == .byScreen ? nil : "\(list.count)"
       if list.mode == .toTest, list.count > 0 {
         content.textProperties.font = .preferredFont(forTextStyle: .headline)
         content.secondaryTextProperties.color = .systemBlue
@@ -293,7 +301,11 @@ final class CommentsController: UITableViewController {
         if case .offline = Connection.state, !Connection.viaStore, !Connection.viaRelay { overlay.askForAddress(from: self) }
         return
       }
-      navigationController?.pushViewController(CommentsController(overlay: overlay, mode: lists[indexPath.row].mode), animated: true)
+      switch lists[indexPath.row].mode {
+      case .here: overlay.dismiss(animated: true) { overlay.here.start() }
+      case .byScreen: navigationController?.pushViewController(ByScreenController(here: overlay.here, overlay: overlay), animated: true)
+      default: navigationController?.pushViewController(CommentsController(overlay: overlay, mode: lists[indexPath.row].mode), animated: true)
+      }
       return
     }
     if mode == .meetings { return meetingTapped(meetingRows[indexPath.row]) }
@@ -407,6 +419,12 @@ final class CommentController: UIViewController {
         stack.addArrangedSubview(button("Reject", "xmark.circle", .systemRed) { [weak self] in self?.reject() })
       } else if item.state == "fixed" {
         stack.addArrangedSubview(button("Reopen: it is not fixed", "arrow.uturn.backward.circle", .systemRed) { [weak self] in self?.reject() })
+      }
+      // Where it was made, on the live screen (n_ycyesy).
+      if let overlay, let node = item.node {
+        let show = button(PlaceText.showWhere, "mappin.and.ellipse", .systemBlue) { overlay.dismiss(animated: true) { overlay.here.showWhere(node) } }
+        show.accessibilityIdentifier = "grndwrk-show-where"
+        stack.addArrangedSubview(show)
       }
       // Through the store nobody's map is asked to open anything.
       if !Connection.throughStore, item.own {

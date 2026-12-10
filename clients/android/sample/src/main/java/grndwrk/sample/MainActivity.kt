@@ -38,6 +38,7 @@ object Screens {
     return when (name) {
       "Settings", "SettingsActivity" -> { a.startActivity(Intent(a, SettingsActivity::class.java)); true }
       "Appointments", "MainActivity" -> { a.startActivity(Intent(a, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)); true }
+      // Patients is left out on purpose: Comments here then asks the person to open it themselves.
       else -> false
     }
   }
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ booking = true }, Modifier.testTag("book")) { Text("Book a visit") }
             Spacer(Modifier.weight(1f))
+            Button({ startActivity(Intent(this@MainActivity, PatientsActivity::class.java)) }) { Text("Patients") }
             Button({ startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }) { Text("Settings") }
           }
         }

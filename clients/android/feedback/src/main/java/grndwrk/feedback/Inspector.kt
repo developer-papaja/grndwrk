@@ -318,6 +318,31 @@ internal object Inspector {
   }
 
   /**
+   * Everything a comment can be found on again (n_ycyesy): each element TalkBack reads, and each box
+   * the eye sees with the words inside it, as picking offers them. In the activity window's pixels.
+   */
+  fun things(activity: Activity): List<Found> {
+    val screen = windowArea(activity)
+    val tree = read(activity).nodes
+    val elements = tree.filter { it.element }
+    val out = elements.map { Found(Rect(it.frame), it.label, it.identifier, it.role) }.toMutableList()
+    // The boxes a pick could have been, the largest left out as picking does; at most 300, so a long list stays quick.
+    for (box in tree.filter { !it.element && area(it.frame) <= screen * 0.85 }.take(300)) {
+      val grown = Rect(box.frame).apply { inset(-2, -2) }
+      val label = readingOrder(elements.filter { grown.contains(it.frame) }).mapNotNull { it.label }.distinct().take(4).joinToString(" · ")
+      out += Found(Rect(box.frame), label.ifEmpty { null }?.take(120), box.identifier, "area")
+    }
+    return out
+  }
+
+  /** The first element with words inside a box, top to bottom: what anchors an area (n_ycyesy). */
+  fun anchor(activity: Activity, frame: Rect): Found? {
+    val grown = Rect(frame).apply { inset(-2, -2) }
+    return readingOrder(read(activity).nodes.filter { it.element && it.label != null && grown.contains(it.frame) }).firstOrNull()
+      ?.let { Found(Rect(it.frame), it.label, it.identifier, it.role) }
+  }
+
+  /**
    * Where the window's text fields are, to draw over what they hold: every field that is drawn,
    * whatever accessibility says about it. A drawer that is open, or a bottom sheet, hides the
    * content behind it from TalkBack while it is still drawn, so this is a walk of its own, as

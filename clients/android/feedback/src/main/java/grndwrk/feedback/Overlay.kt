@@ -49,16 +49,19 @@ import kotlin.math.min
 @SuppressLint("StaticFieldLeak")
 internal object Overlay {
   private var ref: WeakReference<Activity>? = null
-  private val activity: Activity? get() = ref?.get()
+  internal val activity: Activity? get() = ref?.get()
   private var wm: WindowManager? = null
-  private var attached = false
+  internal var attached = false
+    private set
   private var subs = listOf<() -> Unit>()
   private var focusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
   private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
 
   // The button: a capsule reading grndwrk, with the test part on its right when fixes are ready.
-  private var buttonRoot: DragFrame? = null
-  private var buttonParams: WindowManager.LayoutParams? = null
+  internal var buttonRoot: DragFrame? = null
+    private set
+  internal var buttonParams: WindowManager.LayoutParams? = null
+    private set
   private lateinit var main: TextView
   private lateinit var divider: View
   private lateinit var testPart: TextView
@@ -73,7 +76,8 @@ internal object Overlay {
   // Tucked away at a side.
   enum class Side { LEFT, RIGHT }
   /** The side the button is tucked into, or null when it is out. */
-  private var stashed: Side? = null
+  internal var stashed: Side? = null
+    private set
   private var tab: DragFrame? = null
   private var tabParams: WindowManager.LayoutParams? = null
 
@@ -125,6 +129,8 @@ internal object Overlay {
       Snapshots.tick(a, busy = picking || composing || dialogs > 0 || Windows.above(a).isNotEmpty())
       follow()
       checkKeyboard()
+      // Comments here: the pins checked again once the screen settled, so scrolling brings them in.
+      if (dialogs == 0) PlaceMode.tick(a)
       // While a meeting runs, the screen in view is logged when it changes.
       if (Meetings.running && dialogs == 0) Meetings.sawScreen(Inspector.screen(a).name)
       Env.main.postDelayed(this, 1000)
@@ -159,14 +165,14 @@ internal object Overlay {
     ref = null
   }
 
-  private fun params(a: Activity, type: Int, w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(w, h, type, flags, PixelFormat.TRANSLUCENT).apply {
+  internal fun params(a: Activity, type: Int, w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(w, h, type, flags, PixelFormat.TRANSLUCENT).apply {
     token = a.window.decorView.windowToken
     gravity = Gravity.TOP or Gravity.START
     title = "grndwrk"
     if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
   }
 
-  private val floating = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+  internal val floating = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 
   private fun addWindows(a: Activity) {
     wm = a.windowManager
@@ -216,6 +222,8 @@ internal object Overlay {
     }
     Env.main.removeCallbacks(ticker)
     Env.main.postDelayed(ticker, 1000)
+    // Comments here, on a new screen: its windows again, and the pins once it settles.
+    PlaceMode.attached()
   }
 
   private fun removeWindows() {
@@ -231,6 +239,7 @@ internal object Overlay {
     }
     layoutListener = null
     focusListener = null
+    PlaceMode.detached()
     for (v in listOf<View?>(buttonRoot, tab, card, toast, layer, mark)) remove(v)
     mark = null
     markParams = null
@@ -242,11 +251,11 @@ internal object Overlay {
     layer = null
   }
 
-  private fun add(v: View, p: WindowManager.LayoutParams) {
+  internal fun add(v: View, p: WindowManager.LayoutParams) {
     try { wm?.addView(v, placed(p)) } catch (e: Exception) { gwLog.error("Could not show the grndwrk button: ${e.message}") }
   }
 
-  private fun update(v: View?, p: WindowManager.LayoutParams?) {
+  internal fun update(v: View?, p: WindowManager.LayoutParams?) {
     if (v == null || p == null || !v.isAttachedToWindow) return
     try { wm?.updateViewLayout(v, placed(p)) } catch (_: Exception) {}
   }
@@ -287,7 +296,7 @@ internal object Overlay {
     // grndwrk's own sheet or menu is up: everything stays where it is under it.
     if (!attached || dialogs > 0) return
     val front = Windows.front(a) ?: return
-    val ours = listOf(buttonRoot to buttonParams, tab to tabParams, mark to markParams, card to cardParams, layer to layerParams)
+    val ours = listOf(buttonRoot to buttonParams, tab to tabParams, mark to markParams, card to cardParams, layer to layerParams) + PlaceMode.windows()
     if (front === anchor && ours.all { (v, p) -> v == null || p == null || v.isAttachedToWindow }) return
     anchor = front
     gwLog.info(if (front === a.window?.decorView) "The button is back on the screen" else "The button moved above a dialog or sheet in front")
@@ -298,19 +307,20 @@ internal object Overlay {
     }
   }
 
-  private fun remove(v: View?) {
-    if (v == null || !v.isAttachedToWindow) return
+  internal fun remove(v: View?) {
+    // Added a moment ago, not attached yet: it has a window already (its parent), and must go too, or it stays for good.
+    if (v == null || (!v.isAttachedToWindow && v.parent == null)) return
     try { wm?.removeViewImmediate(v) } catch (_: Exception) {}
   }
 
   /** The activity's window size. */
-  private fun size(): Pair<Int, Int> {
+  internal fun size(): Pair<Int, Int> {
     val d = activity?.window?.decorView ?: return 0 to 0
     return d.width to d.height
   }
 
   /** Room the system bars and cutouts take, in the activity's window. */
-  private fun safe(): Rect {
+  internal fun safe(): Rect {
     val i = activity?.window?.decorView?.rootWindowInsets ?: return Rect()
     return if (Build.VERSION.SDK_INT >= 30) {
       val t = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -331,7 +341,7 @@ internal object Overlay {
   }
 
   /** The lowest point anything of grndwrk's may reach: above the system bars, or the top of the keyboard. */
-  private fun floorY(): Int {
+  internal fun floorY(): Int {
     val (_, h) = size()
     return min(h - safe().bottom, keyboardTop ?: Int.MAX_VALUE)
   }
@@ -582,6 +592,7 @@ internal object Overlay {
     update(root, p)
     if (stashed != null) tabParams?.let { tp -> tp.y = top + bh / 2 - a.dp(32); update(tab, tp) }
     placeCard()
+    PlaceMode.place()
     toast?.let { t -> (t.layoutParams as? WindowManager.LayoutParams)?.let { tp -> tp.y = toastY(t); update(t, tp) } }
   }
 
@@ -1027,6 +1038,8 @@ internal object Overlay {
   private fun setPicking(on: Boolean) {
     picking = on
     val a = activity
+    // Picking to comment: Comments here ends, so its pins never sit over what is picked.
+    if (on) PlaceMode.stop()
     if (on && a != null) {
       remove(layer)
       val l = PickLayer(a, pickEvents)
@@ -1125,6 +1138,8 @@ internal object Overlay {
     val found = picked ?: return
     val a = activity ?: return
     val screen = Inspector.screen(a)
+    // Where on the screen, read now, as the person sees it (n_ycyesy).
+    val place = try { Places.record(a, found, framed = custom != null) } catch (e: Exception) { gwLog.error("The place of the comment was not kept: ${e.message}"); null }
     composing = true
     Env.scope.launch {
       // The picture first. The box is in its own window, never in it.
@@ -1141,9 +1156,9 @@ internal object Overlay {
         }
       }
       val sheet = ComposeSheet(a, found, screen, image)
-      sheet.onSend = { text -> Env.scope.launch { send(Outbox.comment(text, found, screen, image)) } }
+      sheet.onSend = { text -> Env.scope.launch { send(Outbox.comment(text, found, screen, image, place = place)) } }
       sheet.onMac = onMac@{
-        val data = Outbox.comment("", found, screen, image, onMac = true)
+        val data = Outbox.comment("", found, screen, image, onMac = true, place = place)
         when (val r = Outbox.post(data)) {
           is Outbox.Result.Sent -> {
             Outbox.remember(data, r.id, r.project)
@@ -1175,9 +1190,10 @@ internal object Overlay {
   fun comment(x: Int, y: Int, text: String) {
     val a = activity ?: return
     val found = Inspector.element(a, x, y)
+    val place = Places.record(a, found, framed = false)
     Env.scope.launch {
       val image = Inspector.crop(a, found.frame)
-      send(Outbox.comment(text, found, Inspector.screen(a), image))
+      send(Outbox.comment(text, found, Inspector.screen(a), image, place = place))
     }
   }
 
@@ -1289,6 +1305,7 @@ internal object Overlay {
    * back, and End. The run is kept on the phone, so Test again carries on where it was.
    */
   fun startTesting(item: Tests.Item) {
+    PlaceMode.stop()
     val run = Tests.run(item)
     testing = item
     testRun = run

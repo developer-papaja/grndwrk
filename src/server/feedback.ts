@@ -8,6 +8,9 @@ import { progressOfNode } from '../shared/progress.js'
 import { appendEntry, splitBody } from '../shared/thread.js'
 import { cleanText } from '../shared/text.js'
 import { suspiciousSigns } from '../shared/suspicious.js'
+import { type Place, parsePlace, placeOf } from '../shared/place.js'
+import { readFile } from '../store/fs.js'
+import { join } from 'node:path'
 
 /**
  * A comment left on the running product, from the web overlay or the iOS
@@ -44,6 +47,8 @@ export interface FeedbackInput {
   key?: string
   /** The person chose to write the comment on the Mac: no text yet, open it there. */
   onMac?: boolean
+  /** Where on the screen, to show it there again (n_ycyesy). */
+  place?: Place
 }
 
 const short = (s: unknown, n: number) => (typeof s === 'string' ? cleanText(s).trim().slice(0, n) : '')
@@ -71,6 +76,7 @@ export function parseFeedback(body: unknown): FeedbackInput {
     image: typeof b.image === 'string' ? b.image : undefined,
     key: validKey(b.key),
     onMac: onMac || undefined,
+    place: parsePlace(b.place),
   }
 }
 
@@ -189,6 +195,8 @@ export async function createFeedback(gwDir: string, store: NodeStore, input: Fee
       ...(input.key ? { key: input.key } : {}),
       // Where a web comment was made, so the page can find its fixes to test.
       ...(input.url ? { url: input.url } : {}),
+      // Where on the screen, so the product can show the comment there again (n_ycyesy).
+      ...(input.place ? { place: input.place } : {}),
       ...(via ? { via } : {}),
       ...(suspicious.length ? { suspicious } : {}),
       ...(from ? { from: cleanText(from.name).trim().slice(0, 80) || 'A colleague', ...(from.device ? { relay_device: from.device } : {}), ...(from.commenter ? { store_commenter: from.commenter } : {}) } : {}),
@@ -236,7 +244,7 @@ function asks(body: unknown): Ask[] {
 export async function feedbackStatus(
   store: NodeStore,
   body: unknown,
-): Promise<{ id: string; title?: string; status?: string; state?: string; fix?: string; test?: string; round?: string; gone?: true; web?: { text: string; path: string; selector: string; label: string } }[]> {
+): Promise<{ id: string; title?: string; status?: string; state?: string; fix?: string; test?: string; round?: string; gone?: true; web?: { text: string; path: string; selector: string; label: string; place?: Place } }[]> {
   const nodes = new Map((await store.list()).map((n) => [n.id, n]))
   return asks(body).map(({ id, key }) => {
     const n = nodes.get(id)
@@ -245,7 +253,7 @@ export async function feedbackStatus(
     const state = feedbackState(n) ?? 'incoming'
     const { fix, test, checks } = state === 'incoming' ? { fix: '', test: '', checks: undefined } : lastFix(n.body)
     const status = { fixed: 'fixed', ready: 'ready to test', proposed: 'fix proposed', incoming: n.status }[state]
-    return { id, title: n.title, status, state, ...(fix ? { fix } : {}), ...(test ? { test, ...stepsOf(test, checks) } : {}), ...(state === 'ready' ? { round: fixRound(n.body), ...webPlace(n) } : {}) }
+    return { id, title: n.title, status, state, ...(fix ? { fix } : {}), ...(test ? { test, ...stepsOf(test, checks) } : {}), ...(state === 'ready' ? { round: fixRound(n.body) } : {}), ...webPlace(n) }
   })
 }
 
@@ -359,7 +367,11 @@ async function settle(store: NodeStore, n: GNode, works: boolean, rawNote: unkno
  * its Test needs, the words, the page's path and the element, as the local
  * button gets them from webTests. Nothing for a phone's comment.
  */
-function webPlace(n: GNode): { web?: { text: string; path: string; selector: string; label: string } } {
+/** The element's words from the comment's first line (`Comment on the button "Book" (#book)`), for one with an id. */
+const labelInBody = (body: string): string => /^Comment on the [a-z][a-z ]{0,40}? "(.{1,200}?)"(?: \(#| on |\.$| \()/m.exec(body)?.[1] ?? ''
+
+// Every state, so a browser through the relay or a store shows its own comments in place (n_ycyesy), not only fixes to test.
+function webPlace(n: GNode): { web?: { text: string; path: string; selector: string; label: string; place?: Place } } {
   const at = typeof n.extra?.url === 'string' ? addressOf(n) : null
   if (!at) return {}
   const words = n.body.split(COMMENT_LABEL)[1]?.split('\n\n').find((b) => b.trim().startsWith('>')) ?? ''
@@ -369,7 +381,8 @@ function webPlace(n: GNode): { web?: { text: string; path: string; selector: str
       text: words.split('\n').map((l) => l.replace(/^>\s?/, '')).join('\n').trim() || n.title,
       path: at.pathname,
       selector: /^Selector: `(.+)`$/m.exec(n.body)?.[1] ?? '',
-      label: seen[1] ?? '',
+      label: seen[1]?.startsWith('#') ? labelInBody(n.body) : (seen[1] ?? ''),
+      ...(placeOf(n.extra) ? { place: placeOf(n.extra) } : {}),
     },
   }
 }
@@ -619,3 +632,109 @@ export async function testedOnApp(gwDir: string, store: NodeStore, body: unknown
   const fresh = await store.get(n.id)
   return isFeedback(fresh) ? settle(store, fresh, b.works, note, where) : testedInMap(store, fresh.id, { works: b.works, note }, where)
 }
+
+
+/** Fixed comments show behind Show fixed for 30 days after they were fixed, then never (the person's answer in n_ycyesy). */
+const FIXED_DAYS = 30
+
+function recentEnough(n: GNode, now = Date.now()): boolean {
+  const state = feedbackState(n)
+  if (state !== 'fixed') return true
+  const at = Date.parse(String(n.extra?.fixed ?? ''))
+  return Number.isFinite(at) && now - at <= FIXED_DAYS * 86_400_000
+}
+
+/** The comment's first picture, `../files/<id>/<name>`, only in its own folder and before the thread. */
+function pictureName(n: GNode): string | null {
+  const head = n.body.split(/^## Thread/m)[0]
+  const m = new RegExp(`!\\[[^\\]]*\\]\\((?:\\.\\./)?files/${n.id}/([A-Za-z0-9_-]+\\.(?:png|jpe?g))\\)`).exec(head)
+  return m ? m[1] : null
+}
+
+/** What a comment says about where it was made: the words, the element and the place. */
+function placeFacts(n: GNode) {
+  const words = n.body.split(COMMENT_LABEL)[1]?.split('\n\n').find((b) => b.trim().startsWith('>')) ?? ''
+  const seen = Array.isArray(n.extra?.seen_in) ? (n.extra.seen_in as unknown[]).map(String) : []
+  const second = seen[1] ?? ''
+  const role = /^Comment on the ([a-z][a-z ]{0,40}?)(?: "| \(#| on |\.| \()/m.exec(n.body)?.[1]
+  const state = feedbackState(n) ?? 'incoming'
+  const { fix, test, checks } = state === 'incoming' ? { fix: '', test: '', checks: undefined } : lastFix(n.body)
+  const place = placeOf(n.extra)
+  const written = typeof n.extra?.written === 'string' ? n.extra.written : n.created
+  const suspicious = Array.isArray(n.extra?.suspicious) && n.extra.suspicious.length > 0
+  return {
+    id: n.id,
+    title: n.title,
+    text: words.split('\n').map((l) => l.replace(/^>\s?/, '')).join('\n').trim() || n.title,
+    state,
+    written,
+    ...(state === 'fixed' && typeof n.extra?.fixed === 'string' ? { fixed: n.extra.fixed } : {}),
+    label: second.startsWith('#') ? labelInBody(n.body) : second,
+    ...(second.startsWith('#') ? { elementId: second.slice(1) } : {}),
+    ...(role && role !== 'element' ? { role } : {}),
+    ...(place ? { place } : {}),
+    ...(fix ? { fix } : {}),
+    ...(state === 'ready' && test ? { test, ...stepsOf(test, checks), round: fixRound(n.body) } : {}),
+    picture: !!pictureName(n),
+    ...(suspicious ? { suspicious: true } : {}),
+  }
+}
+
+/**
+ * The comments made on one site that its button may show in place (n_ycyesy):
+ * open ones, and fixed ones for 30 days. Only that site's own, as the tests
+ * are; the caller checked it is the proxy's own page or an allowed site.
+ */
+export async function webComments(store: NodeStore, origin: string) {
+  return (await store.list())
+    .filter((n) => {
+      const at = isFeedback(n) && addressOf(n)
+      return at && at.origin === origin && /^\/(?![/\\])/.test(at.pathname) && recentEnough(n)
+    })
+    .map((n) => ({ ...placeFacts(n), path: addressOf(n)!.pathname, selector: /^Selector: `(.+)`$/m.exec(n.body)?.[1] ?? '' }))
+}
+
+/**
+ * The comments made in an app (no web address) that a phone near the Mac may
+ * show in place: open ones, and fixed ones for 30 days, with the screen they were
+ * made on by every name the app may know it by (its own, and the map's screen's
+ * title and `seen_as`). Only to a phone on this Mac or the Wi-Fi.
+ */
+export async function appComments(store: NodeStore, screens: Screen[] = []) {
+  return (await store.list())
+    .filter((n) => isFeedback(n) && !addressOf(n) && recentEnough(n))
+    .map((n) => {
+      const seen = Array.isArray(n.extra?.seen_in) ? (n.extra.seen_in as unknown[]).map(String) : []
+      const own = seen[0] ?? ''
+      const component = seen.length > 2 ? seen[seen.length - 1] : ''
+      const sc = typeof n.extra?.screen === 'string' ? screens.find((x) => x.id === n.extra?.screen) : undefined
+      const names = [...new Set([own, component, ...(sc ? [sc.title, ...(sc.seen_as ?? [])] : [])].filter(Boolean))].slice(0, 6)
+      const platform = /^Comment on .*\((iOS|Android|android)\)\.$/m.exec(n.body)?.[1]
+      return { ...placeFacts(n), screen: names, ...(platform ? { platform: platform.toLowerCase() === 'android' ? 'android' : 'ios' } : {}) }
+    })
+}
+
+/** A comment's picture as a data URL, for a comment the caller may show (`webComments` or `appComments`). */
+export async function commentPicture(gwDir: string, n: GNode | undefined): Promise<string | null> {
+  const name = n && pictureName(n)
+  if (!n || !name) return null
+  try {
+    const data = await readFile(join(gwDir, 'files', n.id, name))
+    const type = data[0] === 0xff && data[1] === 0xd8 ? 'image/jpeg' : data[0] === 0x89 && data[1] === 0x50 ? 'image/png' : ''
+    return type && data.length <= 6_000_000 ? `data:${type};base64,${data.toString('base64')}` : null
+  } catch {
+    return null
+  }
+}
+
+/** One comment by id, only when it is in the list that asker may see. */
+export async function placedComment(store: NodeStore, id: unknown, mayShow: (n: GNode) => boolean): Promise<GNode | undefined> {
+  if (typeof id !== 'string' || !/^n_[a-z0-9]{4,12}$/.test(id)) return undefined
+  const n = (await store.list()).find((x) => x.id === id)
+  return n && isFeedback(n) && recentEnough(n) && mayShow(n) ? n : undefined
+}
+
+/** May a site see this comment in place: made on it. */
+export const onSite = (origin: string) => (n: GNode) => addressOf(n)?.origin === origin
+/** May a phone near the Mac see it: made in an app. */
+export const inApp = (n: GNode) => !addressOf(n)

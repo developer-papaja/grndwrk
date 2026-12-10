@@ -88,8 +88,8 @@ internal object Outbox {
     null
   }
 
-  /** A new comment, ready to send. */
-  fun comment(text: String, found: Inspector.Found, screen: Inspector.Screen, image: ByteArray?, onMac: Boolean = false): ByteArray {
+  /** A new comment, ready to send. `place`: where on the screen it was made (`Place.record`), kept with it here and in grndwrk (n_ycyesy). */
+  fun comment(text: String, found: Inspector.Found, screen: Inspector.Screen, image: ByteArray?, onMac: Boolean = false, place: JSONObject? = null): ByteArray {
     val element = JSONObject().put("role", found.role)
     found.label?.let { element.put("label", it) }
     found.identifier?.let { element.put("id", it) }
@@ -98,6 +98,7 @@ internal object Outbox {
       .put("text", text).put("platform", "Android").put("screen", screen.name).put("element", element)
       .put("written", iso()).put("key", UUID.randomUUID().toString().uppercase())
     if (onMac) body.put("on_mac", true)
+    if (place != null) body.put("place", place)
     if (image != null) body.put("image", "data:image/png;base64," + Base64.encodeToString(image, Base64.NO_WRAP))
     return body.toString().toByteArray()
   }
@@ -196,6 +197,23 @@ internal object Outbox {
     if (!isNodeId(node)) return null
     val f = File(pictures, "$node.png")
     return if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+  }
+
+  /**
+   * This phone's own comments as it keeps them, for showing them in place (n_ycyesy): the sent ones
+   * (with what grndwrk said of them since) and the ones still waiting, without their pictures.
+   */
+  fun own(): List<Pair<JSONObject, Boolean>> {
+    val waitingNow = files.mapNotNull { f -> try { JSONObject(f.readText()).also { it.remove("image") } } catch (_: Exception) { null } }
+    return read(sentFile).map { it to false } + waitingNow.map { it to true }
+  }
+
+  /** The picture of one of this phone's own comments, by its card id or `w-<key>` (one still waiting to be sent). */
+  fun ownPicture(id: String): Bitmap? {
+    if (isNodeId(id)) return picture(id)
+    val key = id.removePrefix("w-").takeIf { id.startsWith("w-") && Regex("^[A-Za-z0-9-]{16,64}$").matches(it) } ?: return null
+    val waiting = files.firstOrNull { try { JSONObject(it.readText()).str("key") == key } catch (_: Exception) { false } } ?: return null
+    return picture(waiting)
   }
 
   /** The picture of a waiting comment, from the comment itself. */

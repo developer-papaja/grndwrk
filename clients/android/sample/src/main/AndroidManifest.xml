@@ -11,5 +11,6 @@
       </intent-filter>
     </activity>
     <activity android:name=".SettingsActivity" android:label="Settings" android:theme="@android:style/Theme.Material.Light" />
+    <activity android:name=".PatientsActivity" android:label="Patients" android:theme="@android:style/Theme.Material.Light" />
   </application>
 </manifest>

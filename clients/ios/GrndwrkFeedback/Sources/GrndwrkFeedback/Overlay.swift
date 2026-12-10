@@ -12,9 +12,11 @@ final class OverlayWindow: UIWindow {
 
 @MainActor
 final class OverlayController: UIViewController {
-  private let blue = UIColor(red: 0.05, green: 0.6, blue: 1, alpha: 1)
-  private let dark = UIColor(white: 0.17, alpha: 1)
-  private let button = UIButton(type: .system)
+  let blue = UIColor(red: 0.05, green: 0.6, blue: 1, alpha: 1)
+  let dark = UIColor(white: 0.17, alpha: 1)
+  let button = UIButton(type: .system)
+  /// "Comments here" (n_ycyesy): the comments shown where they were made on the screen in view.
+  lazy var here = Here(overlay: self)
   private var snapshotTimer: Timer?
   /// Green when grndwrk answers, orange when comments wait on the phone.
   private let dot = UIView()
@@ -211,6 +213,8 @@ final class OverlayController: UIViewController {
         guard let self, UIApplication.shared.applicationState == .active else { return }
         Snapshots.tick(window: self.appWindow(), busy: self.picking || self.presentedViewController != nil)
         Meetings.tick(window: self.appWindow())
+        // Pins are checked again each time the screen settles, so scrolling brings them in.
+        if self.here.on, self.presentedViewController == nil { self.here.tick() }
       }
     }
   }
@@ -228,6 +232,7 @@ final class OverlayController: UIViewController {
     let hintSize = hint.intrinsicContentSize
     hint.frame = CGRect(x: (view.bounds.width - hintSize.width) / 2, y: view.safeAreaInsets.top + 8, width: hintSize.width, height: hintSize.height)
     layoutTestPill()
+    here.layout()
   }
 
   private func style(_ label: PaddedLabel) {
@@ -243,6 +248,7 @@ final class OverlayController: UIViewController {
     button.center = CGPoint(x: button.center.x + t.x, y: button.center.y + t.y)
     pan.setTranslation(.zero, in: view)
     layoutTestPill()
+    here.layout()
     guard pan.state == .ended else { return }
     // Flicked or pushed against a side: tuck it away there, like a video in picture in picture.
     let speed = pan.velocity(in: view).x
@@ -261,6 +267,7 @@ final class OverlayController: UIViewController {
       UIView.animate(withDuration: 0.2) {
         self.button.frame = f
         self.layoutTestPill()
+        self.here.layout()
       }
     }
   }
@@ -271,7 +278,7 @@ final class OverlayController: UIViewController {
   /// The side the button is tucked into, or nil when it is out.
   private(set) var stashed: Side?
   /// What shows of it while tucked away: a tab on the edge to pull it back.
-  private let edgeTab = UIView()
+  let edgeTab = UIView()
   /// Where the button was before it was tucked away, to come back to.
   private var beforeStash = CGRect.zero
 
@@ -317,6 +324,7 @@ final class OverlayController: UIViewController {
       self.button.frame.origin.x = side == .right ? self.view.bounds.width + 12 : -self.button.bounds.width - 12
       self.button.frame.origin.y = y
       self.edgeTab.alpha = 1
+      self.here.layout()
     }
   }
 
@@ -328,6 +336,7 @@ final class OverlayController: UIViewController {
     UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5) {
       self.button.frame = self.beforeStash
       self.edgeTab.alpha = 0
+      self.here.layout()
     } completion: { _ in
       self.edgeTab.isHidden = true
       self.updateTestPill()
@@ -372,6 +381,7 @@ final class OverlayController: UIViewController {
       }
       if self.stashed != nil { self.edgeTab.frame.origin.y = self.button.frame.minY + (self.button.bounds.height - 64) / 2 }
       self.layoutTestPill()
+      self.here.layout()
       if !self.testCard.isHidden {
         let room = self.floorY - self.view.safeAreaInsets.top - self.testCard.bounds.height - 8
         self.cardTop?.constant = max(8, min(self.cardOffset, room))
@@ -720,6 +730,8 @@ final class OverlayController: UIViewController {
     divider.frame = CGRect(x: testPill.frame.minX - 1, y: button.frame.midY - 11, width: 1, height: 22)
     view.bringSubviewToFront(testPill)
     view.bringSubviewToFront(divider)
+    // The capsule moves with the button, and the comment card stays above it.
+    here.layout()
   }
 
   @objc private func moveCard(_ pan: UIPanGestureRecognizer) {
@@ -856,6 +868,8 @@ final class OverlayController: UIViewController {
   }
 
   private func setPicking(_ on: Bool) {
+    // Read only: commenting ends showing the comments here.
+    if on { here.stop() }
     picking = on
     defer { updateTestPill() }
     hint.isHidden = !on
@@ -1060,6 +1074,7 @@ final class OverlayController: UIViewController {
     let screen = Inspector.screen(of: window)
     // The picture first, without the highlight in it.
     let image = Inspector.crop(window, around: found.frame)
+    let place = Inspector.place(of: found, in: window)
     setPicking(false)
     custom = nil
     highlight.frame = found.frame.insetBy(dx: -3, dy: -3)
@@ -1067,11 +1082,11 @@ final class OverlayController: UIViewController {
 
     let sheet = ComposeController(found: found, screen: screen, image: image)
     sheet.onSend = { [weak self] text in
-      guard let data = Outbox.comment(text: text, found: found, screen: screen, image: image) else { return }
+      guard let data = Outbox.comment(text: text, found: found, screen: screen, image: image, place: place) else { return }
       Task { await self?.send(data) }
     }
     sheet.onMac = { [weak self] in
-      guard let data = Outbox.comment(text: "", found: found, screen: screen, image: image, onMac: true) else { return "Could not prepare it." }
+      guard let data = Outbox.comment(text: "", found: found, screen: screen, image: image, place: place, onMac: true) else { return "Could not prepare it." }
       switch await Outbox.post(data) {
       case .sent(let id, let project):
         Outbox.remember(data, id: id, project: project)
@@ -1101,7 +1116,7 @@ final class OverlayController: UIViewController {
     guard let window = appWindow() else { return }
     let found = Inspector.element(at: point, in: window)
     let image = Inspector.crop(window, around: found.frame)
-    guard let data = Outbox.comment(text: text, found: found, screen: Inspector.screen(of: window), image: image) else { return }
+    guard let data = Outbox.comment(text: text, found: found, screen: Inspector.screen(of: window), image: image, place: Inspector.place(of: found, in: window)) else { return }
     Task { await send(data) }
   }
 

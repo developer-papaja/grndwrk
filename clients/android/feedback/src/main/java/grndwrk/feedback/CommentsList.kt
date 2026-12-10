@@ -24,7 +24,8 @@ import kotlinx.coroutines.launch
  * The refresh button checks again.
  */
 internal class CommentsList(private val activity: Activity, private val start: Mode, private val read: String? = null) {
-  enum class Mode { OVERVIEW, TO_TEST, WAITING, SENT, MEETINGS }
+  /** PLACES: Comments here's list (n_ycyesy), this screen, not found, other screens. SCREENS: the comments by screen. */
+  enum class Mode { OVERVIEW, TO_TEST, WAITING, SENT, MEETINGS, PLACES, SCREENS }
 
   private sealed class Page {
     data class List(val mode: Mode) : Page()
@@ -93,6 +94,8 @@ internal class CommentsList(private val activity: Activity, private val start: M
     build()
     dialog.show()
     if (start == Mode.OVERVIEW) refresh()
+    // Comments here: the comments grndwrk holds, read again for the list.
+    if (start == Mode.PLACES) Env.scope.launch { Places.refresh(); build() }
   }
 
   private fun close() = dialog.dismiss()
@@ -116,6 +119,7 @@ internal class CommentsList(private val activity: Activity, private val start: M
       Outbox.sync()
       Tests.refresh()
       Meetings.flush()
+      Places.refresh()
       build()
     }
   }
@@ -158,6 +162,8 @@ internal class CommentsList(private val activity: Activity, private val start: M
       Mode.WAITING -> "Waiting to be sent"
       Mode.SENT -> "Sent to grndwrk"
       Mode.MEETINGS -> "Meetings"
+      Mode.PLACES -> "Comments here"
+      Mode.SCREENS -> PlaceWords.BY_SCREEN
     }
     if (mode == Mode.OVERVIEW) headRight.addView(a.pill(null, Glyph.REFRESH, Color.TRANSPARENT, Colors.link, "Check again") { refresh() })
     if (mode != Mode.SENT && mode != Mode.TO_TEST && Outbox.count > 0) {
@@ -185,6 +191,8 @@ internal class CommentsList(private val activity: Activity, private val start: M
     if (mode == Mode.OVERVIEW) return overview()
     if (mode == Mode.TO_TEST) return toTest()
     if (mode == Mode.MEETINGS) return meetings()
+    if (mode == Mode.PLACES) return places()
+    if (mode == Mode.SCREENS) return byScreen()
     val items = when (mode) {
       Mode.WAITING -> Outbox.waiting
       Mode.SENT -> Outbox.sent.filter { it.state != "ready" }
@@ -251,12 +259,25 @@ internal class CommentsList(private val activity: Activity, private val start: M
       Triple(Mode.MEETINGS, "Meetings", Meetings.kept.size + (if (Meetings.mac != null) 1 else 0)) to (Glyph.MIC to Colors.red),
     )
     val group = group()
+    // Comments here (n_ycyesy): the ones made on the screen behind this list, shown where they were made, and every screen's.
+    if (Places.shown.isNotEmpty()) {
+      val onScreen = Places.here(a).onScreen
+      val pin = View(a).apply { background = Icon(Glyph.BUBBLE, Colors.blue, a.dp(22)) }
+      group.addView(line(pin, a.dp(22), PlaceWords.overviewRow(onScreen), null, null, {
+        close()
+        PlaceMode.start()
+      }).apply { tag = "grndwrk-on-this-screen" })
+      group.addView(divider())
+      val screens = View(a).apply { background = Icon(Glyph.TRAY, Colors.gray, a.dp(22)) }
+      group.addView(line(screens, a.dp(22), PlaceWords.BY_SCREEN, null, null, { push(Page.List(Mode.SCREENS)) }))
+      group.addView(divider())
+    }
     for ((info, look) in lists) {
       val (mode, name, count) = info
       val icon = View(a).apply { background = Icon(look.first, look.second, a.dp(22)) }
       val strong = mode == Mode.TO_TEST && count > 0
       val r = line(icon, a.dp(22), name, null, "$count", { push(Page.List(mode)) }, bold = strong, valueColor = if (strong) Colors.link else palette.secondary)
-      if (group.childCount > 0) group.addView(divider())
+      if (group.childCount > 0 && group.getChildAt(group.childCount - 1).layoutParams?.height != 1) group.addView(divider())
       group.addView(r)
     }
     body.addView(group, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(20) })
@@ -358,6 +379,126 @@ internal class CommentsList(private val activity: Activity, private val start: M
     }
     if (group.childCount > 0) group.addView(divider())
     group.addView(r)
+  }
+
+  // Comments here (n_ycyesy)
+
+  /** A heading over a group. */
+  private fun heading(text: String) = a.label(text, 13f, palette.secondary).apply {
+    setPadding(a.dp(16), a.dp(18), a.dp(16), a.dp(6))
+    if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+  }
+
+  /** A picture to load: the comment's, small, filled in once it came. */
+  private fun thumb(c: Place.Comment): ImageView = ImageView(a).apply {
+    scaleType = ImageView.ScaleType.CENTER_CROP
+    background = rounded(palette.field, a.dp(6).toFloat())
+    clipToOutline = true
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    Env.scope.launch { Places.picture(c)?.let { setImageBitmap(it) } }
+  }
+
+  /** The list of Comments here: this screen, not found on it, and other screens, with Show fixed at the bottom. */
+  private fun places() {
+    val here = Places.here(a)
+    Places.note?.let { body.addView(a.label(it, 13f, palette.secondary).apply { setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(4)) }) }
+    if (here.looksDifferent) body.addView(a.label(PlaceWords.LOOKS_DIFFERENT, 15f, palette.text, bold = true).apply { setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(4)) })
+    val total = here.ordered.size
+    if (here.pins.isNotEmpty()) {
+      body.addView(heading(PlaceWords.THIS_SCREEN))
+      val g = group()
+      for (pin in here.pins) pin.comments.forEachIndexed { k, (c, v) ->
+        val n = pin.first + k + 1
+        val number = a.label("$n", 13f, Color.WHITE, bold = true).apply {
+          gravity = Gravity.CENTER
+          background = circle(if (c.state == "ready") Colors.green else Colors.blue)
+          importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val secondary = listOfNotNull(PlaceWords.status(c.state), PlaceWords.result(v, c.label, c.state)).joinToString(" · ")
+        val r = line(number, a.dp(26), c.title.ifEmpty { c.text }, secondary, null, {
+          close()
+          PlaceMode.open(c.id)
+        }, lines = 6)
+        r.contentDescription = "${PlaceWords.position(n - 1, total)}. ${c.title}. $secondary"
+        if (g.childCount > 0) g.addView(divider())
+        g.addView(r)
+      }
+      body.addView(g)
+    }
+    if (here.notFound.isNotEmpty()) {
+      body.addView(heading(PlaceWords.NOT_FOUND))
+      val g = group()
+      for ((c, v) in here.notFound) {
+        val secondary = listOfNotNull(PlaceWords.status(c.state), PlaceWords.result(v, c.label, c.state), PlaceWords.madeOn(c.platform)).joinToString("\n")
+        val r = line(thumb(c), a.dp(44), c.title.ifEmpty { c.text }, secondary, null, {
+          close()
+          PlaceMode.open(c.id)
+        }, lines = 4)
+        if (g.childCount > 0) g.addView(divider())
+        g.addView(r)
+      }
+      body.addView(g)
+    }
+    if (here.other.isNotEmpty()) {
+      body.addView(heading(PlaceWords.OTHER_SCREENS))
+      body.addView(screensGroup(here.other))
+    }
+    if (here.onScreen == 0 && here.other.isEmpty()) footer(if (Places.showFixed) "No comments to show." else "No open comments to show.")
+    body.addView(showFixed(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(20) })
+  }
+
+  /** A row per screen with how many comments were made there, and Go there. */
+  private fun screensGroup(list: List<Pair<String, List<Place.Comment>>>): LinearLayout {
+    val g = group()
+    for ((screen, comments) in list) {
+      val go = a.pill(PlaceWords.GO_THERE, null, Colors.link, Color.WHITE, "${PlaceWords.GO_THERE}: $screen", sp = 14f) {
+        close()
+        PlaceMode.goThere(comments.flatMap { it.screens }.distinct(), screen, comments.size)
+      }
+      val r = line(null, 0, PlaceWords.screenCount(screen, comments.size), null, null, null, accessory = go)
+      r.contentDescription = "$screen, ${PlaceWords.count(comments.size, "comment", "comments")}"
+      if (g.childCount > 0) g.addView(divider())
+      g.addView(r)
+    }
+    return g
+  }
+
+  /** Every screen with comments, this one too. */
+  private fun byScreen() {
+    val all = Places.shown.groupBy { it.screens.firstOrNull() ?: "" }.filterKeys { it.isNotEmpty() }.toList().sortedBy { it.first.lowercase() }
+    if (all.isNotEmpty()) body.addView(screensGroup(all))
+    Places.note?.let { footer(it) }
+    if (all.isEmpty()) footer("No open comments made in the app.")
+    body.addView(showFixed(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(20) })
+  }
+
+  /** Show fixed: the ones fixed in the last 30 days, dimmed. */
+  private fun showFixed(): View {
+    val toggle = android.widget.Switch(a).apply {
+      isChecked = Places.showFixed
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      isClickable = false
+      isFocusable = false
+    }
+    val row = line(null, 0, PlaceWords.SHOW_FIXED, null, null, null, accessory = toggle)
+    row.isClickable = true
+    row.isFocusable = true
+    row.tag = "grndwrk-show-fixed"
+    row.contentDescription = PlaceWords.SHOW_FIXED
+    row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+      override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(host, info)
+        info.className = android.widget.Switch::class.java.name
+        info.isCheckable = true
+        info.isChecked = Places.showFixed
+      }
+    }
+    row.setOnClickListener {
+      Places.showFixed = !Places.showFixed
+      PlaceMode.update(force = true)
+      build()
+    }
+    return group().apply { addView(row) }
   }
 
   // Ready to test: everything, one step at a time
@@ -546,6 +687,12 @@ internal class CommentsList(private val activity: Activity, private val start: M
       } else if (item.state == "fixed") {
         add(button("Reopen: it is not fixed", Glyph.BACK, Colors.red) { reject(page) })
       }
+      // Where it was made: its screen, with its pin opened (n_ycyesy).
+      add(button(PlaceWords.SHOW_WHERE, Glyph.BUBBLE, Colors.link) {
+        val node = item.node
+        close()
+        PlaceMode.showWhere(node)
+      })
       // Through the store nobody's map is asked to open anything.
       if (!Connection.throughStore) {
         add(button("Show on my Mac", Glyph.MAC, Colors.link) {

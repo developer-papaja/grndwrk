@@ -49,16 +49,23 @@ final class Router: ObservableObject {
 struct AppointmentsView: View {
   @ObservedObject private var router = Router.shared
   @State private var booked: String?
+  /// For trying "Comments here" (n_ycyesy): VET_BOOK_LABEL renames Book (a change since a comment),
+  /// VET_MORE_VISITS=1 adds two visits above it (it moves, and a comment on one of them is gone without it).
+  private let env = ProcessInfo.processInfo.environment
 
   var body: some View {
     List {
       Section("Today") {
         Label("Bella, 09:00, vaccination", systemImage: "pawprint")
         Label("Max, 10:30, check-up", systemImage: "pawprint")
+        if env["VET_MORE_VISITS"] == "1" {
+          Label("Milo, 11:00, dental", systemImage: "pawprint")
+          Label("Luna, 12:00, booster", systemImage: "pawprint")
+        }
         if let booked { Label("New visit: \(booked)", systemImage: "calendar.badge.plus").accessibilityIdentifier("booked") }
       }
       Section {
-        Button("Book") { router.booking = true }.accessibilityIdentifier("book")
+        Button(env["VET_BOOK_LABEL"] ?? "Book") { router.booking = true }.accessibilityIdentifier("book")
         NavigationLink("Patients", value: "Patients")
       }
     }

@@ -307,6 +307,9 @@ final class MenuController: UIViewController {
   private let pictureButton = UIButton(type: .system)
   private var about: ScreenAbout?
   private var loading = true
+  /// "3 comments on this screen" and Show them here (n_ycyesy): only when there are some.
+  private let hereRow = UIStackView()
+  private let hereText = menuLabel(13, .medium, lines: 0)
   private var expanded = false
   // List
   private let listStack = UIStackView()
@@ -557,7 +560,23 @@ final class MenuController: UIViewController {
     // Without pictures of screens (turned off in the app) the footer is left out.
     line.isHidden = !Snapshots.enabled
     footer.isHidden = !Snapshots.enabled
-    let card = UIStackView(arrangedSubviews: [cardTop, cardMore, line, footer])
+    var show = UIButton.Configuration.plain()
+    show.title = PlaceText.showThemHere
+    show.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 8)
+    show.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { var a = $0; a.font = menuFont(13, .semibold); return a }
+    let showHere = UIButton(configuration: show, primaryAction: UIAction { [weak self] _ in self?.close { $0.here.start() } })
+    showHere.accessibilityIdentifier = "grndwrk-menu-here"
+    showHere.setContentHuggingPriority(.required, for: .horizontal)
+    showHere.setContentCompressionResistancePriority(.required, for: .horizontal)
+    hereText.accessibilityIdentifier = "grndwrk-menu-here-count"
+    for v in [hereText, showHere] { hereRow.addArrangedSubview(v) }
+    hereRow.alignment = .center
+    hereRow.spacing = 8
+    hereRow.isLayoutMarginsRelativeArrangement = true
+    hereRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 8)
+    hereRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    hereRow.isHidden = true
+    let card = UIStackView(arrangedSubviews: [cardTop, cardMore, hereRow, line, footer])
     card.axis = .vertical
     cardGroup = group(card)
     cardGroup.isHidden = screen == nil
@@ -715,6 +734,14 @@ final class MenuController: UIViewController {
     Task { [weak self] in
       let found = await Outbox.screenAbout(screen)
       guard let self else { return }
+      if let overlay = self.overlay {
+        await overlay.here.load()
+        let n = overlay.here.countHere()
+        self.hereText.text = PlaceText.onThisScreen(n)
+        self.hereRow.isHidden = n == 0
+        self.hereRow.axis = self.traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+        self.hereRow.alignment = self.hereRow.axis == .vertical ? .leading : .center
+      }
       self.about = found
       self.loading = false
       self.showCard()

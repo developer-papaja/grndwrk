@@ -295,6 +295,7 @@ extension OverlayController {
   /// Test one: the list closes, and a card stays over the app with one step at a time.
   func startTesting(_ item: Outbox.Item) {
     guard let run = Guide.run(for: item) else { return }
+    here.stop()
     testing = item
     testRun = run
     dismiss(animated: true)

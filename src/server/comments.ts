@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { BadInput, type NodeStore } from '../store/nodes.js'
 import { broadcast, clientCount, holdForTab, tabAround, type NodeSync } from './events.js'
 import type { ServerEvent } from '../shared/types.js'
-import { appTests, type CommentFrom, type CommentVia, createFeedback, feedbackStatus, ownComments, parseFeedback, removeFeedback, testedOnApp, testedOnDevice } from './feedback.js'
+import { appComments, appTests, commentPicture, inApp, placedComment, type CommentFrom, type CommentVia, createFeedback, feedbackStatus, ownComments, parseFeedback, removeFeedback, testedOnApp, testedOnDevice } from './feedback.js'
 import { currentMeeting, phoneAudio, phoneLog, phoneMeeting } from './meeting.js'
 import { saveAppShot, type AppPlatform, type ShotAbout } from '../store/shots.js'
 import { openTarget } from '../opener.js'
@@ -38,6 +38,8 @@ export interface CommentsCtx {
  * - POST /api/feedback/screen: the screen the app shows, by its name: its purpose and who it is for, for the long-press menu
  * - POST /api/screenshot: a picture of the screen the app shows, for the sitemap
  * - POST /api/feedback/tests: everything ready to test, one step at a time, with where each step happens (Wi-Fi and this Mac only)
+ * - POST /api/feedback/places: comments made in an app, open or fixed in the last 30 days, with where on the screen (Wi-Fi and this Mac only)
+ * - POST /api/feedback/picture: `{ id }`, one of those comments' picture as a data URL (Wi-Fi and this Mac only)
  * - POST /api/feedback/tested-steps: the result of testing one of them, step by step, with pictures of steps marked No (Wi-Fi and this Mac only)
  * - POST /api/feedback/meeting/current: the meeting this Mac records now, so the phone logs into it (Wi-Fi and this Mac only)
  * - POST /api/feedback/meeting/log: what the phone showed and what was tapped, into that meeting (Wi-Fi and this Mac only)
@@ -66,7 +68,7 @@ export async function handleComments(req: IncomingMessage, res: ServerResponse, 
 }
 
 /** Paths only a phone on this Mac or the Wi-Fi uses: they read the whole map's work, or need an answer at once. */
-export const NEAR_ONLY = ['/api/feedback/tests', '/api/feedback/tested-steps', '/api/feedback/meeting/current', '/api/feedback/meeting/log', '/api/feedback/meeting/audio']
+export const NEAR_ONLY = ['/api/feedback/tests', '/api/feedback/places', '/api/feedback/picture', '/api/feedback/tested-steps', '/api/feedback/meeting/current', '/api/feedback/meeting/log', '/api/feedback/meeting/audio']
 export const COMMENT_PATHS = ['/api/feedback', '/api/feedback/status', '/api/feedback/remove', '/api/feedback/tested', '/api/feedback/show', '/api/feedback/screen', '/api/screenshot', ...NEAR_ONLY, '/api/feedback/meeting']
 
 /** One request from a device, already read and checked: the same over localhost, `--lan` and the relay. */
@@ -75,6 +77,13 @@ export async function commentRequest(path: string, body: unknown, ctx: CommentsC
   // Through the relay or a team's store nobody answers at once, and these read the whole map: a phone near the Mac only.
   if (NEAR_ONLY.includes(path) && (ctx.via === 'relay' || ctx.via === 'store')) return { status: 404, body: { error: 'Only from a phone on this Mac or its Wi-Fi' } }
   if (path === '/api/feedback/tests') return { status: 200, body: { tests: await appTests(ctx.store, await listScreens(ctx.gwDir)) } }
+  // Comments made in an app, to show where they were made on the screen (n_ycyesy). Near the Mac only.
+  if (path === '/api/feedback/places') return { status: 200, body: { comments: await appComments(ctx.store, await listScreens(ctx.gwDir)) } }
+  if (path === '/api/feedback/picture') {
+    const n = await placedComment(ctx.store, (body as { id?: unknown })?.id, inApp)
+    const image = await commentPicture(ctx.gwDir, n)
+    return image ? { status: 200, body: { image } } : { status: 404, body: { error: 'No picture' } }
+  }
   if (path === '/api/feedback/tested-steps') {
     const platform = (body as { platform?: unknown })?.platform === 'android' ? 'on the Android phone' : 'on the phone'
     const state = await testedOnApp(ctx.gwDir, ctx.store, body, platform)

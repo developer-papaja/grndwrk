@@ -84,7 +84,7 @@ enum Outbox {
   static var count: Int { files.count }
 
   /// A new comment, ready to send.
-  static func comment(text: String, found: Inspector.Found, screen: Inspector.Screen, image: Data?, onMac: Bool = false) -> Data? {
+  static func comment(text: String, found: Inspector.Found, screen: Inspector.Screen, image: Data?, place: Place? = nil, onMac: Bool = false) -> Data? {
     var element: [String: String] = ["role": found.role]
     if let v = found.label { element["label"] = v }
     if let v = found.identifier { element["id"] = v }
@@ -94,6 +94,8 @@ enum Outbox {
       "written": ISO8601DateFormatter().string(from: Date()), "key": UUID().uuidString,
     ]
     if onMac { body["on_mac"] = true }
+    // Where on the screen, to show it there again (n_ycyesy). Kept with the comment on the phone too.
+    if let place, !place.json.isEmpty { body["place"] = place.json }
     if let image { body["image"] = "data:image/png;base64," + image.base64EncodedString() }
     return try? JSONSerialization.data(withJSONObject: body)
   }
@@ -259,6 +261,13 @@ enum Outbox {
   }
 
   static var sent: [Item] { read(sentFile).reversed().map { item(from: $0, file: nil) } }
+
+  /// This phone's own comments to show in place (n_ycyesy): the sent ones with their id, and the ones still waiting here.
+  static var placed: [PlacedComment] {
+    read(sentFile).reversed().compactMap { PlacedComment(own: $0) } + files.compactMap { file in
+      (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }.flatMap { PlacedComment(own: $0, file: file) }
+    }
+  }
 
   private static func item(from c: [String: Any], file: URL?) -> Item {
     let element = c["element"] as? [String: Any]

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { PACKAGE_ROOT } from '../root.js'
 import { BadInput, type NodeStore } from '../store/nodes.js'
 import type { NodeSync } from './events.js'
-import { createFeedback, parseFeedback, testedOnWeb, webTestId, webTests } from './feedback.js'
+import { commentPicture, createFeedback, onSite, parseFeedback, placedComment, testedOnWeb, webComments, webTestId, webTests } from './feedback.js'
 import { openOnMac } from './comments.js'
 import type { Sites } from './sites.js'
 import { listScreens } from '../store/screens.js'
@@ -105,7 +105,7 @@ export async function handleOverlay(req: IncomingMessage, res: ServerResponse, c
     // Testing built fixes on the page they were made on. Only for the page's
     // own server (the proxy) or a site the person allowed, never asking, and
     // only that site's own comments that are ready to test.
-    if (['tests', 'tested', 'show', 'screen', 'meeting', 'meeting-log'].includes(name) && req.method !== 'OPTIONS') {
+    if (['tests', 'tested', 'show', 'screen', 'meeting', 'meeting-log', 'comments', 'picture'].includes(name) && req.method !== 'OPTIONS') {
       await handleTests(req, res, ctx, name, origin, sameOrigin, cors)
       return true
     }
@@ -185,6 +185,13 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
   // Tailscale device included) or the --app address. Another allowed site gets only the comments made on it.
   const product = sameOrigin || !origin || (!!ctx.product && origin === ctx.product)
   if (name === 'tests' && req.method === 'GET') return reply(200, { tests: await webTests(ctx.store, site, await listScreens(ctx.gwDir), product) })
+  // Comments made on this site, to show where on the page (n_ycyesy): open ones and those fixed in the last 30 days. Only this site's.
+  if (name === 'comments' && req.method === 'GET') return reply(200, { comments: await webComments(ctx.store, site) })
+  if (name === 'picture' && req.method === 'GET') {
+    const n = await placedComment(ctx.store, new URL(req.url ?? '/', 'http://x').searchParams.get('id'), onSite(site))
+    const image = await commentPicture(ctx.gwDir, n)
+    return image ? reply(200, { image }) : reply(404, { error: 'No picture' })
+  }
   // A meeting recording on this Mac (n_izim2g): the product's button shows it and logs the pages and clicks. The product only.
   if (name === 'meeting' && req.method === 'GET') {
     const m = product ? await currentMeeting(ctx.gwDir) : null

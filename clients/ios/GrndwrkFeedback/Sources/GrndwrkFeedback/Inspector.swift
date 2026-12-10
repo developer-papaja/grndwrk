@@ -242,6 +242,21 @@ enum Inspector {
   /// accessibility identifiers, top to bottom, without the tab bar, which
   /// every screen shares. Enough to tell two screens with the same name apart.
   static func contents(of window: UIWindow) -> (texts: [String], ids: [String]) {
+    let found = ordered(in: window)
+    var seenText = Set<String>(), seenId = Set<String>()
+    let texts = found.compactMap { $0.text.map { String($0.prefix(80)) } }.filter { seenText.insert($0).inserted }
+    let ids = found.compactMap(\.id).filter { seenId.insert($0).inserted }
+    return (Array(texts.prefix(60)), Array(ids.prefix(60)))
+  }
+
+  /// The screen's look for a comment's place (n_ycyesy): the same texts and identifiers as `contents`,
+  /// in reading order, each element's text then its identifier, as hashes.
+  static func look(of window: UIWindow) -> [String] {
+    Place.look(ordered(in: window).flatMap { [$0.text.map { String($0.prefix(80)) }, $0.id].compactMap { $0 } })
+  }
+
+  /// The texts VoiceOver would read and the identifiers on screen, top to bottom, without the tab bar.
+  private static func ordered(in window: UIWindow) -> [(text: String?, id: String?, frame: CGRect)] {
     var found: [(text: String?, id: String?, frame: CGRect)] = []
     var visited = 0
     func visit(_ object: NSObject, depth: Int) {
@@ -259,10 +274,52 @@ enum Inspector {
     }
     visit(window, depth: 0)
     found.sort { abs($0.frame.minY - $1.frame.minY) > 4 ? $0.frame.minY < $1.frame.minY : $0.frame.minX < $1.frame.minX }
-    var seenText = Set<String>(), seenId = Set<String>()
-    let texts = found.compactMap { $0.text.map { String($0.prefix(80)) } }.filter { seenText.insert($0).inserted }
-    let ids = found.compactMap(\.id).filter { seenId.insert($0).inserted }
-    return (Array(texts.prefix(60)), Array(ids.prefix(60)))
+    return found
+  }
+
+  /// Everything on screen a comment's element can be found again by (n_ycyesy): the elements VoiceOver
+  /// reads, with their words and role, and anything with an accessibility identifier. Never a field's value.
+  static func elements(in window: UIWindow) -> [Place.Seen] {
+    var out: [Place.Seen] = []
+    var visited = 0
+    func visit(_ object: NSObject, depth: Int) {
+      visited += 1
+      guard depth < 60, visited < 8000 else { return }
+      if let view = object as? UIView, view.isHidden || view.alpha < 0.01 { return }
+      let frame = object.accessibilityFrame
+      if !frame.isEmpty, frame.intersects(window.bounds) {
+        let id = identifier(of: object)
+        if object.isAccessibilityElement {
+          let label = clean(object.accessibilityLabel ?? (isTextEntry(object) ? nil : object.accessibilityValue))
+          out.append(Place.Seen(frame: frame, label: label, id: id, role: role(of: object.accessibilityTraits)))
+        } else if let id, !(object is UIWindow) {
+          out.append(Place.Seen(frame: frame, label: nil, id: id, role: "area"))
+        }
+      }
+      for child in children(of: object) { visit(child, depth: depth + 1) }
+    }
+    visit(window, depth: 0)
+    return out
+  }
+
+  /// What a box or framed area is found again by: the element with its identifier, else the first element
+  /// inside it with words, in reading order (its words come first in the area's label). Nil when none.
+  static func anchor(of found: Found, in window: UIWindow) -> Place.Seen? {
+    let inside = elements(in: window).filter { found.frame.insetBy(dx: -4, dy: -4).contains($0.frame) }
+    if let id = found.identifier, let hit = (inside.first { $0.id == id } ?? elements(in: window).first { $0.id == id }) { return hit }
+    return inside.filter { $0.label != nil }
+      .sorted { abs($0.frame.minY - $1.frame.minY) > 4 ? $0.frame.minY < $1.frame.minY : $0.frame.minX < $1.frame.minX }.first
+  }
+
+  /// Where a new comment was made, to show it there again (n_ycyesy): the element's box, or for an
+  /// area its anchor's box and the area relative to it, the window's size and the screen's look.
+  static func place(of found: Found, in window: UIWindow) -> Place {
+    var p = Place(box: found.frame, view: window.bounds.size, area: nil, look: look(of: window))
+    if found.role == "area", let anchor = anchor(of: found, in: window), let area = Place.fractions(of: found.frame, in: anchor.frame) {
+      p.box = anchor.frame
+      p.area = area
+    }
+    return p
   }
 
   /// "UIHostingController<ModifiedContent<BookingView, ...>>" gives BookingView.

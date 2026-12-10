@@ -118,6 +118,8 @@ internal class Menu(private val activity: Activity) {
   private var about: Outbox.ScreenAbout? = null
   private var aboutLoaded = false
   private val screen = Inspector.screen(activity)
+  /** How many comments were made on this screen (n_ycyesy), once read. */
+  private var hereCount = 0
   /** At the largest text sizes the tiles stack into full-width rows. */
   private val stacked = activity.resources.configuration.fontScale >= 1.5f
 
@@ -159,6 +161,12 @@ internal class Menu(private val activity: Activity) {
       about = found
       aboutLoaded = true
       if (dialog.isShowing && !onSettings) showMain()
+    }
+    // The comments made on this screen, for "3 comments on this screen".
+    Env.scope.launch {
+      Places.refresh()
+      hereCount = try { Places.here(activity).onScreen } catch (_: Exception) { 0 }
+      if (hereCount > 0 && dialog.isShowing && !onSettings) showMain()
     }
   }
 
@@ -453,6 +461,24 @@ internal class Menu(private val activity: Activity) {
         for (job in p.jobs) details.addView(a.label("• $job", 13f, palette.text), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
       }
       card.addView(details)
+    }
+    // Comments here (n_ycyesy): only when some were made on this screen.
+    if (hereCount > 0) {
+      card.addView(View(a).apply { setBackgroundColor(palette.line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(16) })
+      val words = a.label(PlaceWords.onThisScreen(hereCount), 13f, palette.text, lines = 2)
+      val show = plain(PlaceWords.SHOW_THEM_HERE, then { PlaceMode.start() }).apply {
+        textSize = 13f
+        tag = "grndwrk-show-them-here"
+        contentDescription = "${PlaceWords.SHOW_THEM_HERE}: ${PlaceWords.onThisScreen(hereCount)}"
+      }
+      card.addView(LinearLayout(a).apply {
+        orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        gravity = if (stacked) Gravity.START else Gravity.CENTER_VERTICAL
+        setPadding(dp(16), 0, dp(4), 0)
+        minimumHeight = dp(48)
+        addView(words, if (stacked) LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) } else LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(show, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+      })
     }
     if (Snapshots.enabled) {
       card.addView(View(a).apply { setBackgroundColor(palette.line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(16) })
