@@ -903,7 +903,7 @@ final class MenuSettingsController: UITableViewController {
       self?.navigationController?.pushViewController(TranscriberController(), animated: true)
     }]
     if Meetings.transcriber == "phone" {
-      meetings.append(Row(title: "Transcribe in", value: Meetings.name(Meetings.language), chevron: true) { [weak self] in
+      meetings.append(Row(title: "Transcribe in", value: Meetings.languageChoice, chevron: true) { [weak self] in
         self?.navigationController?.pushViewController(LanguageController(), animated: true)
       })
     }
@@ -970,7 +970,7 @@ final class TranscriberController: UITableViewController {
   override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { choices.count }
 
   override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-    "Only the transcript is kept, in grndwrk. My Mac's Whisper takes the sound once the phone is near the Mac again."
+    "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted."
   }
 
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {

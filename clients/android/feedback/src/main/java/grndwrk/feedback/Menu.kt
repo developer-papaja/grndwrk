@@ -576,7 +576,7 @@ internal class Menu(private val activity: Activity) {
       a.row("Transcribe with", if (Meetings.way == Meetings.Way.PHONE) "This phone" else "My Mac's Whisper", true, palette, onClick = then { Overlay.pickWay() }),
     )
     if (Meetings.way == Meetings.Way.PHONE && Transcriber.possible(a)) {
-      meetings += a.row("Transcribe in", Meetings.language.getDisplayName(java.util.Locale.getDefault()), true, palette, onClick = then { Overlay.pickMeetingLanguage() })
+      meetings += a.row("Transcribe in", Meetings.languageWords, true, palette, onClick = then { Overlay.pickMeetingLanguage() })
     }
     return listOf(connection, section("Your team", team, teamNote), section("Meetings", meetings))
   }

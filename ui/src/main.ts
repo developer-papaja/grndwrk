@@ -87,6 +87,20 @@ Alpine.effect(() => {
 // grey while grndwrk is not connected, with a red dot while someone waits to be
 // allowed (a number was too small to read at a tab's size; the title has the count).
 const xml = (text: string) => text.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`)
+// The meeting review was a view of its own (n_izim2g): #meeting-review and #meeting-review=<id> now open the Inbox with that meeting's pill.
+const review = /^#meeting-review(?:=([A-Za-z0-9_-]{1,64}))?$/.exec(location.hash)
+if (review) {
+  history.replaceState(null, '', location.pathname + location.search)
+  state.setView('focus')
+  if (review[1]) state.showMeeting(review[1])
+}
+// The Inbox opened with proposals and nothing focused: the first meeting item takes the focus, so Enter and J work at once.
+let inboxShown = false
+Alpine.effect(() => {
+  const here = state.view === 'focus' && state.meetingGroups.length > 0
+  if (here && !inboxShown) setTimeout(() => state.focusFirstMeetingItem(), 50)
+  inboxShown = here
+})
 // While a meeting records in this tab, what comes on screen is logged with its time (n_izim2g).
 let lastOnScreen = ''
 Alpine.effect(() => {

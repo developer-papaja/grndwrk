@@ -9,6 +9,8 @@ created: 2026-12-10
 screen: p_9l0rlp
 meeting: "2026-12-10-a-meeting-dv"
 by: Måns Brengesjö
+built: 2026-12-10
+summary: "Built: the Inbox header stays in view, with a microphone to start a meeting."
 ---
 After ticking questions down the list you must scroll back up to start. The button should stick in view, and be an icon rather than text. Adds to n_lyyijs.
 

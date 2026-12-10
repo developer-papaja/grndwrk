@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { NodeStore } from '../src/store/nodes.js'
-import { applyMeeting, listMeetings, readTranscript } from '../src/store/meetings.js'
+import { applyMeeting, deleteMeeting, listMeetings, readTranscript, undoMeetingItem } from '../src/store/meetings.js'
+import { listFeatures } from '../src/store/features.js'
 import { questions } from '../src/shared/thread.js'
 
 let gw: string
@@ -121,5 +122,96 @@ describe('what was said in a meeting (n_izim2g)', () => {
     ])
     expect(await readTranscript(gw, '../x')).toEqual([])
     expect((await listMeetings(gw))[0].transcript).toBe(true)
+  })
+
+  it('reads follow-up questions, features and what the agent was unsure about', async () => {
+    await write([
+      { id: 'p1', kind: 'question', title: 'Reminders by text too?', text: 'Should the reminder also go by text message?', on: 'n_rem456', unsure: 'Two people said different things.' },
+      { id: 'p2', kind: 'feature', title: 'Waiting list', text: 'Owners hear when an earlier time frees up.', screens: ['p_book01', 'not a screen'], unsure: '' },
+    ])
+    const [m] = await listMeetings(gw)
+    expect(m.items[0]).toMatchObject({ kind: 'question', on: 'n_rem456', unsure: 'Two people said different things.' })
+    expect(m.items[1]).toMatchObject({ kind: 'feature', screens: ['p_book01'] })
+    expect(m.items[1].unsure).toBeUndefined()
+  })
+
+  it('a follow-up question is asked on what it is about, or as a question of its own, answered at once when typed', async () => {
+    const on = (await store.create({ title: 'Reminders', type: 'idea' })).upserted[0].id
+    await write([
+      { id: 'p1', kind: 'question', title: 'Reminders by text too?', text: 'Should the reminder also go by text message?\n\nOptions:\n- Yes\n- No', at: '11:05', on },
+      { id: 'p2', kind: 'question', title: 'Who may move a visit?', text: 'May a nurse move a visit that is not theirs?', at: '17:30' },
+      { id: 'p3', kind: 'question', title: 'Walk-ins', text: 'Do walk-ins get the next free slot?', at: '20:00' },
+    ])
+    const done = await applyMeeting(gw, store, '2026-12-09-booking', { add: [{ id: 'p1' }, { id: 'p2' }, { id: 'p3', answer: 'Yes, the next free slot.' }] })
+    expect(done.items.map((i) => i.outcome)).toEqual(['question', 'question', 'question'])
+    const asked = questions((await store.get(on)).body)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({ open: true })
+    expect(asked[0].question).toContain('Should the reminder also go by text message?')
+    const own = (await store.list()).find((n) => n.title === 'Who may move a visit?')!
+    expect(own).toMatchObject({ type: 'question' })
+    expect(own.extra.meeting).toBe('2026-12-09-booking')
+    expect(questions(own.body)[0].open).toBe(true)
+    const answered = (await store.list()).find((n) => n.title === 'Walk-ins')!
+    expect(questions(answered.body)[0]).toMatchObject({ open: false })
+    expect(answered.body).toContain('Yes, the next free slot.')
+  })
+
+  it('a new feature is a guess from the meeting, or a feature thought instead', async () => {
+    await write([
+      { id: 'p1', kind: 'feature', title: 'Waiting list', text: 'Owners hear when an earlier time frees up.', quote: 'could the next one just get it', at: '14:20', screens: ['p_book01'] },
+      { id: 'p2', kind: 'feature', title: 'Vet notes', text: 'Notes after a visit.' },
+    ])
+    const done = await applyMeeting(gw, store, '2026-12-09-booking', { add: [{ id: 'p1' }, { id: 'p2', as: 'thought' }] })
+    expect(done.items.map((i) => i.outcome)).toEqual(['feature', 'thought'])
+    const [f] = await listFeatures(gw)
+    expect(f).toMatchObject({ name: 'Waiting list', purpose: 'Owners hear when an earlier time frees up.', screens: ['p_book01'], source: 'inferred' })
+    expect(await readFile(join(gw, 'features', `${f.id}.md`), 'utf8')).toMatch(/^meeting: 2026-12-09-booking$/m)
+    expect((await store.list()).find((n) => n.title === 'Vet notes')).toMatchObject({ type: 'feature' })
+    // A second feature of the same name fails, and waits with why.
+    await write([{ id: 'p3', kind: 'feature', title: 'Waiting list' }])
+    const again = await applyMeeting(gw, store, '2026-12-09-booking', { add: [{ id: 'p3' }] })
+    expect(again.items[0]).toMatchObject({ state: 'open', problem: expect.stringMatching(/already a feature called Waiting list/) })
+  })
+
+  it('Undo takes back exactly what adding wrote while unchanged, and opens the item again', async () => {
+    const q = await ask()
+    await write([
+      { id: 'p1', kind: 'thought', title: 'Free times first' },
+      { id: 'p2', kind: 'answer', title: 'No account', text: 'A phone number is enough.', on: q, question: 'Should owners book without an account?' },
+      { id: 'p3', kind: 'feature', title: 'Waiting list' },
+      { id: 'p4', kind: 'thought', title: 'Changed after' },
+      { id: 'p5', kind: 'thought', title: 'Left out' },
+    ])
+    const before = (await store.get(q)).body
+    const done = await applyMeeting(gw, store, '2026-12-09-booking', { add: [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }, { id: 'p4' }], drop: ['p5'] })
+    expect(done.items.slice(0, 4).map((i) => i.undoable)).toEqual([true, true, true, true])
+    let m = await undoMeetingItem(gw, '2026-12-09-booking', 'p1')
+    expect(m.items[0].state).toBe('open')
+    expect((await store.list()).some((n) => n.title === 'Free times first')).toBe(false)
+    m = await undoMeetingItem(gw, '2026-12-09-booking', 'p2')
+    expect((await store.get(q)).body).toBe(before)
+    expect(questions((await store.get(q)).body)[0].open).toBe(true)
+    await undoMeetingItem(gw, '2026-12-09-booking', 'p3')
+    expect(await listFeatures(gw)).toEqual([])
+    // Changed since: Undo would lose that, so it is refused.
+    const changed = (await store.list()).find((n) => n.title === 'Changed after')!
+    await store.update(changed.id, { title: 'Changed by the person' })
+    await expect(undoMeetingItem(gw, '2026-12-09-booking', 'p4')).rejects.toThrow(/changed since it was added/)
+    m = await undoMeetingItem(gw, '2026-12-09-booking', 'p5')
+    expect(m.items.map((i) => i.state)).toEqual(['open', 'open', 'open', 'added', 'open'])
+    // Added again after Undo: once.
+    await applyMeeting(gw, store, '2026-12-09-booking', { add: [{ id: 'p1' }] })
+    expect((await store.list()).filter((n) => n.title === 'Free times first')).toHaveLength(1)
+    await expect(undoMeetingItem(gw, '2026-12-09-booking', 'p9')).rejects.toThrow(/not added or left out/)
+  })
+
+  it('deletes a meeting and its transcript; what was added stays', async () => {
+    await write([{ id: 'p1', kind: 'thought', title: 'Stays' }])
+    await applyMeeting(gw, store, '2026-12-09-booking', { add: [{ id: 'p1' }] })
+    expect(await deleteMeeting(gw, '2026-12-09-booking')).toBe(true)
+    expect(await listMeetings(gw)).toEqual([])
+    expect((await store.list()).some((n) => n.title === 'Stays')).toBe(true)
+    expect(await deleteMeeting(gw, '../nodes')).toBe(false)
   })
 })

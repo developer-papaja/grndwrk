@@ -406,6 +406,54 @@ describe('testing and deleting through the store', () => {
   })
 })
 
+describe('a meeting a phone transcribed, through the store', () => {
+  const drop = (commenter: string, id: string, body: unknown) => shared.write(`inbox/${commenter}/${id}.json`, text(JSON.stringify(body)), { type: 'application/json', create: true })
+  const meeting = { key: 'phone-meeting-store-0001', title: 'Booking at the front desk', started: Date.UTC(2026, 11, 10, 9), platform: 'android', transcriber: 'android', lines: [{ t: 2000, text: 'Free times first.' }], events: [{ t: 1000, kind: 'screen', title: 'Appointments' }] }
+  const meetingsOf = async (gw: string) => {
+    const ids = await readdir(join(gw, 'meetings')).catch(() => [] as string[])
+    return Promise.all(ids.filter((x) => !x.startsWith('.')).map(async (id) => JSON.parse(await readFile(join(gw, 'meetings', id, 'meeting.json'), 'utf8')) as Record<string, unknown> & { id: string }))
+  }
+
+  it('keeps it as near the Mac, the sender from the path and the name only as the store vouches, once by its key', async () => {
+    const a = await machine('a')
+    await drop('phone_0007', 'm_0000000001', { path: '/api/feedback/meeting', body: { ...meeting, from: 'Dr. Lind', store_commenter: 'someone_else' }, at: Date.now() })
+    expect(await a.sync.pull()).toMatchObject({ results: 1 })
+    expect(await shared.read('inbox/phone_0007/m_0000000001.json')).toBeNull()
+    const [m] = await meetingsOf(a.gw)
+    expect(m).toMatchObject({ state: 'transcribed', title: 'Booking at the front desk', sender: { via: 'store', name: 'Dr. Lind', commenter: 'phone_0007' }, phone: { platform: 'Android', key: meeting.key } })
+    const transcript = await readFile(join(a.gw, 'meetings', m.id, 'transcript.md'), 'utf8')
+    expect(transcript).toContain("transcribed there with Android's speech, sent by Dr. Lind through the team's store")
+    expect(transcript).toContain('[00:02] Free times first.')
+    // Sent again (the phone did not hear back): the same meeting, not a second one.
+    await drop('phone_0007', 'm_0000000002', { path: '/api/feedback/meeting', body: meeting, at: Date.now() })
+    await a.sync.pull()
+    expect(await meetingsOf(a.gw)).toHaveLength(1)
+    // Meetings stay on this machine: nothing of them goes to the store.
+    expect((await shared.changes({})).changes.some((c) => c.path.startsWith('meetings/'))).toBe(false)
+  })
+
+  it('names the commenter, not the body, when the store does not vouch for names', async () => {
+    shared = new MemoryStore('Clinic', true, 500, {})
+    const a = await machine('a')
+    await drop('phone_0008', 'm_0000000003', { path: '/api/feedback/meeting', body: { ...meeting, key: 'phone-meeting-store-0002', from: 'Someone important' } })
+    await a.sync.pull()
+    const [m] = await meetingsOf(a.gw)
+    expect(m.sender).toMatchObject({ via: 'store', name: 'phone_0008', commenter: 'phone_0008' })
+  })
+
+  it("refuses a meeting's sound, and a meeting with nothing said, kept on this machine and taken out of the inbox", async () => {
+    const a = await machine('a')
+    await drop('phone_0009', 'm_0000000004', { path: '/api/feedback/meeting/audio', body: { key: 'phone-meeting-store-0003', seq: 0, audio: 'AAAA' } })
+    await drop('phone_0009', 'm_0000000005', { path: '/api/feedback/meeting', body: { key: 'phone-meeting-store-0004', lines: [] } })
+    await a.sync.pull()
+    expect(await shared.read('inbox/phone_0009/m_0000000004.json')).toBeNull()
+    expect(await shared.read('inbox/phone_0009/m_0000000005.json')).toBeNull()
+    expect(lines.some((l) => /sound does not go through a team's store: the phone transcribes the meeting itself/.test(l))).toBe(true)
+    expect(lines.some((l) => /Nothing was said in that meeting/.test(l))).toBe(true)
+    expect(await meetingsOf(a.gw)).toHaveLength(0)
+  })
+})
+
 async function findFile(dir: string, name: string): Promise<string | null> {
   for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
     const p = join(dir, e.name)

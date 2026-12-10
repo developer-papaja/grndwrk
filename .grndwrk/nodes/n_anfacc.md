@@ -8,6 +8,8 @@ status: open
 created: 2026-12-10
 meeting: "2026-12-10-a-meeting-dv"
 by: Måns Brengesjö
+built: 2026-12-10
+summary: "Built: /meeting also proposes follow-up questions and new features."
 ---
 When something said in a meeting points to new features, the review should propose them, with follow-up questions that lead to building something good. Adds to n_izim2g.
 

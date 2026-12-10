@@ -1,7 +1,7 @@
 ---
 description: Turn what was said in a meeting into proposals for the grndwrk map, which the person picks from in the Inbox
 ---
-Read the transcript of a meeting and propose what should go into this project's grndwrk map: comments on the screens that were talked about, answers to questions that are open in the map, new thoughts and decisions. You write proposals only. The person reviews them in the map (the Inbox shows the meeting in one line with Review), picks what goes in, changes the words and what each does to its question; nothing you propose is written as theirs before that.
+Read the transcript of a meeting and propose what should go into this project's grndwrk map: comments on the screens that were talked about, answers to questions that are open in the map, decisions, follow-up questions, new features and thoughts. You write proposals only. The person acts on each one in the map's Inbox (Add or Leave out, after changing the words or what it does to its question if they want); nothing you propose is written as theirs before that.
 
 `$ARGUMENTS` is the transcript: a path to a file (a text or Markdown transcript, a subtitle file from a recording) or the text itself, pasted. A meeting grndwrk recorded itself names its folder instead: `.grndwrk/meetings/<id>/` with `transcript.md` (and `log.jsonl`, what was on screen when). Without an argument, ask for one.
 
@@ -11,7 +11,7 @@ Read the transcript of a meeting and propose what should go into this project's 
 
 ## Read
 
-1. The transcript. Note when each part was said (`12:40`, or the time a subtitle gives), and, when the meeting has a `log.jsonl`, what was on screen then (a screen, a path, a thought or a question that was open). When the people went through questions together, the transcript says `Question on <about> (<id>) [<key>]: "<question>"` each time one came up, and `Marked: Talked about: ...` when they talked it over without typing an answer: what was said until the next line is first of all about that question on that id (quote its first line as written in the map): an `answer` when it clearly settles it, `unclear` when they did not understand it, otherwise a `note`. A question they answered there and then is no longer open; skip it.
+1. The transcript. Note when each part was said (`12:40`, or the time a subtitle gives), and, when the meeting has a `log.jsonl`, what was on screen then (a screen, a path, a thought or a question that was open). When the people went through questions together, the transcript says `Question on <about> (<id>) [<key>]: "<question>"` each time one came up, and `Talked about the question on ...` when they stepped on after talking it over without typing an answer (older meetings: `Marked: Talked about: ...`; `Not talked about after all: ...` takes it back, `Skipped the question on ...` means they passed it by): what was said until the next line is first of all about that question on that id (quote its first line as written in the map): an `answer` when it clearly settles it, `unclear` when they did not understand it, otherwise a `note`. A question they answered there and then is no longer open; skip it.
 2. The map: `.grndwrk/project.md`, `screens/` (their titles, `code:` routes and `seen_as` names, to know which screen a part is about), `features/`, `nodes/` and the open questions in their threads (a `claude-asks` entry that no `you` entry quoting it has answered yet), and `.grndwrk/CLAUDE.md` for the map's rules.
 
 ## Propose
@@ -23,7 +23,15 @@ One item for each thing worth keeping. Fewer, clear items beat many small ones; 
 - **note**: something said about an open question that does not settle it (a half answer, a wish that comes with it, a worry), or something said about a thought already in the map. Give `on`, and `question` when it is about one; `text` says what was said and, for a question, what is still open. Adding it keeps the question open.
 - **unclear**: the people did not understand an open question. Give `on` and `question`; `text` says what was unclear, in a sentence. Never write this as an answer: adding it keeps the question open and marks it for you to ask again in plainer words.
 - **decision**: something the people in the meeting decided (a choice made, something ruled out). The person still confirms it by picking it.
-- **thought**: anything else worth keeping: an idea, a worry, a new question.
+- **question**: a follow-up question for the person: something the group asked and nobody answered, or what the map now needs to know before it can be built ("Should the reminder also go by text message?"). Give `on` (the thought's, screen's or feature's id) when it is about one; without it, it becomes a question of its own. `text` is the question itself, plain enough to answer alone; add `Options:` lines in it when there are natural choices.
+- **feature**: a feature talked about that the map does not have yet (`features/` holds none of that name): `title` its name, `text` its purpose in a sentence, `screens` the `p_` ids it touches, when clear.
+- **thought**: anything else worth keeping: an idea, a worry.
+
+Look for follow-up questions and new features on purpose: a meeting often opens more than it settles, and the person wants what was said to lead somewhere. That never makes you settle less: write the answers too.
+
+**Answer or note.** When what was said picks one of the question's options, or plainly says yes or no to it, it is an `answer`, even when it comes with a wish or a remark (put those in `text`). Write a `note` only when the choice is really still open. A question answered in the meeting that you leave open sends the person back to it for nothing.
+
+**Unsure.** When you are not sure what an item should be (people said different things, a word may be misheard, you cannot tell which question or screen it is about), give it `unsure` with one sentence saying why (`"Two people said different things about the phone number."`). The Inbox shows those first, under Needs a look. Do not mark what you are sure of.
 
 A decision or a thought about one screen may give `screen` (and `feature`) too, like a comment. When it settles or adds to a thought already in the map, say so in `text` with that thought's id (`Settles n_abc123.`).
 
@@ -39,7 +47,9 @@ Make a folder `.grndwrk/meetings/<id>/` (for a meeting grndwrk recorded, use its
   "date": "2026-12-09",
   "items": [
     { "id": "p1", "kind": "comment", "title": "Free times are hard to find on Booking", "text": "The free times sit below the calendar; both thought they should come first.", "quote": "where are the free times, I have to scroll for them", "at": "04:12", "screen": "p_book01" },
-    { "id": "p2", "kind": "answer", "title": "Owners book without an account", "text": "A phone number is enough to book.", "quote": "no account, just the phone number", "at": "09:30", "on": "n_abc123", "question": "Should owners book without an account?" }
+    { "id": "p2", "kind": "answer", "title": "Owners book without an account", "text": "A phone number is enough to book.", "quote": "no account, just the phone number", "at": "09:30", "on": "n_abc123", "question": "Should owners book without an account?" },
+    { "id": "p3", "kind": "question", "title": "Reminders by text message too?", "text": "Should the visit reminder also go by text message, or only by email?\n\nOptions:\n- Email and text message\n- Email only", "quote": "and what about people who never read their email", "at": "11:05", "on": "n_rem456" },
+    { "id": "p4", "kind": "feature", "title": "Waiting list", "text": "Owners can ask to be told when an earlier time frees up.", "quote": "if someone cancels, could the next one just get it", "at": "14:20", "screens": ["p_book01"], "unsure": "Only one person mentioned it, in passing." }
   ]
 }
 ```
@@ -48,7 +58,7 @@ Item ids are `p1`, `p2` and on, unique in the file. Write only inside `.grndwrk/
 
 ## Report back
 
-Say how many proposals you wrote, of which kind, and that the meeting waits in the map's Inbox with Review, where the person goes through them one line each, ticks what should go in, changes the words or what an item does to its question (Settles it, Adds a note, Ask again), and adds them. Name anything in the transcript you left out on purpose and why (unclear, already in the map, a name).
+Say how many proposals you wrote, of which kind, and how many need a look, and that the meeting waits in the map's Inbox, where the person acts on each item (Add or Leave out, changing the words or what it does to its question first if they want: Settles it, Adds a note, Ask again), the ones you were unsure about first. Name anything in the transcript you left out on purpose and why (unclear, already in the map, a name).
 
 Write plainly and directly. Do not use the dash characters "–" or "—".
 

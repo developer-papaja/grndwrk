@@ -27,6 +27,8 @@ export interface MeetingInfo {
   problem?: string
   /** Recorded on a phone: which, and with what it was transcribed (`apple`, `android`, or this Mac's Whisper). */
   phone?: { platform: string; transcriber: string; key: string }
+  /** Who sent it, when it came through the relay or a team's store: the name (the invite's, or the store's when it vouches for names, else the commenter id) and the way. */
+  sender?: { via: 'relay' | 'store'; name: string; commenter?: string; device?: string }
 }
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -89,7 +91,9 @@ export async function addAudio(gwDir: string, id: string, piece: Buffer): Promis
   await appendFile(path, piece)
 }
 
-const KINDS = ['view', 'thought', 'screen', 'feature', 'question', 'page', 'click', 'mark', 'tap'] as const
+const KINDS = ['view', 'thought', 'screen', 'feature', 'question', 'outcome', 'page', 'click', 'mark', 'tap'] as const
+/** Going through questions together: stepped past after talking it over, passed by, or not talked about after all. */
+const OUTCOMES = ['talked', 'skipped', 'not talked'] as const
 /** What was on screen, logged with its time since the start. Text from the page is cleaned and kept short. */
 export async function addLog(gwDir: string, id: string, events: unknown[]): Promise<number> {
   const info = await readInfo(gwDir, id)
@@ -101,6 +105,8 @@ export async function addLog(gwDir: string, id: string, events: unknown[]): Prom
     const kind = KINDS.includes(o.kind as (typeof KINDS)[number]) ? o.kind : null
     const at = typeof o.at === 'number' && Number.isFinite(o.at) ? Math.max(0, Math.round(o.at - info.started)) : Date.now() - info.started
     if (!kind) continue
+    // What became of a question gone through together: only these three words.
+    if (kind === 'outcome' && !OUTCOMES.includes(o.text as (typeof OUTCOMES)[number])) continue
     const line: Record<string, unknown> = { t: at, kind }
     if (typeof o.id === 'string' && /^[a-z]{1,3}_[A-Za-z0-9_-]{1,60}$/.test(o.id)) line.id = o.id
     for (const k of ['title', 'path', 'text', 'where'] as const) if (one(o[k], 200)) line[k] = one(o[k], 200)
@@ -201,7 +207,7 @@ export async function transcribe(gwDir: string, info: MeetingInfo): Promise<Meet
         return []
       }
     })
-    await writeFile(join(d, 'transcript.md'), transcriptText(info, parts, events, info.phone ? `Recorded on a phone (${info.phone.platform}) and transcribed on this Mac` : undefined))
+    await writeFile(join(d, 'transcript.md'), transcriptText(info, parts, events, info.phone ? `Recorded on a phone (${info.phone.platform}) and transcribed on this Mac${sentBy(info)}` : undefined))
     for (const f of [audio, wav, join(d, 'whisper.json')]) await rm(f, { force: true })
     Object.assign(info, { state: 'transcribed' })
     delete info.problem
@@ -231,6 +237,7 @@ function onScreen(e: { kind: string; title?: string; path?: string; text?: strin
   if (e.kind === 'screen' && !e.id) return `Screen ${e.title ?? ''}${e.where ? ` (${e.where})` : ''}`
   if (e.kind === 'tap') return `Tapped ${e.text ? `"${e.text}"` : 'something'}${e.title ? ` on ${e.title}` : ''}`
   if (e.kind === 'question') return `Question on ${name}${e.where ? ` [${e.where}]` : ''}${e.text ? `: "${e.text}"` : ''}`
+  if (e.kind === 'outcome') return `${e.text === 'talked' ? 'Talked about' : e.text === 'not talked' ? 'Not talked about after all:' : 'Skipped'} the question on ${name}${e.where ? ` [${e.where}]` : ''}`
   return `${e.kind[0].toUpperCase()}${e.kind.slice(1)} ${name}`
 }
 
@@ -270,7 +277,9 @@ async function meetingOfKey(gwDir: string, key: string): Promise<MeetingInfo | n
   return null
 }
 
-async function newPhoneMeeting(gwDir: string, b: Record<string, unknown>, state: MeetingInfo['state'], transcriber: string): Promise<MeetingInfo> {
+export interface MeetingSender { via?: string; from?: { name: string; device?: string; commenter?: string } }
+
+async function newPhoneMeeting(gwDir: string, b: Record<string, unknown>, state: MeetingInfo['state'], transcriber: string, sent?: MeetingSender): Promise<MeetingInfo> {
   const key = String(b.key)
   const name = one(b.title, 80) || 'A meeting on the phone'
   const started = typeof b.started === 'number' && Number.isFinite(b.started) && b.started > 0 ? Math.round(b.started) : Date.now()
@@ -281,9 +290,16 @@ async function newPhoneMeeting(gwDir: string, b: Record<string, unknown>, state:
   await keepOutOfGit(gwDir, 'meetings/')
   const platform = b.platform === 'android' ? 'Android' : 'iOS'
   const info: MeetingInfo = { id, title: name, date, started, state, phone: { platform, transcriber, key } }
+  const who = sent?.from && one(sent.from.name, 80)
+  if ((sent?.via === 'relay' || sent?.via === 'store') && who) {
+    info.sender = { via: sent.via, name: who, ...(sent.from!.commenter ? { commenter: sent.from!.commenter } : {}), ...(sent.from!.device ? { device: sent.from!.device } : {}) }
+  }
   await writeInfo(gwDir, info)
   return info
 }
+
+/** How a phone's meeting reached this Mac, for the transcript's first line. */
+const sentBy = (info: MeetingInfo) => (info.sender ? `, sent by ${info.sender.name} through ${info.sender.via === 'store' ? "the team's store" : 'the relay'}` : '')
 
 /** What was on screen, from the phone, with ms from the start: screens opened, taps, marks. */
 function phoneEvents(raw: unknown): { t: number; kind: string; title?: string; text?: string }[] {
@@ -301,7 +317,7 @@ function phoneEvents(raw: unknown): { t: number; kind: string; title?: string; t
 }
 
 /** A meeting the phone transcribed itself: `{ key, title, started, platform, transcriber, lines: [{ t, text }], events }`, t in ms from the start. */
-export async function phoneMeeting(gwDir: string, body: unknown): Promise<MeetingInfo> {
+export async function phoneMeeting(gwDir: string, body: unknown, sent?: MeetingSender): Promise<MeetingInfo> {
   const b = (body ?? {}) as Record<string, unknown>
   if (typeof b.key !== 'string' || !PHONE_KEY.test(b.key)) throw new Error('Send the meeting with its key from the phone')
   const had = await meetingOfKey(gwDir, b.key)
@@ -313,10 +329,10 @@ export async function phoneMeeting(gwDir: string, body: unknown): Promise<Meetin
   })
   if (!parts.length) throw new Error('Nothing was said in that meeting, or it could not be transcribed')
   const transcriber = b.transcriber === 'android' ? "Android's speech" : "Apple's speech"
-  const info = await newPhoneMeeting(gwDir, b, 'transcribed', transcriber)
+  const info = await newPhoneMeeting(gwDir, b, 'transcribed', transcriber, sent)
   const events = phoneEvents(b.events)
   if (events.length) await writeFile(join(dir(gwDir, info.id), 'log.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n')
-  await writeFile(join(dir(gwDir, info.id), 'transcript.md'), transcriptText(info, parts, events, `Recorded on a phone (${info.phone!.platform}) and transcribed there with ${transcriber}`))
+  await writeFile(join(dir(gwDir, info.id), 'transcript.md'), transcriptText(info, parts, events, `Recorded on a phone (${info.phone!.platform}) and transcribed there with ${transcriber}${sentBy(info)}`))
   return info
 }
 
@@ -326,14 +342,14 @@ export async function phoneMeeting(gwDir: string, body: unknown): Promise<Meetin
  * MPEG-4 audio, sent in order from seq 0. A piece sent again is taken once;
  * the last starts the transcription. Returns which piece it wants next.
  */
-export async function phoneAudio(gwDir: string, body: unknown, onDone?: () => void): Promise<{ id: string; next: number; state: string }> {
+export async function phoneAudio(gwDir: string, body: unknown, onDone?: () => void, sent?: MeetingSender): Promise<{ id: string; next: number; state: string }> {
   const b = (body ?? {}) as Record<string, unknown>
   if (typeof b.key !== 'string' || !PHONE_KEY.test(b.key)) throw new Error('Send the sound with its meeting key from the phone')
   if (typeof b.seq !== 'number' || !Number.isInteger(b.seq) || b.seq < 0) throw new Error('Send the pieces in order, from 0')
   let info = await meetingOfKey(gwDir, b.key)
   if (!info) {
     if (b.seq !== 0) return { id: '', next: 0, state: 'missing' }
-    info = await newPhoneMeeting(gwDir, b, 'receiving', "this Mac's Whisper")
+    info = await newPhoneMeeting(gwDir, b, 'receiving', "this Mac's Whisper", sent)
   }
   if (info.state !== 'receiving') return { id: info.id, next: b.seq + 1, state: info.state }
   const d = dir(gwDir, info.id)

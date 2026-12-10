@@ -117,10 +117,10 @@ export const fetchRuntime = () => request<{ app: string | null; proxied: boolean
 export const fetchProof = (id: string) => request<ProofFile[]>('GET', `/api/proof/${encodeURIComponent(id)}`).catch(() => [] as ProofFile[])
 export const saveProofSetting = (proof: ProofSetting) => request<{ proof: ProofSetting }>('PATCH', '/api/local', { proof })
 // What was said in a meeting, waiting to be picked (n_izim2g); on this Mac only.
-export type MeetingOutcome = 'answer' | 'note' | 'unclear' | 'thought'
-export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer' | 'note' | 'unclear'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string; outcome?: MeetingOutcome | 'decision' | 'comment'; problem?: string }
+export type MeetingOutcome = 'answer' | 'note' | 'unclear' | 'thought' | 'feature'
+export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer' | 'note' | 'unclear' | 'question' | 'feature'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; screens?: string[]; unsure?: string; state: 'open' | 'added' | 'dropped'; added?: string; outcome?: MeetingOutcome | 'decision' | 'comment' | 'question'; problem?: string; undoable?: boolean }
 export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen' }
-export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; problems?: { id: string; why: string }[] }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; problems?: { id: string; why: string }[]; proposing?: boolean; proposingSince?: number; proposeProblem?: string; proposeWhy?: 'missing' | 'failed' | 'timeout' | 'stopped' }
 export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string }
 export interface Transcriber { command: boolean; model: string | null }
 // Recording a meeting on this Mac (n_izim2g step 2).
@@ -135,8 +135,13 @@ export async function sendMeetingAudio(id: string, piece: Blob): Promise<void> {
   const res = await fetch(`/api/meetings/${encodeURIComponent(id)}/audio`, { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: piece })
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'The sound was not kept')
 }
+/** Make proposals: the person's own agent runs /meeting on a transcribed meeting, on this Mac. */
+export const proposeMeetingCall = (id: string, again = false) => request<{ id: string; proposing: boolean; proposeProblem?: string }>('POST', `/api/meetings/${encodeURIComponent(id)}/propose`, again ? { again: true } : {})
+export const stopProposeCall = (id: string) => request<{ stopped: boolean }>('POST', `/api/meetings/${encodeURIComponent(id)}/propose/stop`, {})
+export const undoMeetingItemCall = (id: string, item: string) => request<Meeting>('POST', `/api/meetings/${encodeURIComponent(id)}/undo`, { item })
+export const deleteMeetingCall = (id: string) => request<{ deleted: string }>('POST', `/api/meetings/${encodeURIComponent(id)}/delete`, {})
 export const fetchMeetings = () => request<Meeting[]>('GET', '/api/meetings').catch(() => [] as Meeting[])
-export const applyMeeting = (id: string, pick: { add: { id: string; title?: string; text?: string; as?: MeetingOutcome }[]; drop: string[]; reopen?: string[] }) => request<Meeting>('POST', `/api/meetings/${encodeURIComponent(id)}/apply`, pick)
+export const applyMeeting = (id: string, pick: { add: { id: string; title?: string; text?: string; as?: MeetingOutcome; answer?: string }[]; drop: string[]; reopen?: string[] }) => request<Meeting>('POST', `/api/meetings/${encodeURIComponent(id)}/apply`, pick)
 export const fetchTranscript = (id: string) => request<TranscriptLine[]>('GET', `/api/meetings/${encodeURIComponent(id)}/transcript`).catch(() => [] as TranscriptLine[])
 export const fetchPairRequests = () => request<PairRequest[]>('GET', '/api/pair').catch(() => [] as PairRequest[])
 export const answerPairRequest = (id: string, allow: boolean) => request<{ ok: true }>('POST', `/api/pair/${encodeURIComponent(id)}`, { allow })

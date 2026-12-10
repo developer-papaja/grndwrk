@@ -112,7 +112,7 @@ final class CommentsController: UITableViewController {
     case "recording": return "Recording"
     case "transcribing": return "Transcribing on this phone\u{2026}"
     case "asks": return "Not transcribed yet: this phone cannot do it by itself right now. Tap to choose."
-    case "review": return "Transcribed. Read it, then send it to grndwrk."
+    case "review": return Meetings.again[m.key] != nil ? "Transcribing again\u{2026}" : "Transcribed. Read it, then send it to grndwrk."
     case "waiting": return m.transcriber == "mac" ? "Waiting to send to your Mac's Whisper" : "Waiting to send"
     case "sent": return "Sent" + (m.sentAt.map { " " + Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened) } ?? "")
     default: return m.why ?? "Could not be sent. Tap to try again."
@@ -204,7 +204,7 @@ final class CommentsController: UITableViewController {
       if section == 0, let relay = Relay.status { return "Also joined: \(relay.prefix(1).lowercased() + relay.dropFirst())." }
       return section == 1 ? "Ready to test: what your agent built, in the map and for your comments. Tap Test on one: it goes through the steps one at a time, over the app." : nil
     case .toTest: return items.isEmpty ? "Nothing to test right now. A fix shows up here once it is built." : "Test opens the app where it can be tested, with one step at a time on top. Tap a row to read more first."
-    case .meetings: return meetingRows.isEmpty ? "No meetings on this phone. Long press the grndwrk button, Start a meeting." : "Only the transcript is kept, in grndwrk. A sent meeting leaves this list after a day."
+    case .meetings: return meetingRows.isEmpty ? "No meetings on this phone. Long press the grndwrk button, Start a meeting." : "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted, and the transcript until it reached grndwrk. Sent ones leave this list after a day. Swipe a row to the left to delete it."
     case .waiting: return items.isEmpty ? "Nothing waits." : "They go by themselves once grndwrk is reachable. Or share them as a file."
     case .sent: return items.isEmpty ? "Nothing sent yet." : "In grndwrk they are on the Feedback page, in a topic per screen. Deleting one here deletes it there too."
     case .here, .byScreen: return nil
@@ -529,22 +529,34 @@ final class CommentController: UIViewController {
   }
 }
 
-/// The language a meeting is transcribed in on the phone: the person's own first, then every one the recognizer offers.
+/// The language a meeting is transcribed in on the phone: Detect by itself, the person's own, then every one the
+/// recognizer offers. For Transcribe again, the same list for one meeting, with Detect the language first.
 @MainActor
 final class LanguageController: UITableViewController {
   private let languages = Meetings.languages
   private let then: (() -> Void)?
+  /// Transcribe again: the language picked (an identifier, or `detect`) goes here instead of the setting.
+  private let picked: ((String) -> Void)?
 
   init(then: (() -> Void)? = nil) {
     self.then = then
+    self.picked = nil
+    super.init(style: .insetGrouped)
+  }
+
+  /// The list for Transcribe again.
+  init(again picked: @escaping (String) -> Void) {
+    self.then = nil
+    self.picked = picked
     super.init(style: .insetGrouped)
   }
   required init?(coder: NSCoder) { fatalError() }
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = "Transcribe in"
+    title = picked == nil ? "Transcribe in" : "Transcribe again"
     tableView.register(UITableViewCell.self, forCellReuseIdentifier: "l")
+    tableView.accessibilityIdentifier = picked == nil ? "grndwrk-languages" : "grndwrk-transcript-languages"
     // Pushed from the menu's Settings it has Back; presented on its own, Done.
     if navigationController?.viewControllers.first === self {
       navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
@@ -553,23 +565,47 @@ final class LanguageController: UITableViewController {
     }
   }
 
-  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { languages.count }
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    if picked != nil { navigationController?.setToolbarHidden(true, animated: animated) }
+  }
+
+  override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { languages.count + 1 }
+
+  override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+    picked == nil ? nil : "Which language is spoken in the meeting?"
+  }
 
   override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-    "Meetings recorded on this phone are transcribed in this language, on the phone when it can."
+    picked == nil
+      ? "Meetings recorded on this phone are transcribed in this language, on the phone when it can. Detect by itself listens to the start in your languages and picks one."
+      : nil
   }
 
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
     let cell = tableView.dequeueReusableCell(withIdentifier: "l", for: indexPath)
     var content = cell.defaultContentConfiguration()
-    content.text = Meetings.name(languages[indexPath.row])
+    let chosen: Bool
+    if indexPath.row == 0 {
+      content.text = picked == nil ? "Detect by itself" : "Detect the language"
+      chosen = picked == nil && Meetings.detects
+    } else {
+      content.text = Meetings.name(languages[indexPath.row - 1])
+      chosen = picked == nil && !Meetings.detects && languages[indexPath.row - 1].identifier == Meetings.language.identifier
+    }
     cell.contentConfiguration = content
-    cell.accessoryType = languages[indexPath.row].identifier == Meetings.language.identifier ? .checkmark : .none
+    cell.accessoryType = chosen ? .checkmark : picked == nil ? .none : .disclosureIndicator
+    cell.accessibilityTraits = chosen ? [.button, .selected] : .button
     return cell
   }
 
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-    Meetings.language = languages[indexPath.row]
+    let id = indexPath.row == 0 ? MeetingCore.detect : languages[indexPath.row - 1].identifier
+    if let picked {
+      tableView.deselectRow(at: indexPath, animated: true)
+      return picked(id)
+    }
+    if id == MeetingCore.detect { Meetings.detects = true } else { Meetings.language = languages[indexPath.row - 1] }
     if navigationController?.viewControllers.first === self { dismiss(animated: true) { [then] in then?() } } else { navigationController?.popViewController(animated: true) }
   }
 }

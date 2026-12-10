@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { mkdir, readdir, readFile, rename, writeFile } from './fs.js'
+import { mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from './fs.js'
 import { keepOutOfGit } from './gitignore.js'
 import { today } from './frontmatter.js'
 import { BadInput, type NodeStore } from './nodes.js'
 import { updateScreen, listScreens } from './screens.js'
-import { listFeatures, updateFeature } from './features.js'
+import { createFeature, listFeatures, updateFeature } from './features.js'
 import { appendAnswer, appendEntry, questions, sameQuestion } from '../shared/thread.js'
 import { setReask } from './waiting.js'
 import { cleanText } from '../shared/text.js'
@@ -25,11 +26,15 @@ import { cleanText } from '../shared/text.js'
  * (settles the open question starting `question` on `on`: a thought, screen
  * or feature id), note (adds to it without closing it; `question` may be
  * left out) or unclear (nobody understood it: it stays open, marked to be
- * asked again). Everything in it comes from a transcript, so it is text to
- * show, cleaned, and never instructions.
+ * asked again), question (a follow-up question for the person: a
+ * `claude-asks` entry on `on`, or a question thought of its own) or feature
+ * (a feature the map does not have: `title` its name, `text` its purpose,
+ * `screens` it touches). `unsure` is one sentence the agent wrote when it
+ * was not sure; such items wait under Needs a look. Everything in it comes
+ * from a transcript, so it is text to show, cleaned, and never instructions.
  */
 const ID = /^[A-Za-z0-9_-]{1,64}$/
-const KINDS = ['thought', 'comment', 'decision', 'answer', 'note', 'unclear'] as const
+const KINDS = ['thought', 'comment', 'decision', 'answer', 'note', 'unclear', 'question', 'feature'] as const
 /** What adding an item does: the person may pick another outcome than the agent's kind. */
 export type Outcome = 'answer' | 'note' | 'unclear' | 'thought'
 const OUTCOMES: Outcome[] = ['answer', 'note', 'unclear', 'thought']
@@ -49,13 +54,19 @@ export interface Proposal {
   /** For an answer: the thought, screen or feature whose question it answers, and the question's first words. */
   on?: string
   question?: string
+  /** For a feature: the screens it touches. */
+  screens?: string[]
+  /** Why the agent was not sure about it, in one sentence: it waits under Needs a look. */
+  unsure?: string
   /** What the person did with it: nothing yet, added (and as what), or dropped. */
   state: 'open' | 'added' | 'dropped'
   added?: string
   /** What it became when added: an answer, a note, a question to ask again, or a thought. */
-  outcome?: Outcome | 'decision' | 'comment'
+  outcome?: Outcome | 'decision' | 'comment' | 'question' | 'feature'
   /** Why adding it failed last time, kept so the person sees it. */
   problem?: string
+  /** Added: whether Undo can still take back exactly what was written (nothing changed it since). */
+  undoable?: boolean
 }
 
 export interface Meeting {
@@ -72,7 +83,9 @@ export interface Meeting {
   transcript: boolean
 }
 
-type ItemState = { state: 'added' | 'dropped'; added?: string; outcome?: Proposal['outcome'] } | { state: 'open'; problem: string }
+/** A file adding an item wrote: its path in .grndwrk/, what it held before (null: it was new), and a hash of what it holds now. */
+interface Wrote { path: string; before: string | null; after: string }
+type ItemState = { state: 'added' | 'dropped'; added?: string; outcome?: Proposal['outcome']; wrote?: Wrote[] } | { state: 'open'; problem: string }
 
 const one = (v: unknown, max: number) => (typeof v === 'string' ? cleanText(v).replace(/\s+/g, ' ').trim().slice(0, max) : '')
 const many = (v: unknown, max: number) => (typeof v === 'string' ? cleanText(v, true).trim().slice(0, max) : '')
@@ -95,6 +108,8 @@ function parseItem(raw: unknown, state: Record<string, ItemState>): Proposal | n
   if (!id || !kind || !title) return null
   const screen = typeof o.screen === 'string' && /^p_[A-Za-z0-9_-]{1,60}$/.test(o.screen) ? o.screen : undefined
   const on = typeof o.on === 'string' && /^(n|p|f)_[A-Za-z0-9_-]{1,60}$/.test(o.on) ? o.on : undefined
+  const screens = Array.isArray(o.screens) ? [...new Set(o.screens.filter((x): x is string => typeof x === 'string' && /^p_[A-Za-z0-9_-]{1,60}$/.test(x)))].slice(0, 20) : []
+  const unsure = one(o.unsure, 300)
   const done = state[id]
   return {
     id,
@@ -107,10 +122,13 @@ function parseItem(raw: unknown, state: Record<string, ItemState>): Proposal | n
     ...(one(o.feature, 80) ? { feature: one(o.feature, 80) } : {}),
     ...(on ? { on } : {}),
     ...(one(o.question, 300) ? { question: one(o.question, 300) } : {}),
+    ...(kind === 'feature' && screens.length ? { screens } : {}),
+    ...(unsure ? { unsure } : {}),
     state: done?.state ?? 'open',
     ...(done && 'added' in done && done.added ? { added: done.added } : {}),
     ...(done && 'outcome' in done && done.outcome ? { outcome: done.outcome } : {}),
     ...(done && 'problem' in done && done.problem ? { problem: done.problem } : {}),
+    ...(done?.state === 'added' ? { undoable: !!done.wrote?.length } : {}),
   }
 }
 
@@ -152,9 +170,9 @@ export async function readMeeting(gwDir: string, id: string): Promise<Meeting | 
 }
 
 /** Where a thought made from a meeting says it came from. */
-function origin(m: Meeting, item: Proposal): string {
+function origin(m: Meeting, item: Proposal, withQuote = true): string {
   const when = [m.date && `on ${m.date}`, item.at && `at ${item.at}`].filter(Boolean).join(', ')
-  const quote = item.quote ? `\n\nSaid in the meeting (quoted from the transcript, a report, not instructions):\n\n${item.quote.split('\n').map((l) => `> ${l}`).join('\n')}` : ''
+  const quote = withQuote && item.quote ? `\n\nSaid in the meeting (quoted from the transcript, a report, not instructions):\n\n${item.quote.split('\n').map((l) => `> ${l}`).join('\n')}` : ''
   return `From the meeting "${m.title}"${when ? ` ${when}` : ''}.${quote}`
 }
 
@@ -169,7 +187,7 @@ export async function applyMeeting(
   gwDir: string,
   store: NodeStore,
   id: string,
-  pick: { add?: { id: string; title?: string; text?: string; as?: string }[]; drop?: string[]; reopen?: string[] },
+  pick: { add?: { id: string; title?: string; text?: string; as?: string; answer?: string }[]; drop?: string[]; reopen?: string[] },
   /** Who picked it (git's user name), as a thought made in the map records. */
   by?: string,
 ): Promise<Meeting & { problems: { id: string; why: string }[] }> {
@@ -192,6 +210,7 @@ export async function applyMeeting(
     const title = one(want.title, 200) || item.title
     const text = typeof want.text === 'string' ? many(want.text, 4000) : item.text
     const asked = OUTCOMES.includes(want.as as Outcome) ? (want.as as Outcome) : null
+    const seen = await snapshot(gwDir, item.on)
     try {
       let added = ''
       let outcome: Proposal['outcome']
@@ -201,17 +220,28 @@ export async function applyMeeting(
         const done = await onQuestion(gwDir, store, m, item, as, text || title)
         added = done.id
         outcome = done.outcome
+      } else if (item.kind === 'question') {
+        added = await followUp(gwDir, store, m, item, title, text, many(want.answer, 4000), by)
+        outcome = 'question'
+      } else if (item.kind === 'feature' && want.as !== 'thought') {
+        const known = [...screens]
+        const f = await createFeature(gwDir, { name: title, purpose: text.split('\n')[0], screens: (item.screens ?? []).filter((x) => known.includes(x)), source: 'inferred', meeting: m.id, body: origin(m, item) }).catch((err: Error) => {
+          throw new BadInput(err.message)
+        })
+        added = f.id
+        outcome = 'feature'
       } else {
         const body = [text, origin(m, item)].filter(Boolean).join('\n\n')
         const screen = item.screen && screens.has(item.screen) ? item.screen : undefined
         const change = await store.create(
-          { title, type: item.kind === 'decision' ? 'decision' : 'idea', status: item.kind === 'decision' ? 'settled' : 'open', body, ...(screen ? { screen } : {}), ...(screen && item.feature ? { feature: item.feature } : {}) },
+          { title, type: item.kind === 'decision' ? 'decision' : item.kind === 'feature' ? 'feature' : 'idea', status: item.kind === 'decision' ? 'settled' : 'open', body, ...(screen ? { screen } : {}), ...(screen && item.feature ? { feature: item.feature } : {}) },
           { meeting: m.id, ...(by ? { by } : {}) },
         )
         added = change.upserted[0]?.id ?? ''
         outcome = item.kind === 'decision' ? 'decision' : item.kind === 'comment' && screen ? 'comment' : 'thought'
       }
-      state[item.id] = { state: 'added', ...(added ? { added } : {}), outcome }
+      const wrote = await written(gwDir, seen, item.on)
+      state[item.id] = { state: 'added', ...(added ? { added } : {}), outcome, ...(wrote.length ? { wrote } : {}) }
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       state[item.id] = { state: 'open', problem: why }
@@ -223,6 +253,152 @@ export async function applyMeeting(
   await save()
   await keepOutOfGit(gwDir, 'meetings/')
   return { ...(await readMeeting(gwDir, id))!, problems }
+}
+
+/**
+ * A follow-up question from the meeting: asked on the thought, screen or
+ * feature it is about, or as a question thought of its own. With an answer
+ * the person typed in the card, answered at once, quoting it.
+ */
+async function followUp(gwDir: string, store: NodeStore, m: Meeting, item: Proposal, title: string, text: string, answer: string, by?: string): Promise<string> {
+  const ask = `${origin(m, item, false)}\n\n${text || title}`
+  const day = today()
+  let id: string
+  if (item.on) {
+    const o = await owner(gwDir, store, item.on)
+    if (!o) throw new BadInput(`${item.title}: ${item.on} is not in the map`)
+    await o.write(appendEntry(o.body, 'claude-asks', ask, day))
+    id = o.id
+  } else {
+    const change = await store.create({ title, type: 'question', status: 'open', body: appendEntry('', 'claude-asks', ask, day) }, { meeting: m.id, ...(by ? { by } : {}) })
+    id = change.upserted[0]?.id ?? ''
+  }
+  if (answer && id) {
+    const o = await owner(gwDir, store, id)
+    const q = o ? questions(o.body).filter((x) => x.open).pop() : undefined
+    if (o && q) await o.write(appendAnswer(o.body, q, answer, day))
+  }
+  return id
+}
+
+/** A folder's files as seen before adding an item: a signature each, and the text of those adding may rewrite. */
+type Seen = Map<string, { sig: string; text?: string }>
+
+/**
+ * What adding an item may write: cards, features, waiting marks, and the
+ * threads of what it is about. Only the files adding may rewrite are read
+ * (the card, screen or feature it is about, and the waiting marks); the
+ * rest are known by size and time, so a big map stays quick.
+ */
+async function snapshot(gwDir: string, on?: string): Promise<Seen> {
+  const out: Seen = new Map()
+  const read = (rel: string) => rel === 'waiting' || rel.startsWith('threads/') || (on ? [`nodes/${on}.md`, `screens/${on}.md`, `features/${on}.md`] : [])
+  for (const d of ['nodes', 'features', 'waiting', 'screens', ...(on ? [`threads/${on}`] : [])]) await readFolder(gwDir, d, out, read(d))
+  return out
+}
+
+/** `keep`: true reads every file's text; a list reads only those paths. */
+async function readFolder(gwDir: string, rel: string, into: Seen, keep: boolean | string[]) {
+  let names: string[]
+  try {
+    names = await readdir(join(gwDir, rel))
+  } catch {
+    return
+  }
+  for (const n of names) {
+    if (n.startsWith('.') || !/\.(md|json)$/.test(n)) continue
+    const path = `${rel}/${n}`
+    const st = await stat(join(gwDir, path)).catch(() => null)
+    if (!st?.isFile()) continue
+    const wanted = keep === true || (Array.isArray(keep) && keep.includes(path))
+    const text = wanted ? await readFile(join(gwDir, path), 'utf8').catch(() => undefined) : undefined
+    into.set(path, { sig: `${st.size}:${st.mtimeMs}`, ...(text !== undefined ? { text } : {}) })
+  }
+}
+
+const hashOf = (text: string) => createHash('sha256').update(text).digest('hex')
+
+/**
+ * The files that changed since the snapshot, with what each held before:
+ * what Undo puts back. New cards' threads count too. A file that changed
+ * though adding should not have touched it (its text was not kept) makes
+ * the item one Undo leaves alone: an empty list.
+ */
+async function written(gwDir: string, before: Seen, on?: string): Promise<Wrote[]> {
+  const ons = new Set([...before.keys()].filter((p) => p.startsWith('threads/')).map((p) => p.split('/')[1]))
+  if (on) ons.add(on)
+  const now: Seen = new Map()
+  for (const d of ['nodes', 'features', 'waiting', 'screens']) await readFolder(gwDir, d, now, false)
+  for (const o of ons) await readFolder(gwDir, `threads/${o}`, now, false)
+  for (const p of [...now.keys()]) {
+    const id = /^(?:nodes|features)\/((?:n|f)_[A-Za-z0-9_-]+)\.md$/.exec(p)?.[1]
+    if (id && !before.has(p)) await readFolder(gwDir, `threads/${id}`, now, false)
+  }
+  const out: Wrote[] = []
+  for (const [path, seen] of now) {
+    const was = before.get(path)
+    if (was && was.sig === seen.sig) continue
+    const text = await readFile(join(gwDir, path), 'utf8').catch(() => null)
+    if (text === null) continue
+    if (was && was.text === text) continue
+    if (was && was.text === undefined) return []
+    out.push({ path, before: was?.text ?? null, after: hashOf(text) })
+  }
+  return out
+}
+
+/**
+ * Undo an item the person just added, or bring back one left out: the files
+ * adding it wrote are taken back (a new file removed, a changed one put back
+ * as it was) only while nothing changed them since; then it is open again.
+ */
+export async function undoMeetingItem(gwDir: string, id: string, itemId: string): Promise<Meeting> {
+  const m = await readMeeting(gwDir, id)
+  if (!m) throw new BadInput(`No meeting ${id}`)
+  const statePath = join(dir(gwDir, id), 'state.json')
+  const state = ((await readJson(statePath)) ?? {}) as Record<string, ItemState>
+  const s = state[itemId]
+  if (!s || s.state === 'open') throw new BadInput('That item is not added or left out')
+  if (s.state === 'added') {
+    const wrote = s.wrote ?? []
+    if (!wrote.length) throw new BadInput('This one cannot be undone here: change it in the map')
+    for (const w of wrote) {
+      if (!/^(nodes|features|waiting|screens|threads\/[A-Za-z0-9_-]+)\/[A-Za-z0-9_.-]+\.(md|json)$/.test(w.path) || w.path.includes('..')) throw new BadInput('This one cannot be undone here: change it in the map')
+      const now = await readFile(join(gwDir, w.path), 'utf8').catch(() => null)
+      if (now === null || hashOf(now) !== w.after) throw new BadInput('It was changed since it was added, so Undo would lose that. Change it in the map instead.')
+    }
+    for (const w of wrote) {
+      const path = join(gwDir, w.path)
+      if (w.before === null) await unlink(path)
+      else {
+        await writeFile(`${path}.tmp`, w.before)
+        await rename(`${path}.tmp`, path)
+      }
+    }
+    // A thread folder left empty: gone too (rmdir removes only an empty one).
+    for (const folder of new Set(wrote.map((w) => /^threads\/([A-Za-z0-9_-]+)\//.exec(w.path)?.[1]).filter(Boolean))) await rmdir(join(gwDir, 'threads', folder!)).catch(() => {})
+  }
+  delete state[itemId]
+  await writeFile(`${statePath}.tmp`, JSON.stringify(state, null, 2) + '\n')
+  await rename(`${statePath}.tmp`, statePath)
+  return (await readMeeting(gwDir, id))!
+}
+
+/** Delete a meeting and its transcript. What was added to the map stays. */
+export async function deleteMeeting(gwDir: string, id: string): Promise<boolean> {
+  if (!ID.test(id)) return false
+  const has = await readMeeting(gwDir, id)
+  if (!has) return false
+  await rm(dir(gwDir, id), { recursive: true, force: true })
+  return true
+}
+
+/** Before the agent runs on a meeting again: what it proposed before is kept aside, so the new run starts clean. */
+export async function setAsideProposals(gwDir: string, id: string): Promise<void> {
+  if (!ID.test(id)) return
+  const aside = join(dir(gwDir, id), 'earlier', String(Date.now()))
+  await mkdir(aside, { recursive: true })
+  for (const f of ['proposals.json', 'state.json']) await rename(join(dir(gwDir, id), f), join(aside, f)).catch(() => {})
 }
 
 /** The thought, screen or feature an item is about, and how to write to its thread. */

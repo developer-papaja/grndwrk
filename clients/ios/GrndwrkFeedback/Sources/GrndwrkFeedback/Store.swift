@@ -125,31 +125,39 @@ enum Store {
   // MARK: Sending
 
   /// One request, as it would go to grndwrk on the Wi-Fi: a comment as a file of its own in the inbox,
-  /// a test result or a delete as an envelope `{ path, body, at }`. Show on my Mac does not go through a store.
+  /// a test result, a delete or a meeting transcribed on the phone as an envelope `{ path, body, at }`.
+  /// Show on my Mac does not go through a store, nor does sound for the Mac's Whisper.
   static func send(path: String, body: Data) async -> Relay.Sent {
-    guard let j = joined, var object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return .refused }
+    guard let j = joined, let (file, bytes) = inboxFile(path: path, body: body) else { return .refused }
+    let (status, _) = await call(j.url, j.token, "PUT", "files/inbox/\(j.commenter)/\(file).json", body: bytes, create: true)
+    // 412: there already, from a try that got no answer.
+    return answer(status, ok: [200, 201, 412])
+  }
+
+  /// The file a request becomes in this phone's inbox folder: its name (without .json) and its bytes. Nil for what
+  /// does not go through a store.
+  static func inboxFile(path: String, body: Data, at: Date = Date()) -> (name: String, bytes: Data)? {
+    guard var object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return nil }
     let file: String
     let bytes: Data?
     switch path {
     case "api/feedback":
       // Written on the Mac is for grndwrk on the Wi-Fi: here nobody's map is asked to open.
-      guard object["on_mac"] == nil else { return .refused }
+      guard object["on_mac"] == nil else { return nil }
       // Named after its key, so a try that got no answer and is sent again is the same file.
       let key = object["key"] as? String ?? UUID().uuidString
       object["key"] = key
       file = "c_\(key)"
       bytes = try? JSONSerialization.data(withJSONObject: object)
-    case "api/feedback/tested", "api/feedback/remove":
+    case "api/feedback/tested", "api/feedback/remove", "api/feedback/meeting":
       object["on_mac"] = nil
       file = "r_\(UUID().uuidString)"
-      bytes = try? JSONSerialization.data(withJSONObject: ["path": "/" + path, "body": object, "at": Int64(Date().timeIntervalSince1970 * 1000)])
+      bytes = try? JSONSerialization.data(withJSONObject: ["path": "/" + path, "body": object, "at": Int64(at.timeIntervalSince1970 * 1000)])
     default:
-      return .refused
+      return nil
     }
-    guard let bytes, isCommenter(file) else { return .refused }
-    let (status, _) = await call(j.url, j.token, "PUT", "files/inbox/\(j.commenter)/\(file).json", body: bytes, create: true)
-    // 412: there already, from a try that got no answer.
-    return answer(status, ok: [200, 201, 412])
+    guard let bytes, isCommenter(file) else { return nil }
+    return (file, bytes)
   }
 
   /// What became of the comments sent to the store: grndwrk's status of each, by key. Nil when there is no answer.

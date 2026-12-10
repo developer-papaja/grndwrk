@@ -569,6 +569,14 @@ export class StoreSync {
    * round, or made before the fix was built, settles nothing.
    */
   private async takeEnvelope(commenter: string, { path, body, at }: Envelope) {
+    if (path === '/api/feedback/meeting') {
+      // A meeting the phone transcribed itself, as near the Mac: kept once by the phone's key. Who sent it is the
+      // path's commenter; the body's `from` names them only when the store vouches for names, as for comments.
+      const { from, ...rest } = body as Record<string, unknown>
+      const name = this.names && typeof from === 'string' && from.trim() ? from : commenter
+      await commentRequest(path, rest, { ...this.ctx, via: 'store', from: { name, commenter } })
+      return
+    }
     const list = (body as { comments?: unknown })?.comments
     if (!Array.isArray(list)) throw new BadInput('Send { comments: [{ id, key }] }')
     const nodes = await this.ctx.store.list()
@@ -768,8 +776,12 @@ export function cardIdFor(path: string): string {
   return `n_${[...digest.subarray(0, 6)].map((b) => abc[b % abc.length]).join('')}`
 }
 
-/** What a device sends besides a comment, as through the relay. Show on my Mac is not among them. */
-export const ENVELOPE_PATHS = ['/api/feedback/tested', '/api/feedback/remove']
+/**
+ * What a device sends besides a comment, as through the relay: test results, deletes, and a meeting the phone
+ * transcribed itself (its body exactly what the phone sends near the Mac). Show on my Mac is not among them, and
+ * neither is a meeting's sound: through a store the phone transcribes the meeting itself.
+ */
+export const ENVELOPE_PATHS = ['/api/feedback/tested', '/api/feedback/remove', '/api/feedback/meeting']
 interface Envelope {
   path: string
   body: unknown
@@ -784,6 +796,7 @@ interface Envelope {
 function isEnvelope(v: object): v is Envelope {
   if (!('path' in v)) return false
   const { path, body } = v as Envelope
+  if (path === '/api/feedback/meeting/audio') throw new BadInput("a meeting's sound does not go through a team's store: the phone transcribes the meeting itself and sends the transcript as /api/feedback/meeting")
   if (typeof path !== 'string' || !ENVELOPE_PATHS.includes(path)) throw new BadInput('it names something a device does not send through the store')
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadInput('its body is not a JSON object')
   return true

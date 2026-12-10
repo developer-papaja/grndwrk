@@ -123,7 +123,7 @@ export async function updateFeature(gwDir: string, id: string, edit: FeatureEdit
   return { ...f, body: withEntries(f.body, await readEntryFiles(gwDir, id)) }
 }
 
-export async function createFeature(gwDir: string, input: { name: string; screens?: string[] }): Promise<Feature> {
+export async function createFeature(gwDir: string, input: { name: string; screens?: string[]; purpose?: string; source?: 'inferred'; meeting?: string; body?: string }): Promise<Feature> {
   const name = oneLine(input.name, 80) ?? ''
   if (!name) throw new Error('A feature needs a name')
   const taken = (await listFeatures(gwDir)).find((f) => sameName(f.name, name))
@@ -132,7 +132,11 @@ export async function createFeature(gwDir: string, input: { name: string; screen
   const dir = join(gwDir, 'features')
   await mkdir(dir, { recursive: true })
   const id = newId('f_')
-  const text = `---\nid: ${id}\nname: ${scalar(name)}\n${screens.length ? `screens: [${screens.join(', ')}]\n` : ''}created: ${today()}\n---\n`
+  const purpose = oneLine(input.purpose, 200)
+  // From a meeting: a guess until the person confirms it, and which meeting it came from.
+  const meeting = input.meeting && /^[A-Za-z0-9_-]{1,64}$/.test(input.meeting) ? input.meeting : ''
+  const body = input.body ? `${input.body.trim()}\n` : ''
+  const text = `---\nid: ${id}\nname: ${scalar(name)}\n${purpose ? `purpose: ${scalar(purpose)}\n` : ''}${screens.length ? `screens: [${screens.join(', ')}]\n` : ''}${input.source === 'inferred' ? 'source: inferred\n' : ''}${meeting ? `meeting: ${meeting}\n` : ''}created: ${today()}\n---\n${body}`
   const tmp = join(dir, `.${id}.md.tmp`)
   await writeFile(tmp, text, { flag: 'wx' })
   await rename(tmp, join(dir, `${id}.md`))

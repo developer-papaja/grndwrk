@@ -755,6 +755,10 @@ export const retryMeetingCall = (_id: string): Promise<RecordingMeeting> => onMa
 export const logMeeting = async (_id: string, _events: Record<string, unknown>[]) => ({ logged: 0 })
 export const saveTranscriberModel = (_model: string): Promise<Transcriber> => onMac()
 export const sendMeetingAudio = (_id: string, _piece: Blob): Promise<void> => onMac()
+export const proposeMeetingCall = (_id: string, _again = false): Promise<{ id: string; proposing: boolean; proposeProblem?: string }> => onMac()
+export const stopProposeCall = (_id: string): Promise<{ stopped: boolean }> => onMac()
+export const undoMeetingItemCall = (_id: string, _item: string): Promise<Meeting> => onMac()
+export const deleteMeetingCall = (_id: string): Promise<{ deleted: string }> => onMac()
 export const fetchMeetings = async () => [] as Meeting[]
 export const fetchTranscript = async (_id: string) => [] as TranscriptLine[]
 export const applyMeeting = async (_id: string, _pick: unknown): Promise<Meeting> => {

@@ -16,7 +16,7 @@ import { isNewComment, isRelayComment, needsSeen } from '../../src/shared/unseen
 import { markSeen as postSeen } from './api'
 import { fetchProof, saveProofSetting, type ProofFile, type ProofSetting } from './api'
 import { applyMeeting, fetchMeetings, type Meeting, type MeetingItem, type MeetingOutcome, type TranscriptLine } from './api'
-import { fetchTranscript, fetchCurrentMeeting, logMeeting, retryMeetingCall, saveTranscriberModel, sendMeetingAudio, startMeetingCall, stopMeetingCall, type RecordingMeeting, type Transcriber } from './api'
+import { deleteMeetingCall, fetchTranscript, fetchCurrentMeeting, logMeeting, proposeMeetingCall, retryMeetingCall, stopProposeCall, undoMeetingItemCall, saveTranscriberModel, sendMeetingAudio, startMeetingCall, stopMeetingCall, type RecordingMeeting, type Transcriber } from './api'
 
 // The recorder and its microphone, kept outside the store: Alpine must not wrap them.
 let recorder: MediaRecorder | null = null
@@ -35,7 +35,8 @@ import { releaseLabel, releasesOf, type Release } from '../../src/shared/release
 import { sameSettings, type SavedView, type ViewSettings } from '../../src/shared/views'
 import { splitQuestions } from '../../src/shared/thread'
 import { cleanName, questionLine, waitingKey } from '../../src/shared/waiting'
-import { around, footerSummary, groupSections, isAboutQuestion, leadLine, needsLook, OUTCOME_HELP, OUTCOME_WORD, outcomeOf, seconds, summaryLine, type Outcome, type Section } from './meeting-review'
+import { answerWords, endLine, passMark, recordedFor, setWords, withoutName, type SetWords, type TogetherMark, type TogetherSet } from './together'
+import { addLabel, addsLine, around, countLine, doneLines, FEATURE_HELP, groupSections, isAboutQuestion, KIND_ICON, KIND_TAG, lookReason, needsLook, OUTCOME_HELP, outcomeOf, runClock, seconds, type Outcome, type Section } from './meeting-inbox'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { picturePath } from './pictures'
@@ -139,6 +140,8 @@ let noteTimer: ReturnType<typeof setTimeout> | undefined
 /** How long an answer can be taken back. */
 const UNDO_MS = 8000
 let undoTimer: ReturnType<typeof setTimeout> | undefined
+let typistTimer: ReturnType<typeof setTimeout> | undefined
+let meetAskOpened = 0
 
 /** The Show filter kept in this browser; a choice from the older Comments menu carries over. */
 function readProgressFilter(): ProgressFilter {
@@ -1324,6 +1327,14 @@ export const state = Alpine.reactive({
   recModel: '',
   recElapsed: 0,
   recProblem: '',
+  /** The browser refused the microphone on the last start. */
+  recDenied: false,
+  /** When this tab started recording (0 while it does not), so a question in front counts only recorded time. */
+  recSince: 0,
+  /** The recording stopped by itself (the microphone went away): said in Together's top bar. */
+  recLost: false,
+  /** The rail's Start a meeting panel: go through the Inbox's set of questions once it records. */
+  recGoThrough: false,
   async loadRecording() {
     try {
       const r = await fetchCurrentMeeting()
@@ -1341,7 +1352,18 @@ export const state = Alpine.reactive({
   },
   openRecording() {
     this.recOpen = !this.recOpen
+    // Opened from the Inbox, it goes through the Inbox's questions; elsewhere, only when asked.
+    if (this.recOpen) this.recGoThrough = this.view === 'focus' && !this.together && this.togetherSource.length > 0
     if (this.recOpen) void this.loadRecording()
+  },
+  /** The rail's Start recording: records, then goes through the Inbox's questions when the box is ticked. */
+  async startFromRail() {
+    const go = this.recGoThrough && this.togetherSource.length > 0
+    if (!(await this.startRecording())) return
+    if (go) {
+      if (this.view !== 'focus') this.setView('focus')
+      this.startTogether()
+    }
   },
   get recClock(): string {
     const s = Math.floor(this.recElapsed / 1000)
@@ -1360,16 +1382,19 @@ export const state = Alpine.reactive({
       this.recProblem = errorText(err)
     }
   },
-  async startRecording() {
+  /** Start recording in this tab, about `title`. Says whether it records now. */
+  async startRecording(title?: string): Promise<boolean> {
     this.recProblem = ''
+    this.recDenied = false
     try {
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
+      this.recDenied = true
       this.recProblem = 'The microphone was not allowed. Allow it for this page in the browser, then start again.'
-      return
+      return false
     }
     try {
-      const m = await startMeetingCall(this.recTitle)
+      const m = await startMeetingCall(title ?? this.recTitle)
       this.rec = m
       const type = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
       recorder = new MediaRecorder(micStream, { mimeType: type })
@@ -1380,19 +1405,32 @@ export const state = Alpine.reactive({
           this.recProblem = errorText(err)
         })
       }
+      // The microphone went away (unplugged, taken by another app): what was said so far is kept and transcribed.
+      for (const t of micStream.getAudioTracks()) t.addEventListener('ended', () => this.recordingLost(), { once: true })
+      recorder.addEventListener('error', () => this.recordingLost(), { once: true })
       recorder.start(5000)
       const t0 = Date.now()
       this.recElapsed = 0
+      this.recSince = t0
+      this.recLost = false
       recTimer = setInterval(() => (this.recElapsed = Date.now() - t0), 1000)
       this.recOpen = false
       this.recTitle = ''
       // What is on screen now is logged by the watcher in main.ts, which sees the meeting start.
       this.flash('Recording. It is transcribed on this Mac when you stop.')
+      return true
     } catch (err) {
       for (const t of micStream?.getTracks() ?? []) t.stop()
       micStream = null
       this.recProblem = errorText(err)
+      return false
     }
+  },
+  /** The recording stopped by itself: stopped here too, and said where the group looks. */
+  recordingLost() {
+    if (!recorder || !this.rec) return
+    this.recLost = true
+    void this.stopRecording()
   },
   async stopRecording() {
     const m = this.rec
@@ -1406,6 +1444,7 @@ export const state = Alpine.reactive({
     for (const t of micStream?.getTracks() ?? []) t.stop()
     recorder = null
     micStream = null
+    this.recSince = 0
     if (recTimer) clearInterval(recTimer)
     recTimer = null
     try {
@@ -1450,19 +1489,112 @@ export const state = Alpine.reactive({
       this.flash(errorText(err))
     }
   },
-  /** Meetings recorded here, waiting for /meeting (or failed to transcribe). */
+  /**
+   * Meetings before they have proposals (n_izim2g, the Inbox's compact
+   * cards): arriving, transcribing, transcribed (Make proposals), the agent
+   * running, or why it stopped; and one whose run found nothing.
+   */
   get recordedMeetings(): Meeting[] {
-    return this.meetings.filter((m) => !m.proposed && !!m.state && m.state !== 'recording')
+    if (this.meetingFilter || this.waitingFilter) return []
+    return this.meetings.filter((m) => m.proposing || (!m.proposed && !!m.state && m.state !== 'recording') || (m.proposed && !m.items.length))
+  },
+  /** Where a meeting without proposals stands, for its card. */
+  meetingCardState(m: Meeting): string {
+    if (m.proposing) return 'running'
+    if (m.state === 'receiving' || m.state === 'transcribing') return m.state
+    if (m.state === 'failed') return 'transcribe-failed'
+    if (m.proposed && !m.items.length) return 'nothing'
+    if (m.proposeWhy === 'stopped') return 'stopped'
+    if (m.proposeWhy === 'missing') return 'missing'
+    if (m.proposeProblem) return 'run-failed'
+    return 'transcribed'
+  },
+  /** The meeting the agent reads now, if any: one at a time in a project. */
+  get proposingMeeting(): Meeting | null {
+    return this.meetings.find((m) => m.proposing) ?? null
+  },
+  proposeExplained: readStored<boolean>('grndwrk.proposeExplained', false),
+  /** Ticks each second while the agent runs, for the card's clock. */
+  meetingNow: Date.now(),
+  meetingTicker: 0,
+  meetingRunClock(m: Meeting): string {
+    return runClock(this.meetingNow - (m.proposingSince ?? this.meetingNow))
+  },
+  /** Make proposals: runs the person's own agent on the meeting, only on this press (again: More, Run your agent on it again). */
+  async proposeMeeting(id: string, again = false) {
+    this.meetingMenu = ''
+    if (!this.proposeExplained) {
+      this.proposeExplained = true
+      store('grndwrk.proposeExplained', true)
+    }
+    try {
+      await proposeMeetingCall(id, again)
+      this.announce('Your agent is reading the transcript')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+    await this.loadMeetings()
+  },
+  async stopProposing(id: string) {
+    try {
+      await stopProposeCall(id)
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /** Delete a meeting and its transcript, after asking once. What was added to the map stays. */
+  async deleteMeeting(id: string) {
+    this.meetingMenu = ''
+    if (!window.confirm('Delete this meeting and its transcript? What was added to the map stays.')) return
+    try {
+      await deleteMeetingCall(id)
+      if (this.meetingFilter === id) this.meetingFilter = ''
+      await this.loadMeetings()
+      this.flash('Meeting deleted.')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
   },
   meetingPrompt(m: Meeting): string {
     return `/meeting .grndwrk/meetings/${m.id}`
   },
-  // What was said in a meeting (n_izim2g): the agent's /meeting proposes, the person picks in the Inbox.
+  copyMeetingCommand(m: Meeting) {
+    this.meetingMenu = ''
+    this.copyText(this.meetingPrompt(m))
+  },
+  /** The card's More menu: once there is nothing running or arriving. */
+  meetingHasMore(m: Meeting): boolean {
+    return ['transcribed', 'stopped', 'missing', 'run-failed', 'nothing'].includes(this.meetingCardState(m))
+  },
+  get undoKey(): string {
+    return /Mac|iPhone|iPad/.test(navigator.platform) ? '\u2318Z' : 'Ctrl+Z'
+  },
+  // What was said in a meeting (n_izim2g): the agent's /meeting proposes, the person adds or leaves out each item in the Inbox.
   meetings: [] as Meeting[],
   async loadMeetings() {
+    const before = new Map(this.meetings.map((m) => [m.id, m]))
     this.meetings = await fetchMeetings()
+    // The agent's run ended with proposals: say how many, and show the group.
+    for (const m of this.meetings) {
+      const was = before.get(m.id)
+      if (was?.proposing && !m.proposing && m.proposed && m.items.length) {
+        const look = m.items.filter((i) => i.state === 'open' && needsLook(i)).length
+        this.announce(`${m.items.length} ${m.items.length === 1 ? 'proposal' : 'proposals'} from ${m.title}${look ? ` · ${look} ${look === 1 ? 'needs' : 'need'} a look` : ''}`)
+        void Alpine.nextTick(() => document.querySelector(`[data-meeting-group="${CSS.escape(m.id)}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+      } else if (was?.proposing && !m.proposing && m.proposeProblem) this.announce(m.proposeProblem)
+    }
+    // The run's clock, only while one runs.
+    if (this.proposingMeeting && !this.meetingTicker) this.meetingTicker = window.setInterval(() => (this.meetingNow = Date.now()), 1000)
+    else if (!this.proposingMeeting && this.meetingTicker) {
+      clearInterval(this.meetingTicker)
+      this.meetingTicker = 0
+    }
   },
-  /** Meetings with something still to pick. */
+  /** A message for the page's live region, read out by a screen reader. */
+  announce(text: string) {
+    this.flash(text)
+  },
+  /** Meetings with something still to add or leave out. */
   get openMeetings(): Meeting[] {
     return this.meetings.filter((m) => m.items.some((i) => i.state === 'open'))
   },
@@ -1472,25 +1604,41 @@ export const state = Alpine.reactive({
   get meetingOpenCount(): number {
     return this.openMeetings.reduce((n, m) => n + this.openItems(m).length, 0)
   },
-  /** The rail's Inbox count: questions, and what waits to be picked from a meeting. */
+  /** The rail's Inbox count: questions, and what waits to be added from a meeting. */
   get inboxBadge(): number {
     return this.inbox.length + this.meetingOpenCount
   },
+
   /**
-   * Reviewing a meeting (n_izim2g): a view of its own, one line per proposal,
-   * grouped by what it touches, the focused one beside the list with what it
-   * will do to the map and the transcript around it. Ticks, words and chosen
-   * outcomes are kept in this browser per meeting, so leaving loses nothing.
+   * A meeting in the Inbox (n_izim2g, replaces the review view): a group per
+   * meeting, sections inside it, each proposal added or left out on its own,
+   * the unsure ones first as cards. Changed words and outcomes are kept in
+   * this browser per meeting until the item is settled.
    */
-  meetingSkip: readStored<Record<string, boolean>>('grndwrk.meetingSkip', {}),
+  meetingFilter: '',
   meetingTitles: readStored<Record<string, string>>('grndwrk.meetingTitles', {}),
   meetingTexts: readStored<Record<string, string>>('grndwrk.meetingTexts', {}),
   meetingOutcomes: readStored<Record<string, MeetingOutcome>>('grndwrk.meetingOutcomes', {}),
+  meetingAnswers: readStored<Record<string, string>>('grndwrk.meetingAnswers', {}),
+  meetingFolded: readStored<Record<string, boolean>>('grndwrk.meetingFolded', {}),
+  meetingDismissed: readStored<Record<string, boolean>>('grndwrk.meetingDismissed', {}),
+  meetingShowLeft: {} as Record<string, boolean>,
+  /** Settled in this visit: a done line where the row was, with Open and, for eight seconds, Undo. */
+  meetingSettled: {} as Record<string, { added: boolean; to: string; outcome: string; undo: boolean; title: string }>,
+  meetingFocus: '',
+  meetingOpen: '',
+  meetingEdit: '',
+  meetingMenu: '',
+  meetingKeys: '',
+  meetingBusy: false,
+  meetingTranscriptFor: '',
+  meetingTranscriptAt: null as number | null,
+  meetingTranscripts: {} as Record<string, TranscriptLine[]>,
+  /** The last add or leave out, while it can be taken back. */
+  meetingUndo: null as null | { meeting: string; items: string[]; note: string },
+  meetingUndoTimer: 0,
   meetingKey(m: Meeting, i: MeetingItem): string {
     return `${m.id}:${i.id}`
-  },
-  meetingPicked(m: Meeting, i: MeetingItem): boolean {
-    return !this.meetingSkip[this.meetingKey(m, i)]
   },
   meetingTitle(m: Meeting, i: MeetingItem): string {
     return this.meetingTitles[this.meetingKey(m, i)] ?? i.title
@@ -1498,167 +1646,120 @@ export const state = Alpine.reactive({
   meetingText(m: Meeting, i: MeetingItem): string {
     return this.meetingTexts[this.meetingKey(m, i)] ?? i.text
   },
-  pickedCount(m: Meeting): number {
-    return this.openItems(m).filter((i) => this.meetingPicked(m, i)).length
+  /** A pill per meeting with open proposals: shows only that meeting. */
+  get meetingPills(): { id: string; title: string; count: number }[] {
+    return this.openMeetings.map((m) => ({ id: m.id, title: m.title, count: this.openItems(m).length }))
   },
-  meetingSummary(m: Meeting): string {
-    return summaryLine(this.openItems(m), (id) => this.screens.find((s) => s.id === id)?.title)
+  showMeeting(id: string) {
+    this.meetingMenu = ''
+    this.meetingFilter = id
+    if (id) this.waitingFilter = ''
   },
-  meetingReview: null as { id: string; focus: string; open: string; transcript: boolean; menu: string; more: string[]; keys: boolean; done: null | { added: { item: MeetingItem; outcome: string; to: string }[]; left: MeetingItem[]; problems: { title: string; why: string }[] } } | null,
-  reviewTranscript: [] as TranscriptLine[],
-  reviewAdding: false,
-  get reviewMeeting(): Meeting | null {
-    const r = this.meetingReview
-    return r ? (this.meetings.find((m) => m.id === r.id) ?? null) : null
+  /** The groups in view: meetings with proposals still open, or all settled and not dismissed yet. Hidden by a waiting filter. */
+  get meetingGroups(): Meeting[] {
+    if (this.waitingFilter) return []
+    return this.meetings.filter((m) => m.proposed && m.items.length && (!this.meetingFilter || m.id === this.meetingFilter) && (m.items.some((i) => i.state === 'open') || !this.meetingDismissed[m.id]))
   },
-  /** The meeting as a document: sections of items, what needs a look first. */
-  get reviewSections(): Section[] {
-    const m = this.reviewMeeting
-    return m ? groupSections(this.openItems(m), (id) => this.screens.find((s) => s.id === id)?.title) : []
+  /** Every item settled: the group is one line until dismissed. */
+  meetingAllSettled(m: Meeting): boolean {
+    return !m.items.some((i) => i.state === 'open')
   },
-  get reviewList(): MeetingItem[] {
-    return this.reviewSections.flatMap((x) => x.items)
+  dismissMeeting(id: string) {
+    this.meetingDismissed = { ...this.meetingDismissed, [id]: true }
+    store('grndwrk.meetingDismissed', this.meetingDismissed)
+    if (this.meetingFilter === id) this.meetingFilter = ''
   },
-  get reviewLead(): string {
-    const m = this.reviewMeeting
-    return m ? leadLine(this.openItems(m)) : ''
+  toggleMeetingFold(id: string) {
+    this.meetingFolded = { ...this.meetingFolded, [id]: !this.meetingFolded[id] }
+    store('grndwrk.meetingFolded', this.meetingFolded)
   },
-  /** A long section shows its first five until opened in full. */
-  reviewSectionItems(sec: Section): MeetingItem[] {
-    const r = this.meetingReview
-    if (!r || sec.items.length <= 8 || r.more.includes(sec.key)) return sec.items
-    // The focused or open item always shows.
-    const head = sec.items.slice(0, 5)
-    const pinned = sec.items.filter((i) => !head.includes(i) && (i.id === r.focus || i.id === r.open))
-    return [...head, ...pinned]
+  meetingMenuToggle(id: string) {
+    this.meetingMenu = this.meetingMenu === id ? '' : id
   },
-  reviewHidden(sec: Section): number {
-    return sec.items.length - this.reviewSectionItems(sec).length
+  meetingKeysToggle(id: string) {
+    this.meetingKeys = this.meetingKeys === id ? '' : id
   },
-  reviewShowMore(key: string) {
-    const r = this.meetingReview
-    if (r && !r.more.includes(key)) r.more = [...r.more, key]
+  toggleShowLeft(id: string) {
+    this.meetingMenu = ''
+    this.meetingShowLeft = { ...this.meetingShowLeft, [id]: !this.meetingShowLeft[id] }
   },
-  reviewNeedsLook(i: MeetingItem): boolean {
-    return needsLook(i)
+  leftOutCount(m: Meeting): number {
+    return m.items.filter((i) => i.state === 'dropped' && !this.meetingSettled[this.meetingKey(m, i)]).length
   },
-  /** The second line of a row: the question it is about, or what was said. */
-  reviewSubline(i: MeetingItem): string {
-    if (isAboutQuestion(i) && i.question) return i.question
-    return i.quote ? `\u201C${i.quote}\u201D` : i.text
+  meetingCount(m: Meeting): { look: string; rest: string } {
+    return countLine(this.openItems(m))
   },
-  get reviewItem(): MeetingItem | null {
-    const r = this.meetingReview
-    return r ? (this.reviewList.find((i) => i.id === r.focus) ?? null) : null
+  /** The sections of a group: open items, those settled in this visit (as done lines), and left out ones when asked. */
+  meetingSections(m: Meeting): Section[] {
+    const shown = m.items.filter((i) => i.state === 'open' || this.meetingSettled[this.meetingKey(m, i)] || (i.state === 'dropped' && this.meetingShowLeft[m.id]))
+    return groupSections(shown, (id) => this.screens.find((s) => s.id === id)?.title)
   },
-  async startMeetingReview(m: Meeting, itemId?: string) {
-    const first = itemId ?? ''
-    this.meetingReview = { id: m.id, focus: first, open: itemId ? first : '', transcript: false, menu: '', more: [], keys: false, done: null }
-    if (!this.meetingReview.focus) this.meetingReview.focus = this.reviewList[0]?.id ?? ''
-    this.reviewTranscript = m.transcript === false ? [] : await fetchTranscript(m.id)
-    window.scrollTo({ top: 0 })
+  /** How an item shows: open, settled now (a done line), or left out before (dimmed, Bring back). */
+  meetingRowState(m: Meeting, i: MeetingItem): 'open' | 'done' | 'left' {
+    if (this.meetingSettled[this.meetingKey(m, i)]) return 'done'
+    return i.state === 'open' ? 'open' : 'left'
   },
-  exitMeetingReview() {
-    this.meetingReview = null
-    this.reviewTranscript = []
+  meetingDoneOf(m: Meeting, i: MeetingItem): { added: boolean; to: string; outcome: string; undo: boolean; title: string } {
+    return this.meetingSettled[this.meetingKey(m, i)] ?? { added: false, to: '', outcome: '', undo: false, title: i.title }
   },
-  reviewFocus(id: string) {
-    if (!this.meetingReview) return
-    this.meetingReview.focus = id
-    void Alpine.nextTick(() => document.querySelector(`[data-review="${id}"]`)?.scrollIntoView({ block: 'nearest' }))
+  /** The items Add all adds: the section's open ones (Needs a look has none). */
+  sectionAddable(m: Meeting, sec: Section): MeetingItem[] {
+    return sec.cards ? [] : sec.items.filter((i) => i.state === 'open' && !this.meetingSettled[this.meetingKey(m, i)])
   },
-  reviewStep(delta: number) {
-    const list = this.reviewList
-    const at = list.findIndex((i) => i.id === this.meetingReview?.focus)
-    const next = list[Math.max(0, Math.min(list.length - 1, at + delta))]
-    if (next) this.reviewFocus(next.id)
+  meetingOutcome(m: Meeting, i: MeetingItem): Outcome {
+    const o = outcomeOf(i, this.meetingOutcomes[this.meetingKey(m, i)], (id) => this.screens.find((x) => x.id === id)?.title)
+    // Answered meanwhile: what was said can still be kept, as a note.
+    if ((o === 'answer' || o === 'unclear') && isAboutQuestion(i) && !this.questionStillOpen(i)) return 'note'
+    return o
   },
-  reviewPicked(i: MeetingItem): boolean {
-    const m = this.reviewMeeting
-    return !!m && this.meetingPicked(m, i)
+  setMeetingOutcome(m: Meeting, i: MeetingItem, o: MeetingOutcome) {
+    if (!isAboutQuestion(i) && i.kind !== 'feature') return
+    if (isAboutQuestion(i) && o !== 'note' && !this.questionStillOpen(i)) return
+    this.meetingOutcomes = { ...this.meetingOutcomes, [this.meetingKey(m, i)]: o }
+    store('grndwrk.meetingOutcomes', this.meetingOutcomes)
   },
-  reviewToggle(i?: MeetingItem | null) {
-    const m = this.reviewMeeting
-    const item = i ?? this.reviewItem
-    if (!m || !item) return
-    const k = this.meetingKey(m, item)
-    this.meetingSkip = { ...this.meetingSkip, [k]: !this.meetingSkip[k] }
-    store('grndwrk.meetingSkip', this.meetingSkip)
+  /** The outcome choices on a card: three for an item about a question, two for a feature, none otherwise. */
+  meetingChoices(i: MeetingItem): { key: MeetingOutcome; word: string; help: string }[] {
+    if (i.kind === 'feature') return FEATURE_HELP
+    return isAboutQuestion(i) && i.question ? OUTCOME_HELP : []
   },
-  /** Tick or untick a whole group or question: all ticked unless all were. */
-  reviewToggleIds(ids: string[]) {
-    const m = this.reviewMeeting
-    if (!m) return
-    const items = this.reviewList.filter((i) => ids.includes(i.id))
-    const allOn = items.every((i) => this.meetingPicked(m, i))
-    const next = { ...this.meetingSkip }
-    for (const i of items) next[this.meetingKey(m, i)] = allOn
-    this.meetingSkip = next
-    store('grndwrk.meetingSkip', next)
+  /** Arrow keys in the outcome control move the choice, as a radio group does. */
+  stepMeetingChoice(m: Meeting, i: MeetingItem, delta: number) {
+    const choices = this.meetingChoices(i).filter((c) => !this.meetingChoiceDisabled(i, c.key))
+    const at = choices.findIndex((c) => c.key === this.meetingOutcome(m, i))
+    const next = choices[(at + delta + choices.length) % choices.length]
+    if (!next) return
+    this.setMeetingOutcome(m, i, next.key)
+    void Alpine.nextTick(() => document.querySelector<HTMLElement>(`[data-mitem="${CSS.escape(this.meetingKey(m, i))}"] [role=radio][aria-checked=true]`)?.focus())
   },
-  reviewToggleGroup() {
-    const id = this.meetingReview?.focus
-    const sec = this.reviewSections.find((x) => x.items.some((i) => i.id === id))
-    if (sec) this.reviewToggleIds(sec.items.map((i) => i.id))
+  meetingChoiceHelp(m: Meeting, i: MeetingItem): string {
+    const o = this.meetingOutcome(m, i)
+    return this.meetingChoices(i).find((c) => c.key === o)?.help ?? ''
   },
-  reviewSectionIds(sec: Section): string[] {
-    return sec.items.map((i) => i.id)
+  meetingChoiceDisabled(i: MeetingItem, key: string): boolean {
+    return isAboutQuestion(i) && key !== 'note' && !this.questionStillOpen(i)
   },
-  reviewIdsOn(ids: string[]): boolean {
-    const m = this.reviewMeeting
-    return !!m && this.reviewList.filter((i) => ids.includes(i.id)).every((i) => this.meetingPicked(m, i))
+  meetingAdds(m: Meeting, i: MeetingItem): string {
+    return addsLine(i, this.meetingOutcome(m, i), (id) => this.ownerTitle(id) || undefined)
   },
-  setReviewTitle(i: MeetingItem, value: string) {
-    const m = this.reviewMeeting
-    if (!m) return
-    this.meetingTitles = { ...this.meetingTitles, [this.meetingKey(m, i)]: value }
-    store('grndwrk.meetingTitles', this.meetingTitles)
+  meetingAddLabel(m: Meeting, i: MeetingItem): string {
+    return addLabel(this.meetingOutcome(m, i), !!(this.meetingAnswers[this.meetingKey(m, i)] ?? '').trim())
   },
-  setReviewText(i: MeetingItem, value: string) {
-    const m = this.reviewMeeting
-    if (!m) return
-    this.meetingTexts = { ...this.meetingTexts, [this.meetingKey(m, i)]: value }
-    store('grndwrk.meetingTexts', this.meetingTexts)
+  meetingKindIcon(i: MeetingItem): string {
+    return KIND_ICON[i.kind]
   },
-  /** Open one item as a card (one at a time), or close it. */
-  reviewOpen(id: string) {
-    const r = this.meetingReview
-    if (!r) return
-    r.menu = ''
-    r.open = r.open === id ? '' : id
-    if (r.open) this.reviewFocus(id)
+  meetingKindTag(i: MeetingItem): string {
+    return KIND_TAG[i.kind]
   },
-  reviewIsOpen(i: MeetingItem): boolean {
-    return this.meetingReview?.open === i.id
+  meetingLook(i: MeetingItem): { text: string; failed: boolean } | null {
+    return lookReason(i)
   },
-  reviewEditTitle() {
-    const r = this.meetingReview
-    if (!r?.focus) return
-    r.open = r.focus
-    focusWhenVisible('review-title')
+  /** What a card is about: its question's thought, screen or feature, or the screen it is on. */
+  meetingAbout(i: MeetingItem): { id: string; title: string; kind: string } | null {
+    const id = i.on ?? (i.kind === 'comment' ? i.screen : undefined)
+    if (!id) return null
+    return { id, title: this.ownerTitle(id), kind: id.startsWith('p_') ? 'the screen ' : id.startsWith('f_') ? 'the feature ' : '' }
   },
-  /** Leave it out and close it: the card's quiet way to say no. */
-  reviewLeaveOut(i: MeetingItem) {
-    if (this.reviewPicked(i)) this.reviewToggle(i)
-    if (this.meetingReview) this.meetingReview.open = ''
-  },
-  reviewMenu(id: string) {
-    const r = this.meetingReview
-    if (r) r.menu = r.menu === id ? '' : id
-  },
-  reviewPick(i: MeetingItem, o: MeetingOutcome) {
-    this.setReviewOutcome(o, i)
-    if (this.meetingReview) this.meetingReview.menu = ''
-  },
-  get outcomeChoices() {
-    return OUTCOME_HELP
-  },
-  /** The pill on a row: what adding does to its question, or Left out. */
-  reviewPill(i: MeetingItem): string {
-    if (!this.reviewPicked(i)) return 'Left out'
-    return isAboutQuestion(i) && i.question ? OUTCOME_WORD[this.reviewOutcome(i)] : ''
-  },
-  /** Whether a proposal's question is still open in the map (answered meanwhile, it can only add a note). */
   isAboutQuestion(i: MeetingItem): boolean {
     return isAboutQuestion(i)
   },
@@ -1666,171 +1767,305 @@ export const state = Alpine.reactive({
     if (!i.on || !i.question) return false
     return this.inbox.some((x) => x.id === i.on && sameQuestion(this.rawQuestion(x), i.question!))
   },
-  reviewOutcome(i: MeetingItem): Outcome {
-    const m = this.reviewMeeting
-    const chosen = m ? this.meetingOutcomes[this.meetingKey(m, i)] : undefined
-    const o = outcomeOf(i, chosen, (id) => this.screens.find((x) => x.id === id)?.title)
-    // Answered meanwhile: what was said can still be kept, as a note.
-    if ((o === 'answer' || o === 'unclear') && isAboutQuestion(i) && !this.questionStillOpen(i)) return 'note'
-    return o
-  },
-  setReviewOutcome(o: MeetingOutcome, i?: MeetingItem | null) {
-    const m = this.reviewMeeting
-    const item = i ?? this.reviewItem
-    if (!m || !item || !isAboutQuestion(item)) return
-    this.meetingOutcomes = { ...this.meetingOutcomes, [this.meetingKey(m, item)]: o }
-    store('grndwrk.meetingOutcomes', this.meetingOutcomes)
-  },
-  reviewOutcomeWord(i: MeetingItem): string {
-    return OUTCOME_WORD[this.reviewOutcome(i)]
-  },
   ownerTitle(id: string | undefined): string {
     if (!id) return ''
     return this.nodes[id]?.title ?? this.screens.find((s) => s.id === id)?.title ?? this.features.find((f) => f.id === id)?.name ?? id
   },
-  get reviewFooter(): string {
-    const m = this.reviewMeeting
-    if (!m) return ''
-    return footerSummary(this.reviewList.filter((i) => this.meetingPicked(m, i)).map((item) => ({ item, outcome: this.reviewOutcome(item) })))
+  setMeetingTitle(m: Meeting, i: MeetingItem, value: string) {
+    this.meetingTitles = { ...this.meetingTitles, [this.meetingKey(m, i)]: value }
+    store('grndwrk.meetingTitles', this.meetingTitles)
   },
-  get reviewCounts(): { add: number; leave: number } {
-    const m = this.reviewMeeting
-    if (!m) return { add: 0, leave: 0 }
-    const add = this.reviewList.filter((i) => this.meetingPicked(m, i)).length
-    return { add, leave: this.reviewList.length - add }
+  setMeetingText(m: Meeting, i: MeetingItem, value: string) {
+    this.meetingTexts = { ...this.meetingTexts, [this.meetingKey(m, i)]: value }
+    store('grndwrk.meetingTexts', this.meetingTexts)
+  },
+  setMeetingAnswer(m: Meeting, i: MeetingItem, value: string) {
+    this.meetingAnswers = { ...this.meetingAnswers, [this.meetingKey(m, i)]: value }
+    store('grndwrk.meetingAnswers', this.meetingAnswers)
+  },
+  meetingAnswer(m: Meeting, i: MeetingItem): string {
+    return this.meetingAnswers[this.meetingKey(m, i)] ?? ''
+  },
+  /** Forget what the browser kept for a settled item. */
+  forgetMeetingWords(key: string) {
+    for (const name of ['meetingTitles', 'meetingTexts', 'meetingOutcomes', 'meetingAnswers'] as const) {
+      if (!(key in this[name])) continue
+      const next = { ...this[name] } as Record<string, unknown>
+      delete next[key]
+      Object.assign(this, { [name]: next })
+      store(`grndwrk.${name}`, next)
+    }
+  },
+  /** Open an item as a card in place (one at a time), or close it. */
+  toggleMeetingItem(m: Meeting, i: MeetingItem) {
+    const key = this.meetingKey(m, i)
+    this.meetingOpen = this.meetingOpen === key ? '' : key
+    this.meetingEdit = ''
+    this.meetingFocus = key
+    if (this.meetingOpen) void this.loadMeetingTranscript(m)
+    this.focusMeetingRow(key)
+  },
+  isMeetingOpen(m: Meeting, i: MeetingItem): boolean {
+    return this.meetingOpen === this.meetingKey(m, i) || (this.meetingRowState(m, i) === 'open' && needsLook(i))
+  },
+  /** Change the words: the card's title and text become fields. */
+  editMeetingItem(m: Meeting, i: MeetingItem) {
+    const key = this.meetingKey(m, i)
+    if (!this.isMeetingOpen(m, i)) this.meetingOpen = key
+    this.meetingEdit = key
+    focusWhenVisible(`mtitle-${key}`)
+  },
+  stopEditMeeting() {
+    this.meetingEdit = ''
+  },
+  isMeetingEditing(m: Meeting, i: MeetingItem): boolean {
+    return this.meetingEdit === this.meetingKey(m, i)
+  },
+  /** The rows in view, in order: what J and K step through. */
+  meetingRowKeys(): string[] {
+    // Each item has a row and maybe a card; only the one shown counts.
+    return [...document.querySelectorAll<HTMLElement>('[data-mrow]')].filter((el) => el.getClientRects().length).map((el) => el.dataset.mrow ?? '')
+  },
+  /** The roving focus: the focused row, else the first one, takes Tab. */
+  meetingTabIndex(m: Meeting, i: MeetingItem): number {
+    const key = this.meetingKey(m, i)
+    if (this.meetingFocus) return this.meetingFocus === key ? 0 : -1
+    const first = this.meetingGroups.find((g) => !this.meetingFolded[g.id] && this.openItems(g).length)
+    const firstItem = first ? this.meetingSections(first)[0]?.items[0] : undefined
+    return first && firstItem && this.meetingKey(first, firstItem) === key ? 0 : -1
+  },
+  focusMeetingRow(key: string) {
+    this.meetingFocus = key
+    void Alpine.nextTick(() => {
+      const el = [...document.querySelectorAll<HTMLElement>(`[data-mrow="${CSS.escape(key)}"]`)].find((x) => x.getClientRects().length)
+      el?.focus()
+      el?.scrollIntoView({ block: 'nearest' })
+    })
+  },
+  stepMeeting(delta: number) {
+    const keys = this.meetingRowKeys()
+    if (!keys.length) return
+    const at = keys.indexOf(this.meetingFocus)
+    const next = keys[at < 0 ? 0 : Math.max(0, Math.min(keys.length - 1, at + delta))]
+    if (next) this.focusMeetingRow(next)
+  },
+  /** When the Inbox opens with proposals and nothing has focus: the first item, so Enter and J work at once. */
+  focusFirstMeetingItem() {
+    const active = document.activeElement
+    // A field keeps its focus, and so does a place in the Inbox the person moved to.
+    if (active instanceof HTMLElement && (active.matches('input, textarea, select, [contenteditable]') || active.closest('#focus, #together'))) return
+    const first = this.meetingRowKeys()[0]
+    if (first) this.focusMeetingRow(first)
+  },
+  meetingItemByKey(key: string): { m: Meeting; i: MeetingItem } | null {
+    const at = key.indexOf(':')
+    const m = this.meetings.find((x) => x.id === key.slice(0, at))
+    const i = m?.items.find((x) => x.id === key.slice(at + 1))
+    return m && i ? { m, i } : null
+  },
+  /** The next row to focus after this one is settled. */
+  nextRowAfter(key: string): string {
+    const keys = this.meetingRowKeys()
+    const at = keys.indexOf(key)
+    return keys.slice(at + 1).find((k) => this.meetingItemByKey(k)?.i.state === 'open') ?? keys.slice(0, Math.max(0, at)).reverse().find((k) => this.meetingItemByKey(k)?.i.state === 'open') ?? ''
+  },
+  /** Add one item now, as its card says, with the words the person changed. */
+  async addMeetingItem(m: Meeting, i: MeetingItem) {
+    await this.settleMeetingItems(m, [i], true)
+  },
+  async leaveOutMeetingItem(m: Meeting, i: MeetingItem) {
+    await this.settleMeetingItems(m, [i], false)
+  },
+  /** Add all in a section, in order, then one message with Undo. */
+  async addMeetingSection(m: Meeting, sec: Section) {
+    await this.settleMeetingItems(m, this.sectionAddable(m, sec), true)
+  },
+  async settleMeetingItems(m: Meeting, items: MeetingItem[], add: boolean) {
+    if (!items.length || this.meetingBusy) return
+    const keys = items.map((i) => this.meetingKey(m, i))
+    const titles = new Map(items.map((i) => [i.id, this.meetingTitle(m, i)]))
+    const next = this.nextRowAfter(keys[keys.length - 1])
+    this.meetingBusy = true
+    try {
+      const saved = await applyMeeting(m.id, {
+        add: add
+          ? items.map((i) => {
+              const o = this.meetingOutcome(m, i)
+              const key = this.meetingKey(m, i)
+              const answer = (this.meetingAnswers[key] ?? '').trim()
+              return { id: i.id, title: this.meetingTitle(m, i), text: this.meetingText(m, i), ...(isAboutQuestion(i) || i.kind === 'feature' ? { as: o as MeetingOutcome } : {}), ...(i.kind === 'question' && answer ? { answer } : {}) }
+            })
+          : [],
+        drop: add ? [] : items.map((i) => i.id),
+      })
+      this.meetings = this.meetings.map((x) => (x.id === saved.id ? saved : x))
+      const now = new Map(saved.items.map((x) => [x.id, x]))
+      const done = items.filter((i) => now.get(i.id)?.state === (add ? 'added' : 'dropped'))
+      for (const i of done) {
+        const key = this.meetingKey(m, i)
+        const x = now.get(i.id)!
+        this.meetingSettled = { ...this.meetingSettled, [key]: { added: add, to: x.added ?? '', outcome: x.outcome ?? '', undo: add ? !!x.undoable : true, title: titles.get(i.id) ?? i.title } }
+        this.forgetMeetingWords(key)
+      }
+      if (this.meetingOpen && keys.includes(this.meetingOpen)) this.meetingOpen = ''
+      this.meetingEdit = ''
+      const failed = saved.problems ?? []
+      if (done.length) {
+        const title = titles.get(done[0].id) ?? done[0].title
+        const note = done.length > 1 ? `${done.length} ${add ? 'added' : 'left out'}.` : `${add ? 'Added' : 'Left out'}: ${title}${/[.!?]$/.test(title) ? '' : '.'}`
+        this.offerMeetingUndo(m.id, done.filter((i) => !add || now.get(i.id)?.undoable).map((i) => i.id), failed.length ? `${note} ${failed.length} could not be added; they wait under Needs a look.` : note)
+      } else if (failed.length) this.announce(`Could not be added: ${failed[0].why}`)
+      if (add && done.some((i) => now.get(i.id)?.outcome === 'feature')) void this.loadFeatures()
+      void this.loadWaiting()
+      if (next) this.focusMeetingRow(next)
+    } catch (err) {
+      this.flash(errorText(err))
+    } finally {
+      this.meetingBusy = false
+    }
+  },
+  offerMeetingUndo(meeting: string, items: string[], note: string) {
+    // One Undo at a time: the newest action is the one Cmd+Z takes back.
+    this.undoAnswer = null
+    this.meetingUndo = items.length ? { meeting, items, note } : null
+    this.announce(note)
+    clearTimeout(this.meetingUndoTimer)
+    this.meetingUndoTimer = window.setTimeout(() => {
+      this.meetingUndo = null
+      const next = { ...this.meetingSettled }
+      for (const k of Object.keys(next)) if (k.startsWith(`${meeting}:`)) next[k] = { ...next[k], undo: false }
+      this.meetingSettled = next
+    }, UNDO_MS)
+  },
+  /** Undo the last add or leave out: the files it wrote are taken back while unchanged, and the items are open again. */
+  async undoMeetingLast() {
+    const u = this.meetingUndo
+    if (!u) return
+    this.meetingUndo = null
+    await this.undoMeetingItems(u.meeting, u.items)
+  },
+  async undoMeetingItem(m: Meeting, i: MeetingItem) {
+    await this.undoMeetingItems(m.id, [i.id])
+  },
+  async undoMeetingItems(meeting: string, ids: string[]) {
+    let saved: Meeting | null = null
+    try {
+      for (const id of ids) {
+        saved = await undoMeetingItemCall(meeting, id)
+        const next = { ...this.meetingSettled }
+        delete next[`${meeting}:${id}`]
+        this.meetingSettled = next
+      }
+      this.announce(ids.length > 1 ? `${ids.length} taken back.` : 'Taken back.')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+    if (saved) {
+      const s = saved
+      this.meetings = this.meetings.map((x) => (x.id === s.id ? s : x))
+      void this.loadFeatures()
+      void this.loadWaiting()
+      if (ids[0]) this.focusMeetingRow(`${meeting}:${ids[0]}`)
+    }
+  },
+  /** A left out item comes back, open again. */
+  async bringBackMeetingItem(m: Meeting, i: MeetingItem) {
+    try {
+      const saved = await applyMeeting(m.id, { add: [], drop: [], reopen: [i.id] })
+      this.meetings = this.meetings.map((x) => (x.id === saved.id ? saved : x))
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /** Open what an item became: the thought, the question's thread, the feature or the screen. */
+  openMeetingTarget(to: string) {
+    if (!to) return
+    if (this.nodes[to]) this.goToNode(to)
+    else if (to.startsWith('p_')) this.openScreen(to)
+    else if (to.startsWith('f_')) this.openFeatureQuestion(to)
+    else this.flash(`${to} is not in the map`)
+  },
+  meetingTranscriptLoading: '',
+  async loadMeetingTranscript(m: Meeting) {
+    if (this.meetingTranscripts[m.id] || m.transcript === false || this.meetingTranscriptLoading === m.id) return
+    this.meetingTranscriptLoading = m.id
+    const lines = await fetchTranscript(m.id).finally(() => (this.meetingTranscriptLoading = ''))
+    this.meetingTranscripts = { ...this.meetingTranscripts, [m.id]: lines }
   },
   /** The transcript around what was said, the line itself marked. */
-  reviewContext(i: MeetingItem): { line: TranscriptLine; here: boolean }[] {
-    return around(this.reviewTranscript, seconds(i.at), 1)
+  meetingContext(m: Meeting, i: MeetingItem): { line: TranscriptLine; here: boolean }[] {
+    return around(this.meetingTranscripts[m.id] ?? [], seconds(i.at), 1)
   },
-  /** The transcript as a panel beside the document, scrolled to where the focused item was said. */
-  reviewShowTranscript(on?: boolean) {
-    const r = this.meetingReview
-    if (!r) return
-    r.transcript = on ?? !r.transcript
-    const at = this.reviewItem ? seconds(this.reviewItem.at) : null
-    if (r.transcript && at !== null)
-      void Alpine.nextTick(() => {
-        const lines = [...document.querySelectorAll<HTMLElement>('#review-transcript [data-at]')]
-        const target = lines.find((l) => Number(l.dataset.at) >= at) ?? lines[lines.length - 1]
-        target?.scrollIntoView({ block: 'center' })
-      })
+  /** The transcript panel, at an item's line, or closed. */
+  async showMeetingTranscript(m: Meeting | null, i?: MeetingItem | null) {
+    this.meetingMenu = ''
+    if (!m || (this.meetingTranscriptFor === m.id && !i)) {
+      this.meetingTranscriptFor = ''
+      return
+    }
+    await this.loadMeetingTranscript(m)
+    this.meetingTranscriptFor = m.id
+    this.meetingTranscriptAt = i ? seconds(i.at) : null
+    const at = this.meetingTranscriptAt
+    void Alpine.nextTick(() => {
+      const lines = [...document.querySelectorAll<HTMLElement>('#meeting-transcript [data-at]')]
+      const target = at === null ? null : (lines.find((l) => Number(l.dataset.at) >= at) ?? lines[lines.length - 1])
+      target?.scrollIntoView({ block: 'center' })
+    })
   },
-  /** The transcript line where the focused item was said: marked in the panel. */
+  closeMeetingTranscript() {
+    this.meetingTranscriptFor = ''
+  },
+  get transcriptMeeting(): Meeting | null {
+    return this.meetings.find((m) => m.id === this.meetingTranscriptFor) ?? null
+  },
+  get transcriptLines(): TranscriptLine[] {
+    return this.meetingTranscripts[this.meetingTranscriptFor] ?? []
+  },
+  /** The transcript line an open item came from: marked in the panel. */
   transcriptHere(at: number | null): boolean {
-    const i = this.reviewItem
-    if (!i || at === null) return false
-    const near = this.reviewContext(i).find((c) => c.here)
+    const mark = this.meetingTranscriptAt
+    if (mark === null || at === null) return false
+    const near = around(this.transcriptLines, mark, 0)[0]
     return !!near && near.line.at === at
-  },
-  reviewGoToLine(at: number | null) {
-    const i = this.transcriptItemAt(at)
-    if (i) this.reviewFocus(i.id)
   },
   transcriptClock(at: number | null): string {
     if (at === null) return ''
     return `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`
   },
-  /** A line in the transcript where something was proposed: a click goes to that proposal. */
-  transcriptItemAt(at: number | null): MeetingItem | null {
-    if (at === null) return null
-    return this.reviewList.find((i) => seconds(i.at) === at) ?? null
+  /** When every item is settled: what came of it, and the prompt for what the agent takes up. */
+  meetingDone(m: Meeting): { line: string; next: string } {
+    return doneLines(m.items)
   },
-  /** Add the ticked items with their words and outcomes, leave out the rest; the done screen says what each became. */
-  async reviewAdd() {
-    const m = this.reviewMeeting
-    const r = this.meetingReview
-    if (!m || !r || r.done || this.reviewAdding) return
-    this.reviewAdding = true
-    const list = this.reviewList
-    const add = list.filter((i) => this.meetingPicked(m, i))
-    const left = list.filter((i) => !add.includes(i))
-    try {
-      const saved = await applyMeeting(m.id, {
-        add: add.map((i) => {
-          const o = this.reviewOutcome(i)
-          return { id: i.id, title: this.meetingTitle(m, i), text: this.meetingText(m, i), ...(o === 'answer' || o === 'note' || o === 'unclear' || (o === 'thought' && isAboutQuestion(i)) ? { as: o } : {}) }
-        }),
-        drop: left.map((i) => i.id),
-      })
-      this.meetings = this.meetings.map((x) => (x.id === saved.id ? saved : x))
-      const now = new Map(saved.items.map((i) => [i.id, i]))
-      r.done = {
-        added: add.flatMap((i) => {
-          const x = now.get(i.id)
-          return x?.state === 'added' ? [{ item: x, outcome: OUTCOME_WORD[(x.outcome ?? 'thought') as Outcome] ?? 'Added', to: x.added ?? '' }] : []
-        }),
-        left,
-        problems: (saved.problems ?? []).map((p) => ({ title: now.get(p.id)?.title ?? p.id, why: p.why })),
-      }
-      void this.loadWaiting()
-    } catch (err) {
-      this.flash(errorText(err))
-    } finally {
-      this.reviewAdding = false
-    }
-  },
-  /** What was added, grouped as the review was, each with what it became. */
-  get reviewDoneSections(): Section[] {
-    const d = this.meetingReview?.done
-    return d ? groupSections(d.added.map((x) => x.item), (id) => this.screens.find((s) => s.id === id)?.title) : []
-  },
-  reviewDoneOf(i: MeetingItem): { outcome: string; to: string } {
-    const hit = this.meetingReview?.done?.added.find((x) => x.item.id === i.id)
-    return { outcome: hit?.outcome ?? '', to: hit?.to ?? '' }
-  },
-  /** Bring back what was left out: open again, to review another time. */
-  async reviewBringBack() {
-    const m = this.reviewMeeting
-    const r = this.meetingReview
-    if (!m || !r?.done?.left.length) return
-    try {
-      const saved = await applyMeeting(m.id, { add: [], drop: [], reopen: r.done.left.map((i) => i.id) })
-      this.meetings = this.meetings.map((x) => (x.id === saved.id ? saved : x))
-      r.done.left = []
-      this.flash('Brought back. They wait in the Inbox under the meeting.')
-    } catch (err) {
-      this.flash(errorText(err))
-    }
-  },
-  openAdded(id: string) {
-    if (!id) return
-    this.exitMeetingReview()
-    if (this.nodes[id]) this.goToNode(id)
-    else if (id.startsWith('p_')) this.openScreen(id)
-    else this.flash(`${id} is not in the map`)
-  },
-  /** Who acts next on what was added. */
-  get meetingNextStep(): { line: string; prompt: string } {
-    const d = this.meetingReview?.done
-    const m = this.reviewMeeting
-    if (!d || !m) return { line: '', prompt: '' }
-    const by = (o: string) => d.added.filter((a) => a.item.outcome === o)
-    const answers = by('answer')
-    const again = by('unclear')
-    const notes = by('note')
-    const n = (c: number, one: string, many: string) => `${c} ${c === 1 ? one : many}`
-    const parts = [answers.length && n(answers.length, 'answer to take up', 'answers to take up'), again.length && n(again.length, 'question to ask again', 'questions to ask again'), notes.length && n(notes.length, 'note', 'notes')].filter(Boolean)
-    const ids = (list: { to: string }[]) => [...new Set(list.map((a) => a.to).filter(Boolean))].join(', ')
-    const prompt = [
+  meetingNextPrompt(m: Meeting): string {
+    const added = m.items.filter((i) => i.state === 'added')
+    const ids = (o: string) => [...new Set(added.filter((i) => i.outcome === o).map((i) => i.added).filter(Boolean))].join(', ')
+    if (!ids('answer') && !ids('unclear') && !ids('note') && !ids('feature')) return ''
+    return [
       `Take up what was added to the grndwrk map from the meeting "${m.title}" (${m.date}).`,
-      answers.length && `Answers to act on: ${ids(answers)}.`,
-      again.length && `Questions nobody understood, to ask again in plainer words: ${ids(again)}.`,
-      notes.length && `Notes added: ${ids(notes)}.`,
-      'Read each thread, then build, ask or settle as the map\'s rules say.',
+      ids('answer') && `Answers to act on: ${ids('answer')}.`,
+      ids('unclear') && `Questions nobody understood, to ask again in plainer words: ${ids('unclear')}.`,
+      ids('note') && `Notes added: ${ids('note')}.`,
+      ids('feature') && `Features from the meeting, marked as guesses: ${ids('feature')}.`,
+      "Read each thread, then build, ask or settle as the map's rules say.",
     ].filter(Boolean).join(' ')
-    return { line: parts.length ? `Your agent reads this the next time a command runs: ${parts.join(', ')}.` : 'Nothing for your agent to take up.', prompt: parts.length ? prompt : '' }
   },
-  /** A question in the Inbox that a meeting has something about, waiting in a review. */
+  /** A question in the Inbox that a meeting has something about, waiting in its group. */
   meetingAnswerFor(item: InboxItem): { meeting: Meeting; proposal: MeetingItem } | null {
     for (const m of this.openMeetings)
       for (const p of this.openItems(m))
         if (isAboutQuestion(p) && p.on === item.id && p.question && sameQuestion(this.rawQuestion(item), p.question)) return { meeting: m, proposal: p }
     return null
   },
+  /** Show: scroll to the item in its meeting group and open it. */
   openMeetingAnswer(item: InboxItem) {
     const hit = this.meetingAnswerFor(item)
-    if (hit) void this.startMeetingReview(hit.meeting, hit.proposal.id)
+    if (!hit) return
+    this.meetingFolded = { ...this.meetingFolded, [hit.meeting.id]: false }
+    const key = this.meetingKey(hit.meeting, hit.proposal)
+    this.meetingOpen = key
+    void this.loadMeetingTranscript(hit.meeting)
+    this.focusMeetingRow(key)
   },
   // What the agent recorded of its own test runs (n_1mp8q0): on this Mac only, in .grndwrk/proof/<id>/.
   proofFiles: {} as Record<string, ProofFile[]>,
@@ -4672,23 +4907,30 @@ export const state = Alpine.reactive({
     try {
       const on = !this.discussOf(item)
       this.discuss = await saveDiscuss({ on: item.id, question: this.rawQuestion(item), clear: !on })
-      if (on) this.flash('For a discussion. Go through these together from the Inbox.')
+      if (on) this.flash('For a discussion. The microphone at the top of the Inbox starts a meeting on them.')
     } catch (err) {
       this.flash(errorText(err))
     }
+  },
+  /** D on a focused question in the Inbox. */
+  toggleDiscussKey(key: string) {
+    const item = this.inbox.find((i) => i.key === key)
+    if (item && item.entry >= 0) void this.toggleDiscuss(item)
   },
   /**
    * Going through questions together (n_j9etd3): a group at one screen, one
    * question at a time, large. The questions are fixed when it starts, so
    * nothing moves under the group as answers go in.
    */
-  together: null as { items: InboxItem[]; at: number; done: Record<string, 'answered' | 'talked' | 'skipped'> } | null,
+  together: null as { items: InboxItem[]; at: number; done: Record<string, TogetherMark>; since: number } | null,
   togetherPicked: [] as string[],
   togetherDraft: '',
   /** Who is at the keyboard: kept on this Mac only, per project. */
   togetherBy: '',
   typistName: '',
   typistAdding: false,
+  /** A name just taken away from At the keyboard, while it can be put back. */
+  typistUndo: null as null | { name: string; at: number; wasBy: boolean; note: string },
   /** What Together goes through: the questions marked For a discussion, else what the Inbox shows. */
   get togetherSource(): InboxItem[] {
     // A question nobody understood waits for the agent to ask it again: nothing to talk over yet.
@@ -4696,13 +4938,113 @@ export const state = Alpine.reactive({
     const marked = this.inbox.filter((i) => this.discussOf(i) && ready(i))
     return (this.waitingFilter || !marked.length ? this.inboxShown : marked).filter(ready)
   },
-  /** The start button says exactly what Together will go through, and why some are left out. */
-  get togetherLabel(): string {
-    const n = this.togetherSource.length
+  /** Which set that is, for its words: marked for a discussion, one person's, waiting for anyone, or all. */
+  get togetherSet(): TogetherSet {
+    const f = this.waitingFilter
+    const count = this.togetherSource.length
+    const reask = this.inbox.filter((i) => this.waitingOf(i)?.reask).length
     const marked = this.inbox.some((i) => this.discussOf(i) && !this.waitingOf(i)?.reask)
-    const waiting = this.inbox.filter((i) => this.waitingOf(i)?.reask).length
-    const what = marked && !this.waitingFilter ? `the ${n === 1 ? 'question' : `${n} questions`} for a discussion` : n === 1 ? 'this question' : `these ${n} questions`
-    return `Go through ${what} together${waiting ? ` (${waiting} waiting for your agent to ask again left out)` : ''}`
+    if (f.startsWith('@')) return { kind: 'person', person: f.slice(1), count, reask }
+    if (f === 'general') return { kind: 'general', count, reask }
+    if (f === 'discuss' || (!f && marked)) return { kind: 'discuss', count, reask }
+    return { kind: 'all', count, reask }
+  },
+  /** The header's chip, microphone and Go through say exactly what will be gone through. */
+  get togetherWords(): SetWords {
+    return setWords(this.togetherSet)
+  },
+  /** A filter's own set (a pill, or a person in Waiting for…), for its microphone. */
+  filterWords(key: string): SetWords {
+    const count = this.waitingFilters.find((f) => f.key === key)?.count ?? 0
+    if (key.startsWith('@')) return setWords({ kind: 'person', person: key.slice(1), count })
+    return setWords({ kind: key === 'general' ? 'general' : 'discuss', count })
+  },
+  personWords(p: string): SetWords {
+    return this.filterWords(`@${p}`)
+  },
+  /** The chip's x: a filter is cleared at once; the marks For a discussion are taken off after asking once. */
+  discussClearAsk: false,
+  clearTogetherSet() {
+    if (this.waitingFilter) return this.setWaitingFilter('')
+    this.discussClearAsk = true
+  },
+  async clearDiscussMarks() {
+    this.discussClearAsk = false
+    const marked = this.inbox.filter((i) => this.discussOf(i))
+    try {
+      for (const i of marked) this.discuss = await saveDiscuss({ on: i.id, question: this.rawQuestion(i), clear: true })
+      this.flash(marked.length === 1 ? 'The mark For a discussion is off.' : `The marks For a discussion are off ${marked.length} questions.`)
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /**
+   * Start a meeting on a set of questions: a small popover asks what it is about,
+   * then it records and goes through them. Where it opened (`from`) says what
+   * follows: the Inbox goes through the set; Together goes on where it is.
+   */
+  meetAsk: null as null | { left: number; top: number; from: 'inbox' | 'together'; anchor: string },
+  meetTitle: '',
+  /** The Inbox's microphone, a pill's or a person's: straight in while this tab records, else the popover. */
+  meetOn(key?: string) {
+    this.waitingMenu = ''
+    if (this.view !== 'focus') this.setView('focus')
+    if (key !== undefined && this.waitingFilter !== key) this.setWaitingFilter(key)
+    if (!this.togetherSource.length) return
+    if (this.recHere) return this.startTogether()
+    this.openMeetAsk('inbox-mic', 'inbox')
+  },
+  /** Together's Record this (R): the same popover, under its microphone. */
+  recordTogether() {
+    if (this.rec) return
+    this.openMeetAsk('together-mic', 'together')
+  },
+  openMeetAsk(anchor: string, from: 'inbox' | 'together') {
+    this.recProblem = ''
+    this.recDenied = false
+    this.meetTitle = from === 'together' && this.together ? this.togetherWordsFor(this.together.items.length) : this.togetherWords.title
+    void this.loadRecording()
+    Alpine.nextTick(() => {
+      const r = document.getElementById(anchor)?.getBoundingClientRect()
+      const w = 288
+      const left = r ? Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) : 8
+      meetAskOpened = Date.now()
+      this.meetAsk = { left, top: r ? r.bottom + 6 : 64, from, anchor }
+      focusWhenVisible('meet-title', 20, true)
+    })
+  },
+  /** What a meeting started inside Together is about, by default. */
+  togetherWordsFor(n: number): string {
+    const kind = this.togetherSet.kind
+    return kind === 'all' || !this.togetherSet.count ? `${n === 1 ? '1 question' : `${n} questions`} gone through together` : this.togetherWords.title
+  },
+  /** A click outside closes it, but not the very click that opened it. */
+  meetAskOutside() {
+    if (this.meetAsk && Date.now() - meetAskOpened > 300) this.closeMeetAsk()
+  },
+  closeMeetAsk() {
+    const anchor = this.meetAsk?.anchor
+    this.meetAsk = null
+    if (anchor) Alpine.nextTick(() => document.getElementById(anchor)?.focus())
+  },
+  async meetStart() {
+    const ask = this.meetAsk
+    if (!ask) return
+    if (!(await this.startRecording(this.meetTitle.trim() || this.togetherWords.title))) return
+    this.meetAsk = null
+    if (ask.from === 'inbox') this.startTogether()
+    else if (this.together) {
+      this.together.since = Date.now()
+      focusWhenVisible(this.togetherItem ? 'together-q' : 'together-end')
+    }
+  },
+  /** The microphone was refused: go through them all the same. */
+  meetWithout() {
+    const ask = this.meetAsk
+    this.meetAsk = null
+    this.recDenied = false
+    this.recProblem = ''
+    if (ask?.from === 'inbox') this.startTogether()
   },
   /** What a question is about, for the group at one screen: the thought (or screen, feature) in full, its summary and its notes. */
   togetherAbout(item: InboxItem): { kind: string; title: string; summary: string; html: string; long: boolean } | null {
@@ -4729,34 +5071,60 @@ export const state = Alpine.reactive({
   startTogether() {
     const items = [...this.togetherSource]
     if (!items.length) return
-    this.together = { items, at: 0, done: {} }
+    this.meetAsk = null
+    this.together = { items, at: 0, done: {}, since: Date.now() }
     this.togetherPicked = []
     this.togetherDraft = ''
+    this.recLost = false
     this.togetherBy = readStored<Record<string, string>>('grndwrk.typist', {})[this.projectLabel] ?? ''
     window.scrollTo({ top: 0 })
     this.logOnScreen()
+    focusWhenVisible('together-q')
   },
-  /** Leaving while this tab records: asked first whether the talk is over, so the recording never runs on unnoticed. */
-  togetherStopAsk: false,
+  /**
+   * Stopping while this tab records is asked first, so the recording never runs on
+   * unnoticed: 'leave' when leaving the view, 'stop' from the top bar's Stop.
+   */
+  togetherStopAsk: '' as '' | 'leave' | 'stop',
   exitTogether() {
     if (this.recHere && !this.togetherStopAsk) {
-      this.togetherStopAsk = true
+      this.togetherStopAsk = 'leave'
       return
     }
-    this.togetherStopAsk = false
+    this.togetherStopAsk = ''
     this.together = null
     this.logOnScreen()
+    focusWhenVisible('inbox-mic')
+  },
+  /** The top bar's Stop and transcribe: asked once. */
+  askStopTogether() {
+    if (this.recHere) this.togetherStopAsk = 'stop'
+  },
+  /** Yes, stop: transcribed on this Mac; leaving goes back to the Inbox, stopping from the top bar stays. */
+  async confirmStopTogether() {
+    const leave = this.togetherStopAsk === 'leave'
+    this.togetherStopAsk = ''
+    if (leave) return this.stopAndLeaveTogether()
+    await this.stopRecording()
+    focusWhenVisible('together-mic')
+  },
+  keepRecordingTogether() {
+    const leave = this.togetherStopAsk === 'leave'
+    this.togetherStopAsk = ''
+    if (leave) this.keepRecordingLeaveTogether()
+    else focusWhenVisible('together-stop-rec')
   },
   /** The talk is over: stop recording (it is transcribed on this Mac), then back to the Inbox. */
   async stopAndLeaveTogether() {
-    this.togetherStopAsk = false
+    this.togetherStopAsk = ''
     this.together = null
     await this.stopRecording()
   },
   keepRecordingLeaveTogether() {
-    this.togetherStopAsk = false
+    this.togetherStopAsk = ''
     this.together = null
     this.logOnScreen()
+    focusWhenVisible('inbox-mic')
   },
   /** The question in front of the group (as it was when they started). */
   get togetherItem(): InboxItem | null {
@@ -4771,22 +5139,83 @@ export const state = Alpine.reactive({
   get togetherState(): string {
     const i = this.togetherItem
     if (!i || !this.together) return ''
-    return this.together.done[i.key] ?? (this.togetherLive ? '' : 'answered')
+    return this.togetherLive ? (this.together.done[i.key] ?? '') : 'answered'
   },
+  /** The group's answer to the question in front, as the thread holds it: for Answered, with the pencil to change it. */
+  get togetherAnswerEntry(): Entry | null {
+    const i = this.togetherItem
+    if (!i || this.togetherLive) return null
+    const q = this.rawQuestion(i)
+    const all = splitBody(this.inboxBody(i)).entries
+    return [...all].reverse().find((e) => e.who === 'you' && !!e.run && !e.superseded && sameQuestion(this.youParts(e.text).quote, q)) ?? null
+  },
+  get togetherAnswerText(): string {
+    const e = this.togetherAnswerEntry
+    return e ? answerWords(this.youParts(e.text).rest || e.text) : ''
+  },
+  changeTogetherAnswer() {
+    const i = this.togetherItem
+    const e = this.togetherAnswerEntry
+    if (!i || !e) return
+    this.startChange(i.id, e)
+    // The line that says it was answered together stays on the answer, out of the box.
+    if (this.entryEdit) {
+      this.entryEdit.words = answerWords(this.entryEdit.words)
+      this.entryEdit.suffix = '\n\n(Answered together, in a discussion.)'
+    }
+  },
+  /** Step to another question: the next one comes in front, and a screen reader reads it. */
   togetherStep(delta: number) {
     const t = this.together
     if (!t) return
-    t.at = Math.max(0, Math.min(t.items.length, t.at + delta))
-    this.togetherPicked = []
-    this.togetherDraft = ''
-    this.logOnScreen()
+    this.togetherGoTo(Math.max(0, Math.min(t.items.length, t.at + delta)))
   },
   togetherGo(n: number) {
     if (!this.together) return
-    this.together.at = Math.max(0, Math.min(this.together.items.length - 1, n))
+    this.togetherGoTo(Math.max(0, Math.min(this.together.items.length - 1, n)))
+  },
+  togetherGoTo(at: number) {
+    const t = this.together
+    if (!t) return
+    t.at = at
+    t.since = Date.now()
     this.togetherPicked = []
     this.togetherDraft = ''
+    this.entryEdit = null
     this.logOnScreen()
+    focusWhenVisible(at < t.items.length ? 'together-q' : 'together-end')
+  },
+  /**
+   * Next, without an answer: talked about when it was in front of this tab's
+   * recording for ten seconds, else skipped. The log says which, for /meeting.
+   */
+  togetherNext() {
+    const t = this.together
+    const item = this.togetherItem
+    if (!t) return
+    if (item && this.togetherLive) {
+      const prev = t.done[item.key]
+      const mark = passMark(prev, this.recHere ? recordedFor(t.since, this.recSince, Date.now()) : 0)
+      if (mark !== prev) {
+        t.done[item.key] = mark
+        if (this.recHere) this.logOutcome(item, mark === 'talked' ? 'talked' : 'skipped')
+      }
+    }
+    this.togetherStep(1)
+  },
+  /** Not talked about after all: skipped, and the log takes it back. */
+  togetherNotTalked() {
+    const t = this.together
+    const item = this.togetherItem
+    if (!t || !item) return
+    t.done[item.key] = 'skipped'
+    this.logOutcome(item, 'not talked')
+  },
+  /** Talked about, skipped or not talked about after all, logged on the question in front while this tab records. */
+  logOutcome(item: InboxItem, outcome: 'talked' | 'skipped' | 'not talked') {
+    if (!this.rec || !recorder) return
+    const q = this.rawQuestion(item)
+    void logMeeting(this.rec.id, [{ at: Date.now(), kind: 'outcome', id: item.id, title: item.about, text: outcome, where: waitingKey(item.id, q) }]).catch(() => {})
   },
   togetherPick(n: number) {
     const o = this.togetherLive?.options[n]
@@ -4813,11 +5242,15 @@ export const state = Alpine.reactive({
     t.done[item.key] = 'answered'
     this.togetherStep(1)
   },
+  /** Something picked or written: Answer and next can go. */
+  get togetherCanAnswer(): boolean {
+    return (this.togetherPicked.length > 0 || !!this.togetherDraft.trim()) && !this.inboxSending
+  },
   /** An answer to pick, with any id in it shown as what it names: "(n_lij9fr)" reads as the thought's title. */
   optionWords(o: string): string {
     return o.replace(/\b((?:n|p|f)_[a-z0-9]{4,8})\b/g, (id) => {
       const t = titleOf(id)
-      return t ? `\u201C${t}\u201D` : id
+      return t ? `“${t}”` : id
     })
   },
   /** "You", or who typed it when a group answered together: from the entry, or the names kept on this Mac. */
@@ -4827,37 +5260,25 @@ export const state = Alpine.reactive({
     const key = Object.keys(this.waiting.by ?? {}).find((k) => k.endsWith(`/${e.run}`))
     return key ? `You · ${this.waiting.by![key]}` : 'You'
   },
-  /** Talked about, nothing typed: the recording holds what was said, and /meeting proposes the answer. */
-  togetherTalked() {
-    const t = this.together
-    const item = this.togetherItem
-    if (!t || !item || !this.rec || !recorder) return
-    void logMeeting(this.rec.id, [{ at: Date.now(), kind: 'mark', id: item.id, text: `Talked about: ${questionLine(this.rawQuestion(item))}`.slice(0, 200), where: waitingKey(item.id, this.rawQuestion(item)) }]).catch(() => {})
-    t.done[item.key] = 'talked'
-    this.togetherStep(1)
-  },
+  /** A segment: answered, talked about (amber), the one in front, skipped, or not reached yet. */
   togetherSegClass(ti: InboxItem, n: number): string {
     const t = this.together
     if (!t) return ''
     if (n === t.at) return 'bg-accent'
     const d = t.done[ti.key]
-    if (d === 'talked') return 'bg-amber-300/70'
     if (d === 'answered' || !this.inbox.some((x) => x.key === ti.key)) return 'bg-emerald-400/70'
+    if (d === 'talked') return 'bg-amber-300/70'
     return d === 'skipped' ? 'bg-tint/25' : 'bg-tint/10'
   },
-  togetherUnskip() {
-    const i = this.togetherItem
-    if (i && this.together) delete this.together.done[i.key]
+  togetherSegLabel(ti: InboxItem, n: number): string {
+    const t = this.together
+    if (!t) return ''
+    const d = !this.inbox.some((x) => x.key === ti.key) ? 'answered' : t.done[ti.key]
+    const state = d === 'answered' ? ', answered' : d === 'talked' ? ', talked about' : d === 'skipped' ? ', skipped' : ''
+    return `Question ${n + 1}${state}: ${ti.about}`
   },
   startAddTypist() {
     this.typistAdding = true
-  },
-  togetherSkip() {
-    const t = this.together
-    const item = this.togetherItem
-    if (!t || !item) return
-    if (!t.done[item.key] && this.togetherLive) t.done[item.key] = 'skipped'
-    this.togetherStep(1)
   },
   /** The names to pick from: those questions wait for, and those added here. */
   get typists(): string[] {
@@ -4868,6 +5289,10 @@ export const state = Alpine.reactive({
     return all
   },
   typistsVersion: 0,
+  /** A name from the project's people (project.md), not added here: taken away where it is managed. */
+  typistFromProject(name: string): boolean {
+    return this.waiting.people.some((x) => x.toLowerCase() === name.toLowerCase())
+  },
   setTypist(name: string) {
     this.togetherBy = this.togetherBy === name ? '' : name
     store('grndwrk.typist', { ...readStored<Record<string, string>>('grndwrk.typist', {}), [this.projectLabel]: this.togetherBy })
@@ -4887,13 +5312,63 @@ export const state = Alpine.reactive({
     this.typistsVersion++
     if (this.togetherBy !== name) this.setTypist(name)
   },
-  get togetherCounts(): { answered: number; talked: number; left: number } {
+  /** Take a name added here away from At the keyboard; for eight seconds it can be put back. Answers keep their name. */
+  removeTypist(name: string) {
+    if (this.typistFromProject(name)) return
+    const all = readStored<Record<string, string[]>>('grndwrk.typists', {})
+    const list = all[this.projectLabel] ?? []
+    const at = list.findIndex((x) => x.toLowerCase() === name.toLowerCase())
+    if (at < 0) return
+    store('grndwrk.typists', { ...all, [this.projectLabel]: withoutName(list, name) })
+    this.typistsVersion++
+    const wasBy = this.togetherBy.toLowerCase() === name.toLowerCase()
+    if (wasBy) this.setTypist(this.togetherBy)
+    const note = `Removed ${name}.`
+    this.typistUndo = { name: list[at], at, wasBy, note }
+    this.flash(note)
+    clearTimeout(noteTimer)
+    clearTimeout(typistTimer)
+    noteTimer = setTimeout(() => (this.note = ''), UNDO_MS)
+    typistTimer = setTimeout(() => (this.typistUndo = null), UNDO_MS)
+    focusWhenVisible('typist-add')
+  },
+  undoRemoveTypist() {
+    const u = this.typistUndo
+    if (!u) return
+    this.typistUndo = null
+    clearTimeout(typistTimer)
+    const all = readStored<Record<string, string[]>>('grndwrk.typists', {})
+    const list = withoutName(all[this.projectLabel] ?? [], u.name)
+    list.splice(Math.min(u.at, list.length), 0, u.name)
+    store('grndwrk.typists', { ...all, [this.projectLabel]: list })
+    this.typistsVersion++
+    if (u.wasBy && !this.togetherBy) this.setTypist(u.name)
+    this.flash(`${u.name} is back.`)
+  },
+  /** The end: answered, talked about, skipped, and how many are still open. */
+  get togetherCounts(): { answered: number; talked: number; skipped: number; open: number } {
     const t = this.together
-    if (!t) return { answered: 0, talked: 0, left: 0 }
-    const states = t.items.map((i) => t.done[i.key] ?? (this.inbox.some((x) => x.key === i.key) ? '' : 'answered'))
+    if (!t) return { answered: 0, talked: 0, skipped: 0, open: 0 }
+    const live = (i: InboxItem) => this.inbox.some((x) => x.key === i.key)
+    const states = t.items.map((i) => (live(i) ? (t.done[i.key] ?? 'skipped') : 'answered'))
     const answered = states.filter((x) => x === 'answered').length
     const talked = states.filter((x) => x === 'talked').length
-    return { answered, talked, left: states.length - answered - talked }
+    return { answered, talked, skipped: states.length - answered - talked, open: t.items.filter(live).length }
+  },
+  get togetherEndLine(): string {
+    return endLine(this.togetherCounts)
+  },
+  /** Go through the ones still open again, keeping what was talked about. */
+  togetherAgain() {
+    const t = this.together
+    if (!t) return
+    const items = t.items.filter((i) => this.inbox.some((x) => x.key === i.key))
+    if (!items.length) return
+    this.together = { items, at: 0, done: { ...t.done }, since: Date.now() }
+    this.togetherPicked = []
+    this.togetherDraft = ''
+    this.logOnScreen()
+    focusWhenVisible('together-q')
   },
   /** The open questions marked For a discussion. */
   get discussCount(): number {
@@ -4908,6 +5383,17 @@ export const state = Alpine.reactive({
     const w = this.waitingOf(item)
     return !w ? '' : w.reask ? 'Waiting for your agent to ask it again' : w.for ? `Waiting for ${w.for}` : 'Waiting for an answer'
   },
+  /** Beside the Waiting for… icon: the name, since a name is content; nothing when it waits for anyone. */
+  waitingShort(item: InboxItem): string {
+    const w = this.waitingOf(item)
+    return !w ? '' : w.reask ? 'Ask again' : (w.for ?? '')
+  },
+  /** How many of the Inbox's questions wait for this person, for the microphone in Waiting for…. */
+  personCount(p: string): number {
+    return this.waitingFilters.find((f) => f.key === `@${p}`)?.count ?? 0
+  },
+  /** The Inbox scrolled: a hairline under its sticky header. */
+  inboxScrolled: false,
   matchesWaiting(w: { for?: string } | undefined, filter?: string): boolean {
     const f = filter ?? this.waitingFilter
     if (!f || f === 'discuss') return true
@@ -4960,6 +5446,7 @@ export const state = Alpine.reactive({
   },
   setWaitingFilter(f: string) {
     this.waitingFilter = f
+    this.meetingFilter = ''
     if (f && this.selected && !this.waitingNodeIds.has(this.selected.id)) this.select(null)
   },
   /** Mark a question: waiting for a name, for an answer from anyone (null), or not waiting (clear). */
@@ -6295,7 +6782,7 @@ export const state = Alpine.reactive({
   /** Answers put back in their boxes after an undo, by `<owner>:<entry>:<index>` (`inbox:` first in the Inbox). */
   answerBack: {} as Record<string, { picked: string[]; words: string }>,
   /** Your entry being changed in a thread. */
-  entryEdit: null as null | { owner: string; run: string; words: string; options: string[]; picked: string[]; saving: boolean },
+  entryEdit: null as null | { owner: string; run: string; words: string; options: string[]; picked: string[]; saving: boolean; suffix?: string },
   /** After an answer is saved: offer to take it back, naming the entry file the server wrote. */
   offerUndo(owner: string, before: string, after: string, q: { entry: number; index: number; options: string[] }, where: 'thread' | 'inbox', inboxKey = '', message = 'Answered.') {
     const had = new Set(splitBody(before).entries.map((e) => e.run))
@@ -6304,6 +6791,7 @@ export const state = Alpine.reactive({
     const note = `${message} Undo with ${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘Z' : 'Ctrl+Z'}.`
     const key = `${where === 'inbox' ? 'inbox:' : ''}${owner}:${q.entry}:${q.index}`
     this.undoAnswer = { owner, run: e.run, text: e.text, key, inboxKey, options: q.options, note }
+    this.meetingUndo = null
     this.flash(note)
     clearTimeout(noteTimer)
     clearTimeout(undoTimer)
@@ -6312,6 +6800,7 @@ export const state = Alpine.reactive({
   },
   /** Take back the answer just given: the question opens again, with the answer in its box. */
   async undoLast() {
+    if (this.meetingUndo) return this.undoMeetingLast()
     const u = this.undoAnswer
     if (!u) return
     this.undoAnswer = null
@@ -6363,7 +6852,7 @@ export const state = Alpine.reactive({
     if (!edit || !words || edit.saving) return
     edit.saving = true
     try {
-      this.putOwner(await changeEntry(edit.owner, edit.run, words, keep))
+      this.putOwner(await changeEntry(edit.owner, edit.run, `${words}${edit.suffix ?? ''}`, keep))
       this.entryEdit = null
       this.flash(keep ? 'Saved as a new answer. The old one stays, crossed out.' : 'Changed.')
     } catch (err) {
@@ -6533,11 +7022,15 @@ function store(key: string, value: unknown) {
  * Focus a field as soon as Alpine has shown it, so keys typed right away land
  * in the field. Falls back to waiting a few frames if it is still hidden.
  */
-function focusWhenVisible(id: string, tries = 20) {
+function focusWhenVisible(id: string, tries = 20, select = false) {
   Alpine.nextTick(() => {
     const el = document.getElementById(id)
-    if (el && el.offsetParent !== null) return el.focus()
-    if (tries > 0) requestAnimationFrame(() => focusWhenVisible(id, tries - 1))
+    if (el && el.offsetParent !== null) {
+      el.focus()
+      if (select) (el as HTMLInputElement).select?.()
+      return
+    }
+    if (tries > 0) requestAnimationFrame(() => focusWhenVisible(id, tries - 1, select))
   })
 }
 

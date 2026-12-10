@@ -355,6 +355,140 @@ final class VetClinicUITests: XCTestCase {
     shot("b02-kept-in-meetings")
   }
 
+  /// Detect by itself, then Transcribe again (the sound is kept until Send or Delete). Run with
+  /// TEST_RUNNER_GRNDWRK_MEETING_FILE set to a recording in Swedish: the app's languages are English and Swedish,
+  /// so the phone tries both and should pick Swedish. Then Transcribe again in English replaces the lines, the
+  /// fixed one with them, and Detect the language picks Swedish again. Delete ends it.
+  func testTranscribeAgain() {
+    app.launchArguments += ["-AppleLanguages", "(en-US, sv-SE)"]
+    app.launch()
+    wait(grndwrk, 20)
+    sleep(2)
+    transcribeWith("This phone")
+    tapMenu("Start a meeting")
+    wait(app.alerts["Start a meeting"])
+    app.alerts.textFields.firstMatch.typeText("Booking talk")
+    app.alerts.buttons["Change language"].tap()
+    wait(app.navigationBars["Transcribe in"])
+    // Detect by itself first, then the languages.
+    XCTAssertEqual(app.tables["grndwrk-languages"].cells.element(boundBy: 0).staticTexts.firstMatch.label, "Detect by itself")
+    shot("\(prefix)a01-detect-by-itself")
+    app.cells.staticTexts["Detect by itself"].tap()
+    wait(app.alerts["Start a meeting"])
+    XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Transcribed on this phone, in the language it detects.'")).firstMatch.exists)
+    XCTAssertEqual(app.alerts.textFields.firstMatch.value as? String, "Booking talk")
+    shot("\(prefix)a02-start-detects")
+    app.alerts.buttons["Start"].tap()
+    sleep(4)
+    tapMenu("Stop the meeting")
+    // Asked once, when the phone cannot hear one of the languages by itself (the Simulator often cannot).
+    let online = app.alerts["Transcribe online?"]
+    if online.waitForExistence(timeout: 20) {
+      shot("\(prefix)a02b-detect-online")
+      online.buttons["Use Apple's speech"].tap()
+    }
+    let read = app.buttons["grndwrk-menu-read"]
+    for _ in 0..<18 where !read.exists {
+      sleep(5)
+      if online.exists { online.buttons["Use Apple's speech"].tap() }
+      grndwrk.press(forDuration: 1.3)
+      if !read.waitForExistence(timeout: 3) { closeMenu() }
+    }
+    wait(read, 3, "Read in the menu").tap()
+    let list = wait(app.tables["grndwrk-transcript"], 5, "the transcript")
+    wait(list.staticTexts.containing(NSPredicate(format: "label ENDSWITH '\u{00B7} Detected: Swedish'")).firstMatch, 5, "the detected language in the header, its name only")
+    XCTAssertTrue(list.staticTexts["Only this phone has it until you press Send. The sound is kept until then, so it can be transcribed again."].exists)
+    shot("\(prefix)a03-detected-swedish")
+
+    // Fix a line, then transcribe again in English: the fix is replaced.
+    let said = list.cells.containing(NSPredicate(format: "label MATCHES '^[0-9]+:[0-9]{2}\\. .+'")).firstMatch
+    wait(said, 5, "a line said").tap()
+    let field = wait(app.textViews["grndwrk-transcript-line"])
+    field.press(forDuration: 1.2)
+    if app.menuItems["Select All"].waitForExistence(timeout: 3) { app.menuItems["Select All"].tap() }
+    field.typeText("A fix made by hand.")
+    app.buttons["grndwrk-transcript-save"].tap()
+    wait(list.staticTexts["A fix made by hand."], 5, "the fixed words")
+    wait(app.buttons["grndwrk-transcript-again"]).tap()
+    let languages = wait(app.tables["grndwrk-transcript-languages"], 5, "the languages")
+    XCTAssertEqual(languages.cells.element(boundBy: 0).staticTexts.firstMatch.label, "Detect the language")
+    shot("\(prefix)a04-again-languages")
+    languages.cells.staticTexts["English (United States)"].firstMatch.tap()
+    let confirm = wait(app.alerts["Transcribe again in English (United States)?"], 5, "the confirmation")
+    XCTAssertTrue(confirm.staticTexts["Your fixes to the lines will be replaced."].exists)
+    shot("\(prefix)a05-again-confirm")
+    confirm.buttons["Transcribe again"].tap()
+    let working = app.staticTexts["grndwrk-transcript-working"]
+    if working.waitForExistence(timeout: 5) {
+      XCTAssertTrue(working.label.hasPrefix("Transcribing again in English (United States)"), working.label)
+      // Send and Transcribe again are hidden meanwhile; Delete stays.
+      XCTAssertFalse(app.buttons["grndwrk-transcript-send"].exists)
+      XCTAssertFalse(app.buttons["grndwrk-transcript-again"].exists)
+      XCTAssertTrue(app.buttons["grndwrk-transcript-delete"].exists)
+      shot("\(prefix)a06-transcribing-again")
+    }
+    let doneWords = app.staticTexts["Transcribed again in English (United States)."]
+    for _ in 0..<60 where !doneWords.exists && !app.alerts["Transcribe online?"].exists { sleep(1) }
+    if app.alerts["Transcribe online?"].waitForExistence(timeout: 5) { app.alerts.buttons["Use Apple's speech"].tap() }
+    for _ in 0..<60 where working.exists { sleep(1) }
+    XCTAssertFalse(working.exists, "done transcribing again")
+    XCTAssertFalse(list.staticTexts["A fix made by hand."].exists, "the fix was replaced")
+    XCTAssertTrue(list.staticTexts.containing(NSPredicate(format: "label ENDSWITH '\u{00B7} English (United States)'")).firstMatch.exists, "the header names English, not detected")
+    shot("\(prefix)a07-again-in-english")
+
+    // Detect the language again: Swedish.
+    app.buttons["grndwrk-transcript-again"].tap()
+    wait(app.tables["grndwrk-transcript-languages"]).cells.staticTexts["Detect the language"].tap()
+    wait(app.alerts["Transcribe again and detect the language?"], 5).buttons["Transcribe again"].tap()
+    XCTAssertTrue(app.staticTexts["Transcribing again, detecting the language\u{2026}"].waitForExistence(timeout: 3))
+    shot("\(prefix)a07b-detecting-again")
+    for _ in 0..<90 where working.exists { sleep(1) }
+    wait(list.staticTexts.containing(NSPredicate(format: "label ENDSWITH '\u{00B7} Detected: Swedish'")).firstMatch, 5, "detected Swedish again")
+    shot("\(prefix)a08-again-detected")
+
+    // Delete: gone, with its sound.
+    app.buttons["grndwrk-transcript-delete"].tap()
+    let delete = wait(app.alerts["Delete this meeting?"])
+    XCTAssertTrue(delete.staticTexts["The transcript and the sound are deleted from this phone and never go to grndwrk."].exists)
+    delete.buttons["Delete"].tap()
+    sleep(2)
+    XCTAssertFalse(app.tables["grndwrk-transcript"].exists)
+    // Back to the phone's language for the next run.
+    grndwrk.press(forDuration: 1.3)
+    wait(app.buttons["Settings"], 5).tap()
+    wait(app.cells.staticTexts["Transcribe in"]).tap()
+    wait(app.cells.staticTexts["English (United States)"]).tap()
+    wait(app.navigationBars["Settings"])
+    closeMenu()
+  }
+
+  /// The transcript page and Transcribe again without speech recognition (for dark mode and the largest text, or a
+  /// Simulator whose speech will not start): put a meeting waiting to be read into the app's container first,
+  /// `Library/Application Support/GrndwrkFeedback/meetings/<key>.json` with `"state": "review"`, `"detected": true`
+  /// and `lines`, and its sound as `<key>.m4a`. Nothing is transcribed or sent.
+  func testTranscriptPage() {
+    app.launch()
+    wait(grndwrk, 20)
+    sleep(2)
+    grndwrk.press(forDuration: 1.3)
+    wait(app.buttons["grndwrk-menu-read"], 5, "Read in the menu").tap()
+    let list = wait(app.tables["grndwrk-transcript"], 5, "the transcript")
+    XCTAssertTrue(list.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Detected: '")).firstMatch.exists)
+    shot("\(prefix)t01-transcript")
+    list.swipeUp()
+    shot("\(prefix)t02-transcript-footer")
+    wait(app.buttons["grndwrk-transcript-again"]).tap()
+    wait(app.tables["grndwrk-transcript-languages"])
+    XCTAssertTrue(app.staticTexts["Which language is spoken in the meeting?"].exists || app.staticTexts["WHICH LANGUAGE IS SPOKEN IN THE MEETING?"].exists)
+    shot("\(prefix)t03-again-languages")
+    app.cells.staticTexts["Detect the language"].tap()
+    let confirm = wait(app.alerts["Transcribe again and detect the language?"])
+    shot("\(prefix)t04-again-confirm")
+    confirm.buttons["Cancel"].tap()
+    app.navigationBars.buttons.firstMatch.tap()
+    wait(list)
+  }
+
   // MARK: The long-press menu (n_itzhv9)
 
   private var statusLine: XCUIElement { app.buttons["grndwrk-menu-status"] }

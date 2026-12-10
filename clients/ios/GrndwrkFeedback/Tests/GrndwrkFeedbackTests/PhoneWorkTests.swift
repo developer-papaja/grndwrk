@@ -186,6 +186,66 @@ final class PhoneWorkTests: XCTestCase {
     XCTAssertEqual(MeetingCore.afterPiece(state: nil, next: nil, count: 3), .restart)
   }
 
+  // MARK: Detecting the language
+
+  func testCandidates() {
+    // The last language first, then the phone's own; one per language, at most 3.
+    XCTAssertEqual(MeetingCore.candidates(preferred: ["en-US", "sv-SE", "en-GB", "de-DE", "fr-FR"], last: "sv-SE"), ["sv-SE", "en-US", "de-DE"])
+    XCTAssertEqual(MeetingCore.candidates(preferred: ["en-US"], last: nil), ["en-US"])
+    XCTAssertEqual(MeetingCore.candidates(preferred: ["en_US", "en-GB"], last: "detect"), ["en_US"])
+    XCTAssertEqual(MeetingCore.candidates(preferred: [], last: nil), [])
+    XCTAssertEqual(MeetingCore.code("sv_SE"), "sv")
+    XCTAssertEqual(MeetingCore.code("zh-Hans-CN"), "zh")
+  }
+
+  private func heard(_ language: String, _ text: String, _ confidence: Float) -> MeetingCore.Trial {
+    let words = text.split(separator: " ").enumerated().map { MeetingCore.Word(text: String($0.element), start: Double($0.offset), end: Double($0.offset) + 0.5, confidence: confidence) }
+    return MeetingCore.Trial(language: language, words: words)
+  }
+
+  func testPicksTheLanguageItWasSurestOf() {
+    let sv = heard("sv-SE", "Bella behöver sin vaccination på fredag", 0.8)
+    let en = heard("en-US", "Bella be her seen vaccination poo Friday", 0.4)
+    XCTAssertEqual(sv.confidence, 0.8, accuracy: 0.0001)
+    XCTAssertEqual(MeetingCore.pick([en, sv], heardAs: { _ in nil }), "sv-SE")
+    // Close: the one whose words read as its own language wins.
+    let a = heard("en-US", "Luna needs her booster", 0.62)
+    let b = heard("de-DE", "Luna nieds her Booster", 0.64)
+    XCTAssertEqual(MeetingCore.pick([b, a], heardAs: { $0.hasPrefix("Luna needs") ? "en" : "en" }), "en-US")
+    // Clearly surer of another: reading as its own language does not outweigh it.
+    let c = heard("en-US", "Luna needs her booster", 0.3)
+    XCTAssertEqual(MeetingCore.pick([c, b], heardAs: { _ in "en" }), "de-DE")
+    // Equal: the earlier candidate.
+    XCTAssertEqual(MeetingCore.pick([heard("sv-SE", "ja", 0.5), heard("en-US", "ja", 0.5)], heardAs: { _ in nil }), "sv-SE")
+    // Nothing heard in any: no pick; a trial that heard nothing never wins.
+    XCTAssertNil(MeetingCore.pick([MeetingCore.Trial(language: "sv-SE", words: [])]))
+    XCTAssertEqual(MeetingCore.pick([MeetingCore.Trial(language: "sv-SE", words: []), heard("en-US", "hello", 0.1)], heardAs: { _ in nil }), "en-US")
+  }
+
+  func testNaturalLanguageReadsTheText() {
+    XCTAssertEqual(MeetingCore.dominantLanguage("Bella behöver sin vaccination på fredag och hon är rädd för sprutor"), "sv")
+    XCTAssertEqual(MeetingCore.dominantLanguage("Luna needs her booster on Friday and she is afraid of needles"), "en")
+  }
+
+  // MARK: Meetings through the team's store
+
+  func testMeetingGoesToTheStoreAsAnEnvelope() throws {
+    let body = MeetingCore.transcriptBody(key: "m-0123456789abcdef0123456789abcdef", title: "Coffee", started: 1_796_000_000_000,
+      lines: [MeetingCore.Line(t: 2000, text: "Var är bokningen?")], events: [MeetingCore.Event(t: 1000, kind: "screen", title: "Appointments", text: nil)])
+    let data = try JSONSerialization.data(withJSONObject: body)
+    let file = try XCTUnwrap(Store.inboxFile(path: "api/feedback/meeting", body: data, at: Date(timeIntervalSince1970: 1_796_000_100)))
+    XCTAssertTrue(file.name.hasPrefix("r_"))
+    let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: file.bytes) as? [String: Any])
+    XCTAssertEqual(envelope["path"] as? String, "/api/feedback/meeting")
+    XCTAssertEqual(envelope["at"] as? Int64, 1_796_000_100_000)
+    // The body exactly as it goes to grndwrk near the Mac.
+    XCTAssertEqual(envelope["body"] as? NSDictionary, try JSONSerialization.jsonObject(with: data) as? NSDictionary)
+    // Sound for the Mac's Whisper never goes through a store.
+    XCTAssertNil(Store.inboxFile(path: "api/feedback/meeting/audio", body: data))
+    XCTAssertNil(Store.inboxFile(path: "api/feedback/meeting/log", body: data))
+    XCTAssertEqual(Store.inboxFile(path: "api/feedback/tested", body: Data("{\"key\":\"k\"}".utf8))?.name.hasPrefix("r_"), true)
+  }
+
   // MARK: The map's screens away from the Mac
 
   func testFindsTheScreenByName() {

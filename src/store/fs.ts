@@ -52,6 +52,7 @@ export const stat = guard(fs.stat) as typeof fs.stat
 export const unlink = guard(fs.unlink) as typeof fs.unlink
 export const chmod = guard(fs.chmod) as typeof fs.chmod
 export const rm = guard(fs.rm) as typeof fs.rm
+export const rmdir = guard(fs.rmdir) as typeof fs.rmdir
 export const open = guard(fs.open) as typeof fs.open
 
 /** Both ends are checked: the folder it leaves and the folder it lands in. */

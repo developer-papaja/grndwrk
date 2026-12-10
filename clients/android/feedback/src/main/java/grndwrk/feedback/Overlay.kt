@@ -769,8 +769,15 @@ internal object Overlay {
   /** The line to tell the others, by how the meeting is transcribed. */
   private fun meetingLine(way: Meetings.Way) = if (way == Meetings.Way.PHONE) "This is recorded and transcribed on my phone." else "This is recorded and transcribed on my Mac."
 
-  /** How a meeting recorded now is transcribed: on the phone only from Android 13 with speech recognition. */
-  private fun wayNow(): Meetings.Way = if (Meetings.way == Meetings.Way.PHONE && Transcriber.possible(Env.app)) Meetings.Way.PHONE else Meetings.Way.MAC
+  /**
+   * How a meeting recorded now is transcribed: on the phone only from Android 13 with speech recognition.
+   * The sound never goes through the team's store, so when only the store is reachable the phone transcribes it.
+   */
+  private fun wayNow(): Meetings.Way = when {
+    !Transcriber.possible(Env.app) -> Meetings.Way.MAC
+    Meetings.way == Meetings.Way.PHONE || Meetings.onlyStore -> Meetings.Way.PHONE
+    else -> Meetings.Way.MAC
+  }
 
   /** Start a meeting: join the Mac's when it records one, else record on the phone. */
   /** Start a meeting: a title, the line to tell the others and, when the phone transcribes, the language it is
@@ -800,11 +807,18 @@ internal object Overlay {
         return@launch flash("Allow the microphone, then start the meeting again.")
       }
       val way = wayNow()
-      val older = if (Meetings.way == Meetings.Way.PHONE && way == Meetings.Way.MAC) "\n\nThis phone cannot transcribe a recording (that needs Android 13 or later), so your Mac's Whisper will." else ""
+      val cannot = !Transcriber.possible(Env.app)
+      val older = if ((Meetings.way == Meetings.Way.PHONE || Meetings.onlyStore) && cannot) "\n\nThis phone cannot transcribe a recording (that needs Android 13 or later), so your Mac's Whisper will." else ""
+      // The sound never goes through the team's store (n_i7y898): the phone transcribes, or, when it cannot, the meeting waits.
+      val store = if (!Meetings.onlyStore) ""
+        else if (cannot) "\n\nIts sound never goes through your team's store, so the meeting waits on this phone until it is near your Mac."
+        else "\n\nThrough your team's store, this phone transcribes it itself."
       val onPhone = way == Meetings.Way.PHONE
-      val language = if (onPhone) "\n\nTranscribed in ${Meetings.language.getDisplayName(java.util.Locale.getDefault())} on this phone. You read it before it goes to grndwrk." else ""
+      val language = if (!onPhone) ""
+        else if (Meetings.detect) "\n\nTranscribed on this phone, in the language it detects. You read it before it goes to grndwrk."
+        else "\n\nTranscribed in ${Meetings.languageWords} on this phone. You read it before it goes to grndwrk."
       alert(
-        a, "Start a meeting", "Tell the others: “${meetingLine(way)}”$older$language",
+        a, "Start a meeting", "Tell the others: “${meetingLine(way)}”$older$store$language",
         positive = Choice("Start") { title ->
           Env.scope.launch {
             val problem = Meetings.record(title, way)
@@ -826,7 +840,7 @@ internal object Overlay {
   /** Transcribe with: This phone, or My Mac's Whisper. Kept on the phone. */
   fun pickWay() {
     val a = activity ?: return
-    val sheet = Choices(a, "Transcribe with", "Only the transcript is kept: the sound is deleted once it is transcribed.")
+    val sheet = Choices(a, "Transcribe with", "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted.")
     sheet.add((if (Meetings.way == Meetings.Way.PHONE) "✓ " else "") + "This phone") {
       Meetings.way = Meetings.Way.PHONE
       if (!Transcriber.possible(Env.app)) flash("This phone cannot transcribe a recording (that needs Android 13 or later), so your Mac's Whisper will.")
@@ -839,8 +853,12 @@ internal object Overlay {
   fun pickMeetingLanguage(then: (() -> Unit)? = null) {
     val a = activity ?: return
     Transcriber.languages(a) { list ->
-      val now = Meetings.language.toLanguageTag()
+      val now = if (Meetings.detect) null else Meetings.language.toLanguageTag()
       val sheet = Choices(a, "Transcribe in", "What the meeting is transcribed in, on this phone.")
+      sheet.add((if (now == null) "✓ " else "") + "Detect by itself") {
+        Meetings.detect = true
+        then?.invoke()
+      }
       for (l in list) sheet.add((if (l.toLanguageTag() == now) "✓ " else "") + l.getDisplayName(java.util.Locale.getDefault())) {
         Meetings.language = l
         then?.invoke()
@@ -878,6 +896,8 @@ internal object Overlay {
     }
     (info["sent"] as? String)?.let { flash("The meeting went to grndwrk. It is in the Inbox on the Mac.") }
     (info["toRead"] as? String)?.let { flash("Transcribed. Read it before it goes to grndwrk: long press the grndwrk button, then Read.") }
+    (info["again"] as? String)?.let { flash("Transcribed again in $it.") }
+    (info["againFailed"] as? String)?.let { flash("Not transcribed again: $it The lines are as they were.") }
   }
 
   // Taps, logged while a meeting runs

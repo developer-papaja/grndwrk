@@ -173,10 +173,11 @@ internal object Transcriber {
   }
 
   /**
-   * The whole recording as lines, each at its piece's offset in ms. `onDevice` false sends
-   * the sound to the phone's speech service, which the person agreed to first. Throws Why.
+   * The whole recording as lines, each at its piece's offset in ms, and the language it was heard in.
+   * `locale` null detects it first among `candidates` (Detect by itself). `onDevice` false sends the
+   * sound to the phone's speech service, which the person agreed to first. Throws Why.
    */
-  suspend fun transcribe(context: Context, m4a: File, locale: Locale, onDevice: Boolean, progress: (Int, Int) -> Unit = { _, _ -> }): List<Line> {
+  suspend fun transcribe(context: Context, m4a: File, locale: Locale?, candidates: List<Locale>, onDevice: Boolean, progress: (Int, Int) -> Unit = { _, _ -> }): Pair<List<Line>, Locale> {
     // Throws Why, or Missing when the language must be downloaded first.
     if (Build.VERSION.SDK_INT < 33) throw Why("This phone cannot transcribe a recording: that needs Android 13 or later.")
     val pcm = decode(m4a, File(m4a.parentFile, "sound.pcm"))
@@ -187,20 +188,48 @@ internal object Transcriber {
       val lines = mutableListOf<Line>()
       val piece = File(m4a.parentFile, "piece.pcm")
       try {
-      parts.forEachIndexed { n, (from, to) ->
-        progress(n + 1, parts.size)
-        copy(pcm.file, piece, from.toLong() * window * 2, minOf(to.toLong() * window, pcm.samples) * 2)
-        val seconds = (to - from) / 10
-        val text = recognize(context, piece, pcm.rate, locale, onDevice, (seconds * 3 + 30) * 1000L)
-        if (text.isNotBlank()) lines += Line(from * 100L, text.trim())
-      }
+        val language = locale ?: detect(context, pcm, piece, window, candidates, onDevice)
+        parts.forEachIndexed { n, (from, to) ->
+          progress(n + 1, parts.size)
+          copy(pcm.file, piece, from.toLong() * window * 2, minOf(to.toLong() * window, pcm.samples) * 2)
+          val seconds = (to - from) / 10
+          val text = recognize(context, piece, pcm.rate, language, onDevice, (seconds * 3 + 30) * 1000L).text
+          if (text.isNotBlank()) lines += Line(from * 100L, text.trim())
+        }
+        return lines to language
       } finally {
         piece.delete()
       }
-      return lines
     } finally {
       pcm.file.delete()
     }
+  }
+
+  /**
+   * Which of `candidates` the meeting is spoken in, from its first 20 seconds. Android 14 and later ask the
+   * recognizer to detect it among them; when it does not say, or is unsure, and on Android 13, the first
+   * 20 seconds are transcribed in each of the first three and the recognizer's confidence picks (LanguagePick).
+   */
+  private suspend fun detect(context: Context, pcm: Pcm, probe: File, window: Int, candidates: List<Locale>, onDevice: Boolean): Locale {
+    val first = candidates.firstOrNull() ?: Dictation.fallback
+    if (candidates.size < 2) return first
+    copy(pcm.file, probe, 0, minOf(200L * window, pcm.samples) * 2)
+    val tags = candidates.map { it.toLanguageTag() }
+    val timeout = 90_000L
+    if (Build.VERSION.SDK_INT >= 34) {
+      val heard = try { recognize(context, probe, pcm.rate, first, onDevice, timeout, detectAmong = tags, mayDownload = false) } catch (_: Why) { null }
+      LanguagePick.detected(heard?.detected, heard?.level ?: 0, tags)?.let {
+        gwLog.info("The recognizer detected $it")
+        return Locale.forLanguageTag(it)
+      }
+    }
+    val tries = tags.take(LanguagePick.MAX_TRIES).map { tag ->
+      val heard = try { recognize(context, probe, pcm.rate, Locale.forLanguageTag(tag), onDevice, timeout, mayDownload = false) } catch (_: Why) { null }
+      LanguagePick.Try(tag, heard?.text ?: "", heard?.confidence ?: emptyList())
+    }
+    val picked = LanguagePick.byConfidence(tries)
+    gwLog.info("Picked ${picked ?: first.toLanguageTag()} by confidence: ${tries.joinToString { "${it.tag} ${it.confidence}" }}")
+    return picked?.let { Locale.forLanguageTag(it) } ?: first
   }
 
   private suspend fun copy(from: File, to: File, start: Long, end: Long) = withContext(Dispatchers.IO) {
@@ -219,22 +248,59 @@ internal object Transcriber {
     }
   }
 
-  /** One piece, through the recognizer, as one text. Segmented, so a pause does not end it before the piece does. */
-  private suspend fun recognize(context: Context, piece: File, rate: Int, locale: Locale, onDevice: Boolean, timeout: Long): String {
-    if (Build.VERSION.SDK_INT < 33) return ""
+  /** What the recognizer heard in one piece: its words, its confidence in each part (0 to 1), and the language it detected when asked. */
+  class Heard(val text: String, val confidence: List<Float>, val detected: String?, val level: Int)
+
+  /**
+   * One piece, through the recognizer, as one text. Segmented, so a pause does not end it before the piece does.
+   * `detectAmong` (Android 14 and later) also asks it which of those languages it is.
+   */
+  private suspend fun recognize(
+    context: Context, piece: File, rate: Int, locale: Locale, onDevice: Boolean, timeout: Long,
+    detectAmong: List<String>? = null, mayDownload: Boolean = true,
+  ): Heard {
+    // The recognizer service sometimes drops a new session made right after the one before ended
+    // (Android's error 11): tried again twice, a moment later.
+    var tries = 0
+    while (true) {
+      try {
+        return recognizeOnce(context, piece, rate, locale, onDevice, timeout, detectAmong, mayDownload)
+      } catch (e: Disconnected) {
+        if (++tries > 2) throw Why(words(SpeechRecognizer.ERROR_SERVER_DISCONNECTED, locale))
+        kotlinx.coroutines.delay(1000L * tries)
+      }
+    }
+  }
+
+  private class Disconnected : Exception()
+
+  private suspend fun recognizeOnce(
+    context: Context, piece: File, rate: Int, locale: Locale, onDevice: Boolean, timeout: Long,
+    detectAmong: List<String>?, mayDownload: Boolean,
+  ): Heard {
+    if (Build.VERSION.SDK_INT < 33) return Heard("", emptyList(), null, 0)
     val fd = ParcelFileDescriptor.open(piece, ParcelFileDescriptor.MODE_READ_ONLY)
     var recognizer: SpeechRecognizer? = null
     try {
       val result = withTimeoutOrNull(timeout) {
-        suspendCancellableCoroutine<Result<String>> { done ->
+        suspendCancellableCoroutine<Result<Heard>> { done ->
           val r = if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
           recognizer = r
           val heard = mutableListOf<String>()
+          val scores = mutableListOf<Float>()
+          var detected: String? = null
+          var level = 0
           var finished = false
-          fun finish(value: Result<String>) {
+          fun finish(value: Result<Heard>) {
             if (finished) return
             finished = true
             done.resume(value)
+          }
+          fun said() = Result.success(Heard(heard.joinToString(" "), scores.toList(), detected, level))
+          fun take(b: Bundle?) {
+            val text = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() } ?: return
+            heard += text
+            b.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)?.firstOrNull()?.let { scores += it }
           }
           r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -244,20 +310,28 @@ internal object Transcriber {
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onSegmentResults(segmentResults: Bundle) {
-              segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heard += it }
-            }
-            override fun onEndOfSegmentedSession() { finish(Result.success(heard.joinToString(" "))) }
+            override fun onSegmentResults(segmentResults: Bundle) { take(segmentResults) }
+            override fun onEndOfSegmentedSession() { finish(said()) }
             override fun onResults(results: Bundle?) {
-              results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heard += it }
-              finish(Result.success(heard.joinToString(" ")))
+              take(results)
+              finish(said())
+            }
+            // Android 14 and later, when asked: the most sure answer it gave is kept.
+            override fun onLanguageDetection(results: Bundle) {
+              val tag = results.getString(SpeechRecognizer.DETECTED_LANGUAGE)?.takeIf { it.isNotBlank() } ?: return
+              val sure = results.getInt(SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL, 0)
+              if (detected == null || sure >= level) {
+                detected = tag
+                level = sure
+              }
             }
             override fun onError(error: Int) {
               gwLog.info("Transcribing a piece stopped with Android's error $error")
               // Nothing said in this piece: not an error for a meeting.
-              if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return finish(Result.success(heard.joinToString(" ")))
+              if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return finish(said())
+              if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && heard.isEmpty()) return finish(Result.failure(Disconnected()))
               // On the phone, the language is not downloaded yet: ask the phone to fetch it, to try again later.
-              if (onDevice && (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED) && download(context, locale)) {
+              if (mayDownload && onDevice && (error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE || error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED) && download(context, locale)) {
                 val name = locale.getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
                 return finish(Result.failure(Missing("Speech in $name is not on this phone yet. It is downloading now, for transcribing on the phone: try again in a few minutes.")))
               }
@@ -273,6 +347,11 @@ internal object Transcriber {
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, rate)
             putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+            putExtra(RecognizerIntent.EXTRA_CONFIDENCE_SCORES, true)
+            if (detectAmong != null && Build.VERSION.SDK_INT >= 34) {
+              putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+              putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, ArrayList(detectAmong))
+            }
           }
           try {
             r.startListening(intent)
@@ -355,4 +434,59 @@ internal object Transcriber {
       answer(emptyList())
     }
   }
+}
+
+/**
+ * Picking the language a meeting is spoken in, for Detect by itself. Pure, so it is unit-tested
+ * (PhoneWorkTest); iOS picks by the same rules.
+ */
+internal object LanguagePick {
+  /** Kept as the meeting's language (and the choice) while it is to be detected. */
+  const val DETECT = "detect"
+
+  /** Without the recognizer's own detection, at most this many languages are tried on the first 20 seconds. */
+  const val MAX_TRIES = 3
+
+  /** The languages it may be: the last one used first, then the phone's own, one per language (sv-SE and sv-FI are one), at most `max`. */
+  fun candidates(own: List<String>, last: String?, max: Int = Int.MAX_VALUE): List<String> {
+    val seen = mutableSetOf<String>()
+    return (listOfNotNull(last?.takeIf { it.isNotBlank() && it != DETECT }) + own)
+      .filter { it.isNotBlank() && it != DETECT && seen.add(primary(it)) }
+      .take(max)
+  }
+
+  /**
+   * The recognizer's own answer (Android 14 and later): its language, as the candidate of the same language
+   * when there is one (the region the phone uses), or null when it said nothing or is not confident
+   * (Android's LANGUAGE_DETECTION_CONFIDENCE_LEVEL: 0 unknown, 1 not confident, 2 confident, 3 highly).
+   */
+  fun detected(tag: String?, level: Int, candidates: List<String>): String? {
+    val t = tag?.trim()?.replace('_', '-')?.takeIf { it.isNotEmpty() } ?: return null
+    if (level < 2) return null
+    return candidates.firstOrNull { it.equals(t, ignoreCase = true) } ?: candidates.firstOrNull { primary(it) == primary(t) } ?: t
+  }
+
+  /** What one language heard in the first 20 seconds: its words and the recognizer's confidence per part (0 to 1, negative when unknown). */
+  data class Try(val tag: String, val text: String, val confidence: List<Float>)
+
+  /**
+   * The language the recognizer was most confident in, by the mean of its scores; without scores, the one
+   * that heard the most words. Ties go to the earlier one (the last used, then the phone's own order).
+   * Null when nothing was heard in any.
+   */
+  fun byConfidence(tries: List<Try>): String? {
+    val heard = tries.filter { it.text.isNotBlank() }
+    if (heard.isEmpty()) return null
+    fun mean(t: Try): Float? = t.confidence.filter { it in 0f..1f }.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+    fun words(t: Try) = t.text.trim().split(Regex("\\s+")).size
+    val scored = heard.all { mean(it) != null }
+    var best = heard.first()
+    for (t in heard.drop(1)) {
+      val better = if (scored) mean(t)!! > mean(best)!! || (mean(t)!! == mean(best)!! && words(t) > words(best)) else words(t) > words(best)
+      if (better) best = t
+    }
+    return best.tag
+  }
+
+  private fun primary(tag: String) = tag.lowercase().replace('_', '-').substringBefore('-')
 }

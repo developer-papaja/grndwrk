@@ -18,7 +18,8 @@ import { listShots, readShot } from '../store/shots.js'
 import { changeOwnEntry, EntryRefused, removeOwnEntry } from '../store/threads.js'
 import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../store/local.js'
 import { listProof, openProof } from '../store/proof.js'
-import { applyMeeting, listMeetings, readTranscript } from '../store/meetings.js'
+import { applyMeeting, deleteMeeting, listMeetings, readTranscript, undoMeetingItem } from '../store/meetings.js'
+import { isMeetingId, proposeMeeting, ProposeRefused, proposeState, stopProposal } from './propose.js'
 import { addAudio, addLog, currentMeeting, meetingInfo, setTranscriberModel, startMeeting, stopMeeting, transcribe, transcriber } from './meeting.js'
 import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
@@ -469,7 +470,43 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       return send(res, 200, info)
     }
     // What was said in a meeting, waiting to be picked (n_izim2g): on this machine only, written by the agent's /meeting.
-    if (url.pathname === '/api/meetings' && method === 'GET') return send(res, 200, await listMeetings(ctx.gwDir))
+    if (url.pathname === '/api/meetings' && method === 'GET') {
+      const all = await listMeetings(ctx.gwDir)
+      return send(res, 200, await Promise.all(all.map(async (m) => ({ ...m, ...(await proposeSummary(ctx.gwDir, m.id)) }))))
+    }
+    // Make proposals (n_izim2g): the person's own agent runs /meeting on a transcribed meeting, only when pressed here.
+    const proposeMatch = url.pathname.match(/^\/api\/meetings\/([^/]{1,64})\/(propose|propose\/stop|undo|delete)$/)
+    if (proposeMatch && method === 'POST') {
+      // It starts a program on this Mac: only from the map's own page, never another site, even one that got past the Host check.
+      if (req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Only from the map' })
+      const site = req.headers['sec-fetch-site']
+      if (site !== undefined && site !== 'same-origin') return send(res, 403, { error: 'Only from the map' })
+      const [, id, what] = proposeMatch
+      if (!isMeetingId(id)) throw new NotFound(id)
+      const changed = () => broadcast({ type: 'file:change', path: `meetings/${id}/` })
+      const b = (await readBody(req)) as { again?: unknown; item?: unknown }
+      if (what === 'propose/stop') return send(res, 200, { stopped: await stopProposal(ctx.gwDir, id) })
+      if (what === 'delete') {
+        await stopProposal(ctx.gwDir, id)
+        if (!(await deleteMeeting(ctx.gwDir, id))) throw new NotFound(id)
+        changed()
+        return send(res, 200, { deleted: id })
+      }
+      if (what === 'undo') {
+        if (typeof b.item !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(b.item)) throw new BadInput('Send { item }')
+        const meeting = await undoMeetingItem(ctx.gwDir, id, b.item)
+        await ctx.nodes.sync()
+        changed()
+        return send(res, 200, meeting)
+      }
+      try {
+        const state = await proposeMeeting(ctx.gwDir, id, { again: b.again === true, onChange: changed })
+        return send(res, 202, { id, proposing: state.state === 'proposing', ...(state.problem ? { proposeProblem: state.problem, proposeWhy: state.why } : {}) })
+      } catch (err) {
+        if (err instanceof ProposeRefused) return send(res, 409, { error: err.message })
+        throw err
+      }
+    }
     const transcriptMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/transcript$/)
     if (transcriptMatch && method === 'GET') return send(res, 200, await readTranscript(ctx.gwDir, transcriptMatch[1]))
     const meetingMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/apply$/)
@@ -915,4 +952,11 @@ function segmentsInput(o: Record<string, unknown>): Record<string, PersonaInSegm
 /** Devices on the tailnet for the map: asking, allowed, and whether --tailscale runs. */
 async function devicesOf(tailnet: Tailnet | undefined) {
   return { on: !!tailnet, asking: tailnet?.list() ?? [], allowed: (await tailnet?.allowedList()) ?? [] }
+}
+
+/** What Make proposals is doing for a meeting, for the Inbox: running, or why it failed. */
+async function proposeSummary(gwDir: string, id: string): Promise<{ proposing?: true; proposingSince?: number; proposeProblem?: string; proposeWhy?: string }> {
+  const s = await proposeState(gwDir, id)
+  if (!s) return {}
+  return s.state === 'proposing' ? { proposing: true, proposingSince: s.since } : { proposeProblem: s.problem ?? 'Your agent stopped before it finished.', proposeWhy: s.why ?? 'failed' }
 }

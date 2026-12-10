@@ -5,6 +5,8 @@ title: Transcribe a phone meeting again in another language, or find the languag
 altitude: 3
 links: []
 status: open
+built: 2026-12-10
+summary: "Built: Transcribe again and Detect the language on both phones; yours to test."
 created: 2026-12-10
 meeting: "2026-12-10-a-meeting-dv"
 by: Måns Brengesjö

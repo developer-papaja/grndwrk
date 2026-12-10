@@ -97,7 +97,7 @@ export async function commentRequest(path: string, body: unknown, ctx: CommentsC
   if (path === '/api/feedback/meeting/log') return { status: 200, body: { logged: await phoneLog(ctx.gwDir, body) } }
   if (path === '/api/feedback/meeting') {
     try {
-      const m = await phoneMeeting(ctx.gwDir, body)
+      const m = await phoneMeeting(ctx.gwDir, body, { via: ctx.via, from: ctx.from })
       broadcast({ type: 'file:change', path: `meetings/${m.id}/` })
       return { status: 201, body: { id: m.id, state: m.state } }
     } catch (err) {
@@ -106,7 +106,7 @@ export async function commentRequest(path: string, body: unknown, ctx: CommentsC
   }
   if (path === '/api/feedback/meeting/audio') {
     try {
-      const out = await phoneAudio(ctx.gwDir, body, () => broadcast({ type: 'file:change', path: 'meetings/' }))
+      const out = await phoneAudio(ctx.gwDir, body, () => broadcast({ type: 'file:change', path: 'meetings/' }), { via: ctx.via, from: ctx.from })
       broadcast({ type: 'file:change', path: 'meetings/' })
       return { status: 200, body: out }
     } catch (err) {

@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import AVFoundation
+import NaturalLanguage
 import Speech
 import UIKit
 
@@ -26,11 +27,70 @@ enum MeetingCore {
     var length: Int64
   }
 
-  /// One word heard, with where it sits in the sound, in seconds.
+  /// One word heard, with where it sits in the sound, in seconds, and how sure the recognizer was (0 to 1).
   struct Word: Equatable {
     var text: String
     var start: Double
     var end: Double
+    var confidence: Float = 0
+  }
+
+  // MARK: Detecting the language
+
+  /// What Start a meeting keeps as the language when the person picked Detect by itself.
+  static let detect = "detect"
+
+  /// The languages to try when the phone detects the language: the last one a meeting was transcribed in, then the
+  /// phone's preferred ones, one per language (en-US and en-GB are one try), at most 3.
+  static func candidates(preferred: [String], last: String?) -> [String] {
+    var seen = Set<String>()
+    var out: [String] = []
+    for id in [last].compactMap({ $0 }) + preferred where id != detect && !id.isEmpty {
+      guard seen.insert(code(id)).inserted else { continue }
+      out.append(id)
+      if out.count == 3 { break }
+    }
+    return out
+  }
+
+  /// "sv" of "sv-SE" or "sv_SE".
+  static func code(_ id: String) -> String {
+    String(id.split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? Substring(id)).lowercased()
+  }
+
+  /// The first seconds of the meeting, heard in one candidate language.
+  struct Trial: Equatable {
+    var language: String
+    var words: [Word]
+
+    /// The mean of the recognizer's confidence over the words it heard; 0 when it heard none.
+    var confidence: Float {
+      words.isEmpty ? 0 : words.map(\.confidence).reduce(0, +) / Float(words.count)
+    }
+
+    var text: String { words.map(\.text).joined(separator: " ") }
+  }
+
+  /// How much a trial gains when the text it heard reads as its own language: enough to settle two that the
+  /// recognizer was about as sure of, never enough to outweigh one it was clearly surer of.
+  static let agreement: Float = 0.05
+
+  /// The language the meeting is in: the trial the recognizer was surest of (its mean confidence), with the
+  /// text checked by `heardAs` (NLLanguageRecognizer on the phone): a trial whose words read as its own language
+  /// gains `agreement`. Equal scores go to the earlier candidate. Nil when no trial heard a word.
+  static func pick(_ trials: [Trial], heardAs: (String) -> String? = dominantLanguage) -> String? {
+    var best: (language: String, score: Float)?
+    for trial in trials where !trial.words.isEmpty {
+      let agrees = heardAs(trial.text).map { code($0) == code(trial.language) } ?? false
+      let score = trial.confidence + (agrees ? agreement : 0)
+      if best == nil || score > best!.score { best = (trial.language, score) }
+    }
+    return best?.language
+  }
+
+  /// The language a text reads as ("sv", "en"), by Apple's NaturalLanguage, on the phone.
+  static func dominantLanguage(_ text: String) -> String? {
+    NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue
   }
 
   /// Random, made at Start, so a meeting sent twice is kept once: 24 to 40 characters of [A-Za-z0-9-].
@@ -148,7 +208,10 @@ enum Meetings {
     var started: Int64
     /// phone or mac: who transcribes it.
     var transcriber: String
+    /// The language it is transcribed in, or `detect` until the phone has detected it.
     var language: String
+    /// The phone picked the language itself (Detect by itself, or Detect the language on Transcribe again).
+    var detected: Bool?
     /// recording, transcribing, asks (whether to transcribe online), review (transcribed on the phone, waiting for the
     /// person to read it and press Send), waiting (to be sent), sent or failed.
     var state: String
@@ -172,6 +235,8 @@ enum Meetings {
   private static let transcriberKey = "GrndwrkFeedback.meetingTranscriber"
   private static let languageKey = "GrndwrkFeedback.meetingLanguage"
   private static let onlineKey = "GrndwrkFeedback.meetingOnline"
+  /// The last language a meeting was transcribed in: tried first when the phone detects the language.
+  private static let lastLanguageKey = "GrndwrkFeedback.meetingLastLanguage"
 
   /// phone (the default) or mac.
   static var transcriber: String {
@@ -188,29 +253,61 @@ enum Meetings {
     return mine + rest
   }
 
-  /// The phone's language, unless the person picked another.
+  /// The phone's language, unless the person picked another. While Detect by itself is the choice, the phone's language.
   static var language: Locale {
     get {
-      if let saved = UserDefaults.standard.string(forKey: languageKey) { return Locale(identifier: saved) }
+      if let saved = UserDefaults.standard.string(forKey: languageKey), saved != MeetingCore.detect { return Locale(identifier: saved) }
       return Dictation.languages.first ?? Locale.current
     }
     set { UserDefaults.standard.set(newValue.identifier, forKey: languageKey) }
+  }
+
+  /// Detect by itself: the phone hears the first seconds in a few languages and picks one. Kept as the last choice, like a language.
+  static var detects: Bool {
+    get { UserDefaults.standard.string(forKey: languageKey) == MeetingCore.detect }
+    set {
+      if newValue { UserDefaults.standard.set(MeetingCore.detect, forKey: languageKey) }
+      else if detects { UserDefaults.standard.removeObject(forKey: languageKey) }
+    }
+  }
+
+  /// The language choice in words: Detect by itself, or the language.
+  static var languageChoice: String { detects ? "Detect by itself" : name(language) }
+
+  /// The languages tried when the phone detects the language.
+  static var candidates: [String] {
+    MeetingCore.candidates(preferred: Dictation.languages.map(\.identifier), last: UserDefaults.standard.string(forKey: lastLanguageKey))
   }
 
   static func name(_ locale: Locale) -> String {
     Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier
   }
 
+  /// The language's name only, without its region: "Swedish" for sv-SE.
+  static func languageName(_ id: String) -> String {
+    Locale.current.localizedString(forLanguageCode: MeetingCore.code(id)) ?? id
+  }
+
+  /// Who transcribes a meeting started now. The sound for the Mac's Whisper never goes through a store: when only
+  /// the team's store is reachable, this phone transcribes it itself.
+  /// (Without the speech key it cannot, and the meeting waits for the Mac.)
+  static var transcribesNow: String {
+    transcriber == "mac" && storeOnly && Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") != nil ? "phone" : transcriber
+  }
+
+  /// No grndwrk on this Wi-Fi to take the sound, and comments go to the team's store.
+  static var storeOnly: Bool { Connection.viaStore }
+
   /// The Info.plist keys recording needs, and transcribing on the phone. Without them iOS would stop the app.
   static var missingKeys: [String] {
     var keys = ["NSMicrophoneUsageDescription"]
-    if transcriber == "phone" { keys.append("NSSpeechRecognitionUsageDescription") }
+    if transcribesNow == "phone" { keys.append("NSSpeechRecognitionUsageDescription") }
     return keys.filter { Bundle.main.object(forInfoDictionaryKey: $0) == nil }
   }
 
   /// The line to tell the others.
   static var tellOthers: String {
-    transcriber == "phone" ? "This is recorded and transcribed on my phone." : "This is recorded and transcribed on my Mac."
+    transcribesNow == "phone" ? "This is recorded and transcribed on my phone." : "This is recorded and transcribed on my Mac."
   }
 
   // MARK: What runs now
@@ -353,7 +450,7 @@ enum Meetings {
     }
     let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let m = Meeting(key: key, title: String((name.isEmpty ? "A meeting on the phone" : name).prefix(80)), started: Int64(Date().timeIntervalSince1970 * 1000),
-      transcriber: transcriber, language: language.identifier, state: "recording")
+      transcriber: transcribesNow, language: detects ? MeetingCore.detect : language.identifier, state: "recording")
     recording = m
     lastScreen = nil
     save(m)
@@ -554,48 +651,153 @@ enum Meetings {
     save(m)
   }
 
-  private static func transcribe(_ m: Meeting) async {
-    var m = m
-    guard let audio = audioFile(m.key) else { return fail(m, "The recording is gone from the phone.") }
+  /// What hearing the sound came to.
+  enum Heard {
+    case lines([MeetingCore.Line], language: String, detected: Bool)
+    /// This language is not on the phone: transcribing it would send the sound to Apple. Not asked yet.
+    case asks(language: String, detected: Bool)
+    case failed(String)
+  }
+
+  /// Turn the sound into lines with Apple's speech, in `wanted` (a language, or `detect`), on the phone first.
+  static func hear(_ audio: URL, language wanted: String, pauses: [MeetingCore.Pause]) async -> Heard {
     let status = await withCheckedContinuation { (done: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
       SFSpeechRecognizer.requestAuthorization { done.resume(returning: $0) }
     }
-    guard status == .authorized else { return fail(m, "Speech recognition is off for this app. Turn it on in Settings > Privacy & Security > Speech Recognition, or send it to your Mac's Whisper.") }
-    let locale = Locale(identifier: m.language)
-    guard let recognizer = SFSpeechRecognizer(locale: locale) else { return fail(m, "Speech in \(name(locale)) is not on this phone. Pick another language, or send it to your Mac's Whisper.") }
-    let onDevice = recognizer.supportsOnDeviceRecognition
-    // Not on the phone for this language: the sound would go to Apple. Asked once.
-    if !onDevice, !UserDefaults.standard.bool(forKey: onlineKey) {
-      m.state = "asks"
-      save(m)
-      NotificationCenter.default.post(name: asks, object: nil, userInfo: ["key": m.key])
-      return
-    }
-    guard onDevice || recognizer.isAvailable else { return fail(m, "Not transcribed yet: this phone cannot do it by itself right now. Tap to try again, or send it to your Mac's Whisper.") }
+    guard status == .authorized else { return .failed("Speech recognition is off for this app. Turn it on in Settings > Privacy & Security > Speech Recognition, or send it to your Mac's Whisper.") }
     let asset = AVURLAsset(url: audio)
     let seconds = CMTimeGetSeconds(asset.duration)
-    guard seconds.isFinite, seconds > 0 else { return fail(m, "The recording could not be read.") }
+    guard seconds.isFinite, seconds > 0 else { return .failed("The recording could not be read.") }
+    var language = wanted
+    var detected = false
+    if wanted == MeetingCore.detect {
+      // A language the phone cannot hear by itself: detecting among them sends the start to Apple. Asked once, first.
+      if !UserDefaults.standard.bool(forKey: onlineKey), candidates.contains(where: { SFSpeechRecognizer(locale: Locale(identifier: $0))?.supportsOnDeviceRecognition == false }) {
+        return .asks(language: MeetingCore.detect, detected: false)
+      }
+      language = await detect(asset, seconds: seconds) ?? candidates.first ?? Locale.current.identifier
+      detected = true
+      gwLog.info("Meeting: detected \(language, privacy: .public)")
+    }
+    let locale = Locale(identifier: language)
+    guard let recognizer = SFSpeechRecognizer(locale: locale) else { return .failed("Speech in \(name(locale)) is not on this phone. Pick another language, or send it to your Mac's Whisper.") }
+    let online = UserDefaults.standard.bool(forKey: onlineKey)
+    var onDevice = recognizer.supportsOnDeviceRecognition
+    // Not on the phone for this language: the sound would go to Apple. Asked once.
+    if !onDevice, !online { return .asks(language: language, detected: detected) }
+    guard onDevice || recognizer.isAvailable else { return .failed("Not transcribed yet: this phone cannot do it by itself right now. Tap to try again, or send it to your Mac's Whisper.") }
     // Apple's speech takes about a minute at a time: pieces of 50 seconds, each with its place in the sound.
     var words: [MeetingCore.Word] = []
     var start = 0.0
+    var first = true
     while start < seconds {
       let length = min(50, seconds - start)
       if let piece = await cut(asset, from: start, length: length) {
-        words += await recognize(piece, with: recognizer, onDevice: onDevice).map { MeetingCore.Word(text: $0.text, start: $0.start + start, end: $0.end + start) }
+        var heard = await recognize(piece, with: recognizer, onDevice: onDevice)
+        // On the phone first. Said to be there, but it would not start (the language's model is missing): online,
+        // when the person allowed it, else asked as for a language the phone does not have.
+        if heard == nil, first, onDevice {
+          if !online { try? FileManager.default.removeItem(at: piece); return .asks(language: language, detected: detected) }
+          onDevice = false
+          heard = await recognize(piece, with: recognizer, onDevice: false)
+        }
+        words += (heard ?? []).map { MeetingCore.Word(text: $0.text, start: $0.start + start, end: $0.end + start, confidence: $0.confidence) }
         try? FileManager.default.removeItem(at: piece)
+        first = false
       }
       start += 50
     }
-    let lines = MeetingCore.lines(words, pauses: m.pauses)
-    guard !lines.isEmpty else { return fail(m, "Nothing was heard in the recording. Send it to your Mac's Whisper, or delete it.") }
-    m.lines = lines
-    // Nothing goes before the person read it and pressed Send (n_i7y898).
-    m.state = "review"
-    save(m)
-    // Only the transcript is kept.
-    try? FileManager.default.removeItem(at: sound(m.key))
-    say("Transcribed. Read it before it goes to grndwrk: long press the grndwrk button, then Read.")
+    let lines = MeetingCore.lines(words, pauses: pauses)
+    guard !lines.isEmpty else { return .failed("Nothing was heard in the recording. Send it to your Mac's Whisper, or delete it.") }
+    UserDefaults.standard.set(language, forKey: lastLanguageKey)
+    return .lines(lines, language: language, detected: detected)
   }
+
+  /// Apple's speech needs a language before it starts: hear the first 20 seconds in each candidate (on the phone
+  /// where it can; online only when the person allowed it) and pick the one it was surest of (`MeetingCore.pick`).
+  private static func detect(_ asset: AVURLAsset, seconds: Double) async -> String? {
+    let online = UserDefaults.standard.bool(forKey: onlineKey)
+    guard let sample = await cut(asset, from: 0, length: min(20, seconds)) else { return nil }
+    defer { try? FileManager.default.removeItem(at: sample) }
+    var trials: [MeetingCore.Trial] = []
+    for id in candidates {
+      guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: id)) else { continue }
+      let onDevice = recognizer.supportsOnDeviceRecognition
+      guard onDevice || (online && recognizer.isAvailable) else { continue }
+      var heard = await recognize(sample, with: recognizer, onDevice: onDevice)
+      // Said to be on the phone, but it would not start there (its model is missing): online, when allowed.
+      if heard == nil, onDevice, online, recognizer.isAvailable { heard = await recognize(sample, with: recognizer, onDevice: false) }
+      let trial = MeetingCore.Trial(language: id, words: heard ?? [])
+      gwLog.info("Meeting: \(id, privacy: .public) heard \(trial.words.count) words, confidence \(trial.confidence)")
+      trials.append(trial)
+    }
+    return MeetingCore.pick(trials)
+  }
+
+  private static func transcribe(_ m: Meeting) async {
+    var m = m
+    guard let audio = audioFile(m.key) else { return fail(m, "The recording is gone from the phone.") }
+    switch await hear(audio, language: m.language, pauses: m.pauses) {
+    case .failed(let why): return fail(m, why)
+    case .asks(let language, let detected):
+      // The language found is kept, so the question names it and the answer does not detect it again.
+      // Still `detect` when detecting itself needs the answer.
+      m.language = language
+      if detected { m.detected = true }
+      m.state = "asks"
+      save(m)
+      NotificationCenter.default.post(name: asks, object: nil, userInfo: ["key": m.key])
+    case .lines(let lines, let language, let detected):
+      m.lines = lines
+      m.language = language
+      if detected { m.detected = true }
+      // Nothing goes before the person read it and pressed Send (n_i7y898). The sound is kept until then,
+      // so it can be transcribed again.
+      m.state = "review"
+      save(m)
+      say("Transcribed. Read it before it goes to grndwrk: long press the grndwrk button, then Read.")
+    }
+  }
+
+  // MARK: Transcribe again
+
+  /// What the meetings being transcribed again say now, by key: "Transcribing again, detecting the language…", "Transcribing again in Swedish (Sweden)…".
+  private(set) static var again: [String: String] = [:]
+
+  /// Whether the sound of this meeting is still on the phone, to transcribe it again.
+  static func canTranscribeAgain(_ key: String) -> Bool { audioFile(key) != nil }
+
+  enum Again: Equatable { case done, asks(String), failed(String) }
+
+  /// Transcribe a meeting waiting to be read again from its kept sound, in `language` (or `detect`). The lines are
+  /// replaced, the person's fixes with them. Asks, without starting, when the language is not on the phone and
+  /// transcribing online was not allowed yet.
+  static func transcribeAgain(_ key: String, language: String) async -> Again {
+    guard again[key] == nil, let m = list.first(where: { $0.key == key }), m.state == "review" else { return .failed("It is not waiting to be read any more.") }
+    guard let audio = audioFile(key) else { return .failed("The recording is gone from the phone.") }
+    again[key] = language == MeetingCore.detect ? "Transcribing again, detecting the language\u{2026}" : "Transcribing again in \(name(Locale(identifier: language)))\u{2026}"
+    NotificationCenter.default.post(name: changed, object: nil)
+    defer {
+      again[key] = nil
+      NotificationCenter.default.post(name: changed, object: nil)
+    }
+    let heard = await hear(audio, language: language, pauses: m.pauses)
+    switch heard {
+    case .failed(let why): return .failed(why)
+    case .asks(let language, _): return .asks(language)
+    case .lines(let lines, let language, let detected):
+      // Read again: sent or deleted meanwhile, nothing to replace.
+      guard var now = list.first(where: { $0.key == key }), now.state == "review" else { return .failed("It is not waiting to be read any more.") }
+      now.lines = lines
+      now.language = language
+      now.detected = detected
+      save(now)
+      return .done
+    }
+  }
+
+  /// The person allowed transcribing online, from Transcribe again.
+  static func allowOnline() { UserDefaults.standard.set(true, forKey: onlineKey) }
 
   /// The first meeting transcribed on the phone that waits for the person to read it.
   static var toRead: Meeting? { list.last { $0.state == "review" } }
@@ -609,9 +811,11 @@ enum Meetings {
 
   /// The person read it: it goes to grndwrk now, or once grndwrk is reachable.
   static func send(_ key: String) {
-    guard var m = list.first(where: { $0.key == key }), m.state == "review" else { return }
+    guard var m = list.first(where: { $0.key == key }), m.state == "review", again[key] == nil else { return }
     m.state = "waiting"
     save(m)
+    // Read and sent: the sound was kept only to transcribe it again.
+    try? FileManager.default.removeItem(at: sound(key))
     Task { await work() }
   }
 
@@ -625,34 +829,38 @@ enum Meetings {
     await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
       box.session.exportAsynchronously { done.resume() }
     }
+    if box.session.status != .completed { gwLog.error("Meeting: could not cut the sound: \(box.session.error?.localizedDescription ?? "", privacy: .public)") }
     return box.session.status == .completed ? out : nil
   }
 
-  private static func recognize(_ url: URL, with recognizer: SFSpeechRecognizer, onDevice: Bool) async -> [MeetingCore.Word] {
+  /// The words heard in one piece; nil when the recognizer ended on an error ("No speech detected" is one too).
+  private static func recognize(_ url: URL, with recognizer: SFSpeechRecognizer, onDevice: Bool) async -> [MeetingCore.Word]? {
     let request = SFSpeechURLRecognitionRequest(url: url)
     request.shouldReportPartialResults = false
     request.requiresOnDeviceRecognition = onDevice
     if #available(iOS 16, *) { request.addsPunctuation = true }
-    return await withCheckedContinuation { (done: CheckedContinuation<[MeetingCore.Word], Never>) in
+    return await withCheckedContinuation { (done: CheckedContinuation<[MeetingCore.Word]?, Never>) in
       let once = Once()
       recognizer.recognitionTask(with: request, resultHandler: Self.words(once, done))
     }
   }
 
   // Results arrive on another thread. Built outside the main actor, so they never claim to run on it.
-  nonisolated private static func words(_ once: Once, _ done: CheckedContinuation<[MeetingCore.Word], Never>) -> (SFSpeechRecognitionResult?, Error?) -> Void {
+  nonisolated private static func words(_ once: Once, _ done: CheckedContinuation<[MeetingCore.Word]?, Never>) -> (SFSpeechRecognitionResult?, Error?) -> Void {
     { result, error in
       if let result, result.isFinal {
-        let words = result.bestTranscription.segments.map { MeetingCore.Word(text: $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration) }
+        let words = result.bestTranscription.segments.map { MeetingCore.Word(text: $0.substring, start: $0.timestamp, end: $0.timestamp + $0.duration, confidence: $0.confidence) }
         if once.take() { done.resume(returning: words) }
-      } else if error != nil {
-        // "No speech detected" is an error too: nothing from this piece.
-        if once.take() { done.resume(returning: []) }
+      } else if let error {
+        gwLog.error("Meeting: recognition ended: \(error.localizedDescription, privacy: .public)")
+        // "No speech detected" (1110) heard the piece and found nothing in it; anything else did not hear it.
+        if once.take() { done.resume(returning: (error as NSError).code == 1110 ? [] : nil) }
       }
     }
   }
 
-  /// Near grndwrk, or through the team's relay when joined (never a store, which does not take meetings).
+  /// Near grndwrk, or through the team's store or relay when joined (the store first, as for comments): the same body,
+  /// in an envelope there.
   private static func sendTranscript(_ m: Meeting) async {
     guard var m = Optional(m), let lines = m.lines else { return }
     let body = MeetingCore.transcriptBody(key: m.key, title: m.title, started: m.started, lines: lines, events: m.events)
@@ -660,6 +868,12 @@ enum Meetings {
     if Outbox.isNear, let (status, answer) = await Outbox.near("api/feedback/meeting", body, timeout: 30) {
       if status == 200 || status == 201 { sent = true }
       else if status == 400 { return fail(m, "grndwrk did not take it: \(answer?["error"] as? String ?? "status 400").") }
+    } else if Store.joined != nil, Store.joined?.refused == nil, let data = try? JSONSerialization.data(withJSONObject: body) {
+      switch await Store.send(path: "api/feedback/meeting", body: data) {
+      case .left: sent = true
+      case .refused: return fail(m, "Your team's store did not take it. Tap to try again.")
+      default: break
+      }
     } else if Relay.joined != nil, Relay.joined?.refused == nil, let data = try? JSONSerialization.data(withJSONObject: body) {
       sent = await Relay.send(path: "api/feedback/meeting", body: data) == .left
     }

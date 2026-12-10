@@ -136,34 +136,41 @@ internal object Store {
 
   /**
    * One request, as it would go to grndwrk on the Wi-Fi: a comment as a file of its own in the inbox,
-   * a test result or a delete as an envelope `{ path, body, at }`. Show on my Mac does not go through a store.
+   * a test result, a delete or a meeting's transcript as an envelope `{ path, body, at }`. Show on my Mac
+   * and a meeting's sound (`meeting/audio`) do not go through a store.
    */
   suspend fun send(path: String, body: ByteArray): Relay.Sent {
     val j = joined ?: return Relay.Sent.REFUSED
     val obj = try { JSONObject(String(body)) } catch (_: Exception) { return Relay.Sent.REFUSED }
+    val (file, bytes) = inboxFile(path, obj) ?: return Relay.Sent.REFUSED
+    val (status, _) = call(j.url, j.token, "PUT", "files/inbox/${j.commenter}/$file.json", bytes, create = true)
+    // 412: there already, from a try that got no answer.
+    return answer(status, listOf(200, 201, 412))
+  }
+
+  /** The inbox file a request becomes: its name (without .json) and its bytes. Null for what does not go through a store. */
+  fun inboxFile(path: String, obj: JSONObject, at: Long = System.currentTimeMillis(), id: String = UUID.randomUUID().toString().uppercase()): Pair<String, ByteArray>? {
     val file: String
     val bytes: ByteArray
     when (path) {
       "api/feedback" -> {
         // Written on the Mac is for grndwrk on the Wi-Fi: here nobody's map is asked to open.
-        if (obj.has("on_mac")) return Relay.Sent.REFUSED
+        if (obj.has("on_mac")) return null
         // Named after its key, so a try that got no answer and is sent again is the same file.
-        val key = obj.str("key") ?: UUID.randomUUID().toString().uppercase()
+        val key = obj.str("key") ?: id
         obj.put("key", key)
         file = "c_$key"
         bytes = obj.toString().toByteArray()
       }
-      "api/feedback/tested", "api/feedback/remove" -> {
+      // A meeting the phone transcribed itself goes with the body it has near the Mac; its sound never goes through a store.
+      "api/feedback/tested", "api/feedback/remove", "api/feedback/meeting" -> {
         obj.remove("on_mac")
-        file = "r_${UUID.randomUUID().toString().uppercase()}"
-        bytes = JSONObject().put("path", "/$path").put("body", obj).put("at", System.currentTimeMillis()).toString().toByteArray()
+        file = "r_$id"
+        bytes = JSONObject().put("path", "/$path").put("body", obj).put("at", at).toString().toByteArray()
       }
-      else -> return Relay.Sent.REFUSED
+      else -> return null
     }
-    if (!isCommenter(file)) return Relay.Sent.REFUSED
-    val (status, _) = call(j.url, j.token, "PUT", "files/inbox/${j.commenter}/$file.json", bytes, create = true)
-    // 412: there already, from a try that got no answer.
-    return answer(status, listOf(200, 201, 412))
+    return if (isCommenter(file)) file to bytes else null
   }
 
   /** What became of the comments sent to the store: grndwrk's status of each, by key. Null when there is no answer. */

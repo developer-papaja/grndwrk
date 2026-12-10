@@ -9,6 +9,8 @@ created: 2026-12-10
 screen: p_9l0rlp
 meeting: "2026-12-10-a-meeting-dv"
 by: Måns Brengesjö
+built: 2026-12-10
+summary: "Built: a name can be taken away from At the keyboard."
 ---
 When going through questions together, a name added to At the keyboard stays, and there is no way to remove it. Adds to n_j9etd3.
 

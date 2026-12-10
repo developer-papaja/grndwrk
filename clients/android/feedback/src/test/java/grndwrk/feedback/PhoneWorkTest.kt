@@ -198,4 +198,63 @@ class PhoneWorkTest {
     val about = Outbox.aboutLines(TeamScreens.find(list, "Appointments", null)!!, "Appointments")
     assertEquals("This screen: Appointments\nThe day's visits.\n\nFor Clinic coordinator\nRuns the day.\n• Move visits", about)
   }
+
+  // Detect by itself: which languages are tried, and how one is picked (the same rules as iOS's).
+  @Test fun detectTriesTheLastUsedFirstThenThePhonesOwn() {
+    assertEquals(listOf("de-DE", "sv-SE", "en-US"), LanguagePick.candidates(listOf("sv-SE", "en-US", "de-DE"), "de-DE"))
+    // One per language: en-GB after en-US adds nothing; a detect choice is never a language.
+    assertEquals(listOf("sv-SE", "en-US"), LanguagePick.candidates(listOf("sv-SE", "en-US", "en-GB"), "detect"))
+    assertEquals(listOf("en-GB", "sv-SE"), LanguagePick.candidates(listOf("sv-SE", "en-US"), "en-GB"))
+    // At most three are tried on the first 20 seconds.
+    assertEquals(listOf("fr-FR", "sv-SE", "en-US"), LanguagePick.candidates(listOf("sv-SE", "en-US", "de-DE"), "fr-FR", LanguagePick.MAX_TRIES))
+    assertEquals(emptyList<String>(), LanguagePick.candidates(emptyList(), null))
+  }
+
+  @Test fun theRecognizersDetectionCountsOnlyWhenItIsSure() {
+    val tags = listOf("sv-SE", "en-US")
+    // Confident (2) or highly (3): the candidate of that language, in the region the phone uses.
+    assertEquals("sv-SE", LanguagePick.detected("sv", 2, tags))
+    assertEquals("en-US", LanguagePick.detected("en_US", 3, tags))
+    // Another language it was allowed: taken as it said it.
+    assertEquals("de-DE", LanguagePick.detected("de-DE", 3, tags))
+    // Unsure or silent: tried by confidence instead.
+    assertNull(LanguagePick.detected("sv-SE", 1, tags))
+    assertNull(LanguagePick.detected("sv-SE", 0, tags))
+    assertNull(LanguagePick.detected(null, 3, tags))
+    assertNull(LanguagePick.detected("  ", 3, tags))
+  }
+
+  @Test fun withoutDetectionTheMostConfidentLanguageWins() {
+    val sv = LanguagePick.Try("sv-SE", "Vi bokar besöket på tisdag", listOf(0.91f, 0.87f))
+    val en = LanguagePick.Try("en-US", "We book the visit on Tuesday", listOf(0.42f))
+    assertEquals("sv-SE", LanguagePick.byConfidence(listOf(en, sv)))
+    // Unknown scores (negative) are left out of the mean.
+    assertEquals("en-US", LanguagePick.byConfidence(listOf(sv.copy(confidence = listOf(-1f, 0.3f)), en)))
+    // Without scores from every language that heard something: the most words.
+    assertEquals("en-US", LanguagePick.byConfidence(listOf(sv.copy(text = "Vi bokar", confidence = emptyList()), en)))
+    // A tie goes to the earlier one (the last used).
+    assertEquals("en-US", LanguagePick.byConfidence(listOf(en, en.copy(tag = "de-DE"))))
+    // A language that heard nothing never wins; nothing heard at all picks none.
+    assertEquals("en-US", LanguagePick.byConfidence(listOf(LanguagePick.Try("sv-SE", " ", listOf(0.99f)), en)))
+    assertNull(LanguagePick.byConfidence(listOf(LanguagePick.Try("sv-SE", "", emptyList()))))
+  }
+
+  // Meetings through the team's store: an inbox envelope whose body is exactly what goes near the Mac.
+  @Test fun aMeetingGoesToTheStoreAsAnEnvelope() {
+    val m = JSONObject().put("key", "0123456789abcdef0123456789abcdef").put("title", "Coffee machine").put("started", 1796810000000L)
+      .put("lines", JSONArray().put(JSONObject().put("t", 2000).put("text", "Free times first.")))
+      .put("events", JSONArray())
+    val body = Meetings.transcriptBody(m)
+    val near = body.toString()
+    val (file, bytes) = Store.inboxFile("api/feedback/meeting", JSONObject(near), at = 1796810060000L, id = "ABCDEF01-2345-6789-ABCD-EF0123456789")!!
+    assertEquals("r_ABCDEF01-2345-6789-ABCD-EF0123456789", file)
+    val envelope = JSONObject(String(bytes))
+    assertEquals("/api/feedback/meeting", envelope.getString("path"))
+    assertEquals(1796810060000L, envelope.getLong("at"))
+    assertEquals(JSONObject(near).toString(), envelope.getJSONObject("body").toString())
+    // The sound never goes through a store.
+    assertNull(Store.inboxFile("api/feedback/meeting/audio", JSONObject().put("seq", 0)))
+    // Test results go as before.
+    assertEquals("/api/feedback/tested", JSONObject(String(Store.inboxFile("api/feedback/tested", JSONObject().put("on_mac", true))!!.second)).getString("path"))
+  }
 }

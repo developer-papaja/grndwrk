@@ -580,11 +580,11 @@ internal class CommentsList(private val activity: Activity, private val start: M
     if (group.childCount > 0) body.addView(group)
     footer(
       if (group.childCount == 0) "No meetings on this phone. Long press the grndwrk button, Start a meeting."
-      else "Only the transcript is kept: the sound is deleted once it is transcribed, and the transcript once it reached grndwrk. Sent ones leave this list after a day. Hold a row to delete it.",
+      else "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted, and the transcript until it reached grndwrk. Sent ones leave this list after a day. Hold a row to delete it.",
     )
   }
 
-  /** Read it, fix a word on a tap, then Send to grndwrk or Delete. Nothing goes before Send. */
+  /** Read it, fix a word on a tap, transcribe it again in another language, then Send to grndwrk or Delete. Nothing goes before Send. */
   private fun transcript(key: String) {
     val m = Meetings.toRead(key)
     // Sent, deleted, or no longer waiting to be read: back to the list.
@@ -594,15 +594,23 @@ internal class CommentsList(private val activity: Activity, private val start: M
     }
     title.text = m.title.ifEmpty { "A meeting" }
     val started = java.util.Date(m.started)
-    body.addView(a.label("${dates.first.format(started)} ${dates.second.format(started)} · ${m.language.getDisplayName(java.util.Locale.getDefault())}", 13f, palette.secondary).apply {
+    body.addView(a.label("${dates.first.format(started)} ${dates.second.format(started)} · ${m.languageWords}", 13f, palette.secondary).apply {
       setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(8))
     })
+    // Transcribed again now: the lines stay as they are until it worked.
+    m.againWords?.let { words ->
+      body.addView(a.label(words, 15f, Colors.link, bold = true).apply {
+        setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(12))
+        tag = "grndwrk-transcript-again-busy"
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+      })
+    }
     val group = group()
     for (r in Transcript.rows(m.lines, m.events)) {
       if (group.childCount > 0 && r is Transcript.Row.Said) group.addView(divider())
       group.addView(
         when (r) {
-          is Transcript.Row.Said -> said(key, r)
+          is Transcript.Row.Said -> said(key, r, busy = m.again != null)
           is Transcript.Row.Screen -> onScreen("On ${r.title}", r.t)
           is Transcript.Row.Tap -> onScreen("Tapped “${r.text}”", r.t)
           is Transcript.Row.Mark -> onScreen("Marked this moment", r.t)
@@ -610,21 +618,52 @@ internal class CommentsList(private val activity: Activity, private val start: M
       )
     }
     body.addView(group)
-    footer("Only this phone has it until you press Send. Tap a line to fix a word.")
-    val send = button("Send to grndwrk", Glyph.SEND, Colors.link, filled = true) {
-      Meetings.send(key)
-      pop()
+    footer("Only this phone has it until you press Send. The sound is kept until then, so it can be transcribed again.")
+    // Nothing to press while it is transcribed again, but Delete.
+    if (m.again == null) {
+      val send = button("Send to grndwrk", Glyph.SEND, Colors.link, filled = true) {
+        Meetings.send(key)
+        pop()
+      }
+      send.contentDescription = "Send to grndwrk"
+      body.addView(send, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(16) })
+      if (m.sound) {
+        val again = button("Transcribe again", Glyph.REFRESH, Colors.link) { transcribeAgain(key) }
+        again.contentDescription = "Transcribe again"
+        again.tag = "grndwrk-transcript-again"
+        body.addView(again, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
+      }
     }
-    send.contentDescription = "Send to grndwrk"
-    body.addView(send, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(16) })
     val delete = button("Delete", Glyph.TRASH, Colors.red) {
-      alert(a, "Delete this meeting?", "The transcript is deleted from this phone and never goes to grndwrk.", positive = Choice("Delete") { _ -> Meetings.delete(key) })
+      alert(a, "Delete this meeting?", "The transcript and the sound are deleted from this phone and never go to grndwrk.", positive = Choice("Delete") { _ -> Meetings.delete(key) })
     }
     body.addView(delete, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
   }
 
-  /** A line said: its time small above it, the words large; a tap fixes the words. */
-  private fun said(key: String, r: Transcript.Row.Said): View {
+  /**
+   * Transcribe again: Detect the language first, then the languages the phone can transcribe in; the kept
+   * sound is transcribed anew, replacing the lines, after the person agreed their fixes go.
+   */
+  private fun transcribeAgain(key: String) {
+    Transcriber.languages(a) { list ->
+      val sheet = Choices(a, "Transcribe again", "Which language is spoken in the meeting?")
+      fun pick(tag: String, name: String?) {
+        alert(
+          a, if (name == null) "Transcribe again and detect the language?" else "Transcribe again in $name?", "Your fixes to the lines will be replaced.",
+          positive = Choice("Transcribe again") { _ -> Meetings.again(key, tag) },
+        )
+      }
+      sheet.add("Detect the language") { pick(LanguagePick.DETECT, null) }
+      for (l in list) {
+        val name = l.getDisplayName(java.util.Locale.getDefault())
+        sheet.add(name) { pick(l.toLanguageTag(), name) }
+      }
+      sheet.show()
+    }
+  }
+
+  /** A line said: its time small above it, the words large; a tap fixes the words (not while it is transcribed again). */
+  private fun said(key: String, r: Transcript.Row.Said, busy: Boolean = false): View {
     val time = MenuWords.elapsed(r.t)
     val row = vertical(a, a.dp(2), a.label(time, 12f, palette.secondary), a.label(r.text, 16f, palette.text, lines = 50)).apply {
       setPadding(a.dp(16), a.dp(10), a.dp(16), a.dp(10))
@@ -633,6 +672,8 @@ internal class CommentsList(private val activity: Activity, private val start: M
       background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(palette.line), null, ColorDrawable(Color.WHITE))
       contentDescription = "$time. ${r.text}"
       tag = "grndwrk-transcript-line"
+      isEnabled = !busy
+      alpha = if (busy) 0.5f else 1f
       setOnClickListener {
         alert(a, "Fix the words at $time", null, positive = Choice("Save") { text -> Meetings.fix(key, r.index, text) }, field = "The words said" to r.text)
       }

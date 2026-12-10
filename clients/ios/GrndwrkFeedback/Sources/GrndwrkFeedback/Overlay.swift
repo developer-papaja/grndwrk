@@ -758,9 +758,15 @@ final class OverlayController: UIViewController {
         alert.addAction(UIAlertAction(title: "OK", style: .cancel))
         return present(alert, animated: true)
       }
-      let onPhone = Meetings.transcriber == "phone"
-      let language = onPhone ? "\n\nTranscribed in \(Meetings.name(Meetings.language)) on this phone. You read it before it goes to grndwrk." : ""
-      let alert = UIAlertController(title: "Start a meeting", message: "Tell the others: \u{201C}\(Meetings.tellOthers)\u{201D}" + language, preferredStyle: .alert)
+      let onPhone = Meetings.transcribesNow == "phone"
+      // Set to the Mac's Whisper, but only the team's store is reachable: the sound never goes through a store.
+      let store = Meetings.transcriber != "mac" || !Meetings.storeOnly ? ""
+        : onPhone ? "\n\nThrough your team's store, this phone transcribes it itself."
+        : "\n\nIts sound never goes through your team's store, so the meeting waits on this phone until it is near your Mac."
+      let language = !onPhone ? "" : Meetings.detects
+        ? "\n\nTranscribed on this phone, in the language it detects. You read it before it goes to grndwrk."
+        : "\n\nTranscribed in \(Meetings.name(Meetings.language)) on this phone. You read it before it goes to grndwrk."
+      let alert = UIAlertController(title: "Start a meeting", message: "Tell the others: \u{201C}\(Meetings.tellOthers)\u{201D}" + store + language, preferredStyle: .alert)
       alert.addTextField {
         $0.placeholder = "What is it about?"
         $0.autocapitalizationType = .sentences
@@ -793,7 +799,7 @@ final class OverlayController: UIViewController {
   }
 
   func chooseTranscriber() {
-    let sheet = UIAlertController(title: "Transcribe with", message: "Only the transcript is kept, in grndwrk. My Mac's Whisper takes the sound once the phone is near the Mac again.", preferredStyle: .actionSheet)
+    let sheet = UIAlertController(title: "Transcribe with", message: "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted.", preferredStyle: .actionSheet)
     for (value, title) in [("phone", "This phone"), ("mac", "My Mac's Whisper")] {
       sheet.addAction(UIAlertAction(title: (Meetings.transcriber == value ? "\u{2713} " : "") + title, style: .default) { _ in Meetings.transcriber = value })
     }
@@ -815,7 +821,8 @@ final class OverlayController: UIViewController {
     if host is UIAlertController { return }
     let m = Meetings.list.first { $0.key == key }
     let language = m.map { Meetings.name(Locale(identifier: $0.language)) } ?? "this language"
-    let alert = UIAlertController(title: "Transcribe online?", message: "This phone cannot transcribe \(language) by itself. To transcribe it here, the sound goes to Apple's speech service. Or send it to your Mac's Whisper.", preferredStyle: .alert)
+    let what = m?.language == MeetingCore.detect ? "detect the language" : "transcribe \(language)"
+    let alert = UIAlertController(title: "Transcribe online?", message: "This phone cannot \(what) by itself. To transcribe it here, the sound goes to Apple's speech service. Or send it to your Mac's Whisper.", preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: "Use Apple's speech", style: .default) { _ in Meetings.allowOnline(key) })
     alert.addAction(UIAlertAction(title: "Send to my Mac's Whisper", style: .default) { _ in Meetings.toMac(key) })
     alert.addAction(UIAlertAction(title: "Not now", style: .cancel))
