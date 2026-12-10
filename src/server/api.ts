@@ -479,6 +479,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     if (proposeMatch && method === 'POST') {
       // It starts a program on this Mac: only from the map's own page, never another site, even one that got past the Host check.
       if (req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Only from the map' })
+      // And only on this Mac itself, never from the Android emulator's address for it.
+      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '')) return send(res, 403, { error: 'Only from the map' })
       const site = req.headers['sec-fetch-site']
       if (site !== undefined && site !== 'same-origin') return send(res, 403, { error: 'Only from the map' })
       const [, id, what] = proposeMatch

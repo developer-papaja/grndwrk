@@ -1,11 +1,13 @@
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { constants } from 'node:fs'
-import { access } from 'node:fs/promises'
+import { access, readFile as readFileFs } from 'node:fs/promises'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { readFile, rename, rm, writeFile } from '../store/fs.js'
 import { cleanText } from '../shared/text.js'
 import { meetingInfo } from './meeting.js'
 import { setAsideProposals } from '../store/meetings.js'
+import { keepOutOfGit } from '../store/gitignore.js'
+import { PACKAGE_ROOT } from '../root.js'
 
 /**
  * Make proposals (n_izim2g): the Inbox's button runs the person's own agent,
@@ -111,24 +113,59 @@ export function agentEnv(path: string, from: NodeJS.ProcessEnv = process.env): N
   return env
 }
 
-/** What the agent is given: read the project, write in this meeting's folder (and keep it out of git), nothing else. */
-export function agentArgs(id: string): string[] {
+/**
+ * What the agent is given: read the project and write this meeting's
+ * proposals, nothing else. Restricted mode ignores the person's own settings
+ * files (an allow rule there would widen what an injected transcript can make
+ * it do) and keeps the file tools inside the project; only the file tools are
+ * there at all. The files grndwrk trusts in the meeting's folder stay grndwrk's.
+ */
+export function agentArgs(id: string, prompt = `/meeting .grndwrk/meetings/${id}`): string[] {
   const own = `.grndwrk/meetings/${id}`
   return [
     '-p',
-    `/meeting ${own}`,
+    prompt,
+    '--restricted',
+    '--tools',
+    'Read,Glob,Grep,Edit,Write',
     '--permission-mode',
     'dontAsk',
     '--allowedTools',
     'Read,Glob,Grep',
     // Edit rules cover every tool that writes a file, Write included; paths are from the project's root.
-    `Edit(${own}/**)`,
-    'Edit(.grndwrk/.gitignore)',
-    // Deny wins over any allow rule in the person's own settings.
+    `Edit(${own}/proposals.json)`,
+    `Edit(${own}/transcript.md)`,
     '--disallowedTools',
     'Bash,WebFetch,WebSearch,NotebookEdit,mcp__*',
+    `Edit(${own}/meeting.json)`,
+    `Edit(${own}/state.json)`,
+    `Edit(${own}/propose.json)`,
+    `Edit(${own}/earlier/**)`,
     '--strict-mcp-config',
   ]
+}
+
+/**
+ * The /meeting command's own words for this meeting, from the grndwrk that
+ * runs: restricted mode reads no project commands, and a repository can then
+ * never change what the agent is told.
+ */
+export async function meetingPrompt(id: string): Promise<string> {
+  const text = await readFileFs(join(PACKAGE_ROOT, 'commands', 'meeting.md'), 'utf8')
+  const body = text.replace(/^---\n[\s\S]*?\n---\n/, '')
+  return body.replaceAll('$ARGUMENTS', `.grndwrk/meetings/${id}`).trim()
+}
+
+const restricted = new Set<string>()
+/** Whether this Claude Code has restricted mode (2.1.340 and later); without it the agent is not started. */
+async function hasRestricted(claude: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  // Only a yes is kept: Claude Code updated while grndwrk runs is asked again.
+  if (restricted.has(claude)) return true
+  const yes = await new Promise<boolean>((done) => {
+    execFile(claude, ['--help'], { env, timeout: 20_000, maxBuffer: 1_000_000, windowsHide: true }, (error, stdout) => done(!error && /--restricted\b/.test(String(stdout))))
+  })
+  if (yes) restricted.add(claude)
+  return yes
 }
 
 /**
@@ -163,8 +200,11 @@ export async function proposeMeeting(gwDir: string, id: string, opts: ProposeOpt
     }
     const claude = await findClaude(path)
     if (!claude) return await fail('Claude Code was not found on this Mac. Run the command in your agent.')
+    if (!(await hasRestricted(claude, agentEnv(path)))) return await fail('Your Claude Code is too old to be started from the map safely. Update it (claude update), or run the command in your agent.')
+    // The meeting's folder stays out of git; grndwrk keeps it so, never the agent.
+    await keepOutOfGit(gwDir, 'meetings/')
     const root = dirname(gwDir)
-    const child = spawn(claude, agentArgs(id), { cwd: root, env: agentEnv(path), stdio: ['ignore', 'pipe', 'pipe'], shell: false, windowsHide: true })
+    const child = spawn(claude, agentArgs(id, await meetingPrompt(id)), { cwd: root, env: agentEnv(path), stdio: ['ignore', 'pipe', 'pipe'], shell: false, windowsHide: true })
     running.set(key, child)
     stopWithGrndwrk()
     const state: ProposeState = { state: 'proposing', since: Date.now(), pid: process.pid }

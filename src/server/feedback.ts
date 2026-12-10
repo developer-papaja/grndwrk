@@ -338,8 +338,9 @@ export async function testedOnDevice(store: NodeStore, body: unknown): Promise<{
 
 /** Approved: fixed today. Rejected: back to incoming, with the person's note quoted in the thread. */
 /** A note as quoted lines, with the pictures in it (Markdown images of the map's own files) on lines of their own below the quote. */
-function quoteNote(note: string, label: string): string {
-  const picture = /^!\[[^\]]*\]\((?:\.\.\/)+files\/[A-Za-z0-9_-]{1,64}\/[0-9]{10,16}(?:-[0-9]+)?\.(?:png|jpg|gif|webp)\)$/
+/** A note's words quoted under a label, and its pictures below: only pictures saved for this comment (`id`), so a note never shows another one's. */
+function quoteNote(note: string, label: string, id: string): string {
+  const picture = new RegExp(`^!\\[[^\\]]*\\]\\((?:\\.\\.\\/)+files\\/${id.replace(/[^A-Za-z0-9_-]/g, '')}\\/[0-9]{10,16}(?:-[0-9]+)?\\.(?:png|jpg|gif|webp)\\)$`)
   const lines = note.split('\n')
   const pictures = lines.filter((l) => picture.test(l.trim())).map((l) => l.trim())
   const words = lines.filter((l) => !picture.test(l.trim())).join('\n').trim()
@@ -354,7 +355,7 @@ async function settle(store: NodeStore, n: GNode, works: boolean, rawNote: unkno
     await store.update(n.id, { fixed: day, body: appendEntry(n.body, 'you', `Tested ${where}: approved. Marked fixed.`, day) })
     return 'fixed'
   }
-  const quoted = note ? quoteNote(note, NOTE_LABEL) : ''
+  const quoted = note ? quoteNote(note, NOTE_LABEL, n.id) : ''
   // Rejected on the phone, the note to be written on the Mac: it follows as the next entry.
   const later = onMac ? ' What is still wrong is written on the Mac, in the next entry.' : ''
   await store.update(n.id, { fixed: '', proposed: '', built: '', body: appendEntry(n.body, 'you', `Tested ${where}: rejected, not fixed yet.${later}${quoted}`, day) })
@@ -417,7 +418,7 @@ export async function testedInMap(store: NodeStore, id: string, body: unknown, w
     await store.update(n.id, { status: 'settled', body: appendEntry(n.body, 'you', `Tested ${where}: it works. Marked done.`, day) })
     return 'fixed'
   }
-  const quoted = note ? quoteNote(note, 'What is still wrong:') : ''
+  const quoted = note ? quoteNote(note, 'What is still wrong:', n.id) : ''
   await store.update(n.id, { built: '', body: appendEntry(n.body, 'you', `Tested ${where}: does not work yet.${quoted}`, day) })
   return 'incoming'
 }

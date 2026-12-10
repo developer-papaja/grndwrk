@@ -15,7 +15,7 @@ import { listScreens } from '../store/screens.js'
 import { listPersonas } from '../store/personas.js'
 import { screenContext } from '../shared/screen-context.js'
 import { isTailnetHost, plainIp, type Tailnet } from './tailnet.js'
-import { addLog, currentMeeting } from './meeting.js'
+import { addLog, currentMeeting, PAGE_KINDS } from './meeting.js'
 
 /**
  * Sits in front of the product's dev server and adds the comment overlay to
@@ -211,7 +211,7 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
     const m = product ? await currentMeeting(ctx.gwDir) : null
     if (!m) return reply(404, { error: 'No meeting is recording' })
     const events = Array.isArray(body?.events) ? (body.events as unknown[]).map((e) => (e && typeof e === 'object' ? { ...(e as object), where: site } : e)) : []
-    return reply(200, { logged: await addLog(ctx.gwDir, m.id, events) })
+    return reply(200, { logged: await addLog(ctx.gwDir, m.id, events, PAGE_KINDS) })
   }
   if (name === 'tested') {
     const state = await testedOnWeb(ctx.store, site, body, await listScreens(ctx.gwDir), product, ctx.gwDir)

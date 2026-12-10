@@ -54,7 +54,7 @@ Make a folder `.grndwrk/meetings/<id>/` (for a meeting grndwrk recorded, use its
 }
 ```
 
-Item ids are `p1`, `p2` and on, unique in the file. Write only inside `.grndwrk/meetings/` (and the one line in `.grndwrk/.gitignore` below): never a thought, a thread entry or any other map file yourself, since the person picks. That folder stays on this machine (git and the team's store leave it out); `grndwrk init` keeps it out of git, and if `.grndwrk/.gitignore` does not list `meetings/` yet, add that line.
+Item ids are `p1`, `p2` and on, unique in the file. Write only `proposals.json` (and `transcript.md` when you copy one there): never a thought, a thread entry or any other map file yourself, since the person picks. That folder stays on this machine (git and the team's store leave it out); grndwrk keeps it out of git itself.
 
 ## Report back
 

@@ -39,7 +39,9 @@ const one = (v: unknown, max: number) => (typeof v === 'string' ? cleanText(v).r
 async function readInfo(gwDir: string, id: string): Promise<MeetingInfo | null> {
   if (!ID.test(id)) return null
   try {
-    return JSON.parse(await readFile(join(dir(gwDir, id), 'meeting.json'), 'utf8')) as MeetingInfo
+    const info = JSON.parse(await readFile(join(dir(gwDir, id), 'meeting.json'), 'utf8')) as MeetingInfo
+    // The folder names the meeting: a file that says otherwise is not believed.
+    return info && typeof info === 'object' && info.id === id ? info : null
   } catch {
     return null
   }
@@ -91,18 +93,25 @@ export async function addAudio(gwDir: string, id: string, piece: Buffer): Promis
   await appendFile(path, piece)
 }
 
+/** The most a meeting's log.jsonl grows to. */
+const MAX_LOG = 5_000_000
+/** What the product's Comment button may log (never the map's own questions or outcomes), and what a phone may. */
+export const PAGE_KINDS = ['page', 'click', 'mark'] as const
+export const PHONE_KINDS = ['screen', 'tap', 'mark'] as const
 const KINDS = ['view', 'thought', 'screen', 'feature', 'question', 'outcome', 'page', 'click', 'mark', 'tap'] as const
 /** Going through questions together: stepped past after talking it over, passed by, or not talked about after all. */
 const OUTCOMES = ['talked', 'skipped', 'not talked'] as const
 /** What was on screen, logged with its time since the start. Text from the page is cleaned and kept short. */
-export async function addLog(gwDir: string, id: string, events: unknown[]): Promise<number> {
+export async function addLog(gwDir: string, id: string, events: unknown[], only?: readonly string[]): Promise<number> {
   const info = await readInfo(gwDir, id)
   if (info?.state !== 'recording') return 0
+  // A meeting's log holds at most 5 MB, whoever sends to it.
+  if ((await stat(join(dir(gwDir, id), 'log.jsonl')).then((s) => s.size, () => 0)) > MAX_LOG) return 0
   const lines: string[] = []
   for (const e of events.slice(0, 200)) {
     if (!e || typeof e !== 'object') continue
     const o = e as Record<string, unknown>
-    const kind = KINDS.includes(o.kind as (typeof KINDS)[number]) ? o.kind : null
+    const kind = KINDS.includes(o.kind as (typeof KINDS)[number]) && (!only || only.includes(o.kind as string)) ? o.kind : null
     const at = typeof o.at === 'number' && Number.isFinite(o.at) ? Math.max(0, Math.round(o.at - info.started)) : Date.now() - info.started
     if (!kind) continue
     // What became of a question gone through together: only these three words.
@@ -387,5 +396,5 @@ export async function phoneLog(gwDir: string, body: unknown, now = Date.now()): 
     const at = typeof o.at === 'number' && Number.isFinite(o.at) ? o.at + shift : undefined
     return { ...o, ...(at !== undefined ? { at } : {}), kind: o.kind === 'tap' ? 'tap' : o.kind === 'screen' ? 'screen' : o.kind === 'mark' ? 'mark' : '' }
   })
-  return addLog(gwDir, b.id, events)
+  return addLog(gwDir, b.id, events, PHONE_KINDS)
 }

@@ -87,8 +87,10 @@ export interface Meeting {
 interface Wrote { path: string; before: string | null; after: string }
 type ItemState = { state: 'added' | 'dropped'; added?: string; outcome?: Proposal['outcome']; wrote?: Wrote[] } | { state: 'open'; problem: string }
 
-const one = (v: unknown, max: number) => (typeof v === 'string' ? cleanText(v).replace(/\s+/g, ' ').trim().slice(0, max) : '')
-const many = (v: unknown, max: number) => (typeof v === 'string' ? cleanText(v, true).trim().slice(0, max) : '')
+/** A line of a meeting's words that a thread would read as an entry's header or the thread's heading gets its first character escaped, so words from a transcript never pass as an entry by the person or the agent. */
+export const defuse = (text: string) => text.replace(/^([ \t]*)(\*\*(?:claude asks|claude|you)\*\*|##\s+thread\s*$)/gim, (_m, pad: string, head: string) => `${pad}\\${head}`)
+const one = (v: unknown, max: number) => (typeof v === 'string' ? defuse(cleanText(v).replace(/\s+/g, ' ').trim().slice(0, max)) : '')
+const many = (v: unknown, max: number) => (typeof v === 'string' ? defuse(cleanText(v, true).trim().slice(0, max)) : '')
 const dir = (gwDir: string, id = '') => join(gwDir, 'meetings', id)
 
 async function readJson(path: string): Promise<unknown> {
@@ -261,7 +263,7 @@ export async function applyMeeting(
  * the person typed in the card, answered at once, quoting it.
  */
 async function followUp(gwDir: string, store: NodeStore, m: Meeting, item: Proposal, title: string, text: string, answer: string, by?: string): Promise<string> {
-  const ask = `${origin(m, item, false)}\n\n${text || title}`
+  const ask = defuse(`${origin(m, item, false)}\n\n${text || title}`)
   const day = today()
   let id: string
   if (item.on) {
@@ -430,19 +432,19 @@ async function onQuestion(gwDir: string, store: NodeStore, m: Meeting, item: Pro
   const day = today()
   const q = item.question ? questions(o.body).find((x) => x.open && sameQuestion(x.question, item.question!)) : undefined
   if (as === 'answer' && q) {
-    await o.write(appendAnswer(o.body, q, `${text}\n\n${said}`, day))
+    await o.write(appendAnswer(o.body, q, defuse(`${text}\n\n${said}`), day))
     return { id: o.id, outcome: 'answer' }
   }
   if (as === 'unclear') {
     if (!q) throw new BadInput(`${item.title}: that question is no longer open on ${item.on}`)
     const first = q.question.split('\n').find((l) => l.trim())?.trim() ?? q.question
-    await o.write(appendEntry(o.body, 'you', `Not understood in the meeting: "${first}". ${text.replace(/\s*$/, '')}${/[.!?]$/.test(text.trim()) ? '' : '.'} Ask it again in plainer words.\n\n${said}`, day))
+    await o.write(appendEntry(o.body, 'you', defuse(`Not understood in the meeting: "${first}". ${text.replace(/\s*$/, '')}${/[.!?]$/.test(text.trim()) ? '' : '.'} Ask it again in plainer words.\n\n${said}`), day))
     await setReask(gwDir, o.id, q.question)
     return { id: o.id, outcome: 'unclear' }
   }
   // A note, or an answer whose question is no longer open: a remark that closes nothing.
   const about = item.question ? `About "${(q?.question ?? item.question).split('\n')[0].trim()}": ` : ''
-  await o.write(appendEntry(o.body, 'you', `${about}${text}\n\n${said}`, day))
+  await o.write(appendEntry(o.body, 'you', defuse(`${about}${text}\n\n${said}`), day))
   return { id: o.id, outcome: 'note' }
 }
 

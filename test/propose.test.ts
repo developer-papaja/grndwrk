@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { handleApi } from '../src/server/api.js'
 import { NodeSync } from '../src/server/events.js'
 import { phoneMeeting } from '../src/server/meeting.js'
-import { agentArgs, findClaude, isMeetingId, proposalsSettled, proposeMeeting, ProposeRefused, proposeState, stopProposal } from '../src/server/propose.js'
+import { agentArgs, findClaude, meetingPrompt, isMeetingId, proposalsSettled, proposeMeeting, ProposeRefused, proposeState, stopProposal } from '../src/server/propose.js'
 import { NodeStore } from '../src/store/nodes.js'
 
 // Make proposals (n_izim2g): the Inbox's button runs the person's own agent. Never the real claude here:
@@ -30,10 +30,11 @@ afterEach(async () => {
 })
 
 /** A fake `claude`: writes what it was given next to the meeting, then acts as `how` says. */
-async function fakeClaude(how: 'propose' | 'fail' | 'nothing' | 'slow') {
+async function fakeClaude(how: 'propose' | 'fail' | 'nothing' | 'slow' | 'old') {
   const script = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path')
-const own = process.argv[3].replace('/meeting ', '')
+if (process.argv[2] === '--help') { process.stdout.write(${JSON.stringify(how)} === 'old' ? '  --print\\n' : '  --print\\n  --restricted   Restricted mode\\n'); process.exit(0) }
+const own = /\\.grndwrk\\/meetings\\/[a-z0-9-]+/.exec(process.argv[3])[0]
 fs.writeFileSync(path.join(process.cwd(), own, 'started.json'), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }))
 const how = ${JSON.stringify(how)}
 if (how === 'propose') fs.writeFileSync(path.join(process.cwd(), own, 'proposals.json'), JSON.stringify({ title: 'Booking', date: '2026-12-10', items: [{ id: 'p1', kind: 'thought', title: 'Free times first', text: '', quote: '', at: '00:02' }] }))
@@ -51,6 +52,13 @@ const started = async (id: string) => JSON.parse(await readFile(join(gw, 'meetin
 const posix = process.platform !== 'win32'
 
 describe('Make proposals', () => {
+  it.runIf(posix)('refuses a Claude Code without restricted mode, and says to update it', async () => {
+    await fakeClaude('old')
+    const id = await transcribed('phone-meeting-propose-old1')
+    const s = await proposeMeeting(gw, id, { path: bin })
+    expect(s.state).toBe('failed')
+    expect(s.problem).toMatch(/too old/)
+  })
   it.runIf(posix)('runs the agent in the project root with only what it needs, and is done when proposals.json appears', async () => {
     await fakeClaude('propose')
     const id = await transcribed()
@@ -60,9 +68,19 @@ describe('Make proposals', () => {
     expect((await proposeState(gw, id))?.state).toBe('proposing')
     await proposalsSettled()
     const run = await started(id)
-    expect(run.argv).toEqual(agentArgs(id))
-    expect(run.argv.slice(0, 2)).toEqual(['-p', `/meeting .grndwrk/meetings/${id}`])
+    expect(run.argv).toEqual(agentArgs(id, await meetingPrompt(id)))
+    expect(run.argv[0]).toBe('-p')
+    // The shipped command's own words, for this meeting: restricted mode reads no project commands.
+    expect(run.argv[1]).toMatch(/^Read the transcript of a meeting/)
+    expect(run.argv[1]).toContain(`.grndwrk/meetings/${id}`)
+    expect(run.argv[1]).not.toContain('$ARGUMENTS')
     expect(run.argv).toContain('dontAsk')
+    // The person's own settings never widen it, and it never writes what grndwrk trusts or the .gitignore.
+    expect(run.argv).toContain('--restricted')
+    expect(run.argv[run.argv.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,Edit,Write')
+    expect(run.argv.join(' ')).not.toMatch(/gitignore/)
+    expect(run.argv.slice(run.argv.indexOf('--disallowedTools'))).toContain(`Edit(.grndwrk/meetings/${id}/state.json)`)
+    expect(await readFile(join(gw, '.gitignore'), 'utf8')).toMatch(/^meetings\/$/m)
     expect(run.argv.join(' ')).toMatch(/Bash,WebFetch,WebSearch/)
     expect(await realpath(run.cwd)).toBe(await realpath(join(tmp, 'clinic')))
     // Not grndwrk's whole environment: a secret it holds never reaches the agent.
