@@ -185,6 +185,9 @@ internal object Overlay {
     p.x = right - root.measuredWidth
     p.y = top
     buttonParams = p
+    // Tucked on the screen before: placed at the side before the window is added (a move before it is attached is lost),
+    // so a new screen of the app shows the tab only, never the button out with the tab beside it.
+    if (stashed != null) stash(stashed!!, animate = false)
     add(root, p)
     // Grow or shrink to the left (the test part comes and goes), keeping the button where the person put it.
     // Only on its first layout, or when its width changed: moving the window lays it out again too,
@@ -196,7 +199,6 @@ internal object Overlay {
         update(v, bp)
       }
     }
-    if (stashed != null) stash(stashed!!, animate = false)
     subscribe()
     val decor = a.window.decorView
     layoutListener = ViewTreeObserver.OnGlobalLayoutListener { checkKeyboard() }
@@ -536,6 +538,10 @@ internal object Overlay {
     val p = params(a, WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL, a.dp(28), a.dp(64), floating)
     p.x = if (side == Side.RIGHT) w - a.dp(18) else -a.dp(10)
     p.y = centerY - a.dp(32)
+    // A swipe in from the screen's edge is Android's Back: over the tab, the swipe is the tab's, so pulling it out never goes back in the app.
+    if (Build.VERSION.SDK_INT >= 29) {
+      t.addOnLayoutChangeListener { v, l, tp, r, b, _, _, _, _ -> v.systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - tp)) }
+    }
     tab = t
     tabParams = p
     add(t, p)
@@ -756,7 +762,9 @@ internal object Overlay {
   private fun wayNow(): Meetings.Way = if (Meetings.way == Meetings.Way.PHONE && Transcriber.possible(Env.app)) Meetings.Way.PHONE else Meetings.Way.MAC
 
   /** Start a meeting: join the Mac's when it records one, else record on the phone. */
-  fun startMeeting() {
+  /** Start a meeting: a title, the line to tell the others and, when the phone transcribes, the language it is
+   *  transcribed in, the last choice ready (n_izim2g). `typed` keeps the title across Change language. */
+  fun startMeeting(typed: String = "") {
     val a = activity ?: return
     if (!Meetings.microphoneDeclared) return flash("This app's manifest does not ask for the microphone: add android.permission.RECORD_AUDIO to it.")
     Env.scope.launch {
@@ -782,15 +790,18 @@ internal object Overlay {
       }
       val way = wayNow()
       val older = if (Meetings.way == Meetings.Way.PHONE && way == Meetings.Way.MAC) "\n\nThis phone cannot transcribe a recording (that needs Android 13 or later), so your Mac's Whisper will." else ""
+      val onPhone = way == Meetings.Way.PHONE
+      val language = if (onPhone) "\n\nTranscribed in ${Meetings.language.getDisplayName(java.util.Locale.getDefault())} on this phone. You read it before it goes to grndwrk." else ""
       alert(
-        a, "Start a meeting", "Tell the others: “${meetingLine(way)}”$older",
+        a, "Start a meeting", "Tell the others: “${meetingLine(way)}”$older$language",
         positive = Choice("Start") { title ->
           Env.scope.launch {
             val problem = Meetings.record(title, way)
             flash(problem ?: "Recording. Long press the grndwrk button to mark a moment or stop.")
           }
         },
-        field = "What is it about?" to "",
+        neutral = if (onPhone) Choice("Change language") { title -> pickMeetingLanguage { startMeeting(title) } } else null,
+        field = "What is it about?" to typed,
       )
     }
   }
@@ -814,14 +825,23 @@ internal object Overlay {
   }
 
   /** The language to transcribe in on the phone: the phone's own, or one the recognizer offers. */
-  fun pickMeetingLanguage() {
+  fun pickMeetingLanguage(then: (() -> Unit)? = null) {
     val a = activity ?: return
     Transcriber.languages(a) { list ->
       val now = Meetings.language.toLanguageTag()
       val sheet = Choices(a, "Transcribe in", "What the meeting is transcribed in, on this phone.")
-      for (l in list) sheet.add((if (l.toLanguageTag() == now) "✓ " else "") + l.getDisplayName(java.util.Locale.getDefault())) { Meetings.language = l }
+      for (l in list) sheet.add((if (l.toLanguageTag() == now) "✓ " else "") + l.getDisplayName(java.util.Locale.getDefault())) {
+        Meetings.language = l
+        then?.invoke()
+      }
       sheet.show()
     }
+  }
+
+  /** Read a meeting the phone transcribed, before it goes to grndwrk. */
+  fun readTranscript(key: String) {
+    val a = activity ?: GrndwrkFeedback.activity ?: return
+    CommentsList(a, CommentsList.Mode.MEETINGS, read = key).show()
   }
 
   /** No recognizer on the phone itself, or not in this language yet: ask once whether the sound may go to Google's speech. */
@@ -846,6 +866,7 @@ internal object Overlay {
       "empty" -> flash("Stopped. Nothing was recorded.")
     }
     (info["sent"] as? String)?.let { flash("The meeting went to grndwrk. It is in the Inbox on the Mac.") }
+    (info["toRead"] as? String)?.let { flash("Transcribed. Read it before it goes to grndwrk: long press the grndwrk button, then Read.") }
   }
 
   // Taps, logged while a meeting runs

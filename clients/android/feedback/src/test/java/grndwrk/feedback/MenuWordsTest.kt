@@ -37,6 +37,8 @@ class MenuWordsTest {
     assertEquals("Recording · Weekly check-in · 12:04", MenuWords.meeting(false, "Weekly check-in", 724_000))
     assertEquals("Recording · 0:00", MenuWords.meeting(false, " ", 0))
     assertEquals("Your Mac is recording this meeting", MenuWords.meeting(true, "Weekly check-in", null))
+    assertEquals("“Weekly check-in” is ready to read", MenuWords.toRead(" Weekly check-in "))
+    assertEquals("A meeting is ready to read", MenuWords.toRead(""))
   }
 
   @Test fun screenCard() {

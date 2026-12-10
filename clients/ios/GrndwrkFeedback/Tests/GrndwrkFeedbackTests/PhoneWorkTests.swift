@@ -131,6 +131,24 @@ final class PhoneWorkTests: XCTestCase {
     XCTAssertEqual(MeetingCore.lines(many).count, 2)
   }
 
+  // Read before it goes (n_i7y898): what was said and what was on screen in order, and a line's words fixed.
+  func testTranscriptToRead() {
+    let lines = [MeetingCore.Line(t: 500, text: "Where is it?"), MeetingCore.Line(t: 4000, text: "On the left")]
+    let events = [
+      MeetingCore.Event(t: 0, kind: "screen", title: "Booking", text: nil),
+      MeetingCore.Event(t: 4000, kind: "tap", title: "Booking", text: "Book"),
+      MeetingCore.Event(t: 5000, kind: "mark", title: "Booking", text: nil),
+      MeetingCore.Event(t: 6000, kind: "other", title: nil, text: nil),
+    ]
+    XCTAssertEqual(MeetingCore.rows(lines, events: events), [
+      .screen(t: 0, title: "Booking"), .said(t: 500, text: "Where is it?", index: 0),
+      .tap(t: 4000, text: "Book"), .said(t: 4000, text: "On the left", index: 1), .mark(t: 5000),
+    ])
+    XCTAssertEqual(MeetingCore.fixed(lines, at: 1, to: "  On the right \n"), [lines[0], MeetingCore.Line(t: 4000, text: "On the right")])
+    XCTAssertEqual(MeetingCore.fixed(lines, at: 1, to: "   "), lines)
+    XCTAssertEqual(MeetingCore.fixed(lines, at: 5, to: "x"), lines)
+  }
+
   func testTranscriptBody() {
     let body = MeetingCore.transcriptBody(key: "m-0123456789abcdef0123456789abcdef", title: "Coffee", started: 1_796_000_000_000,
       lines: [MeetingCore.Line(t: 2000, text: "Var är bokningen?")], events: [MeetingCore.Event(t: 1000, kind: "screen", title: "Appointments", text: nil), MeetingCore.Event(t: 8000, kind: "tap", title: "Appointments", text: "Book")])

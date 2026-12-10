@@ -235,6 +235,8 @@ final class VetClinicUITests: XCTestCase {
   }
 
   /// The phone records and transcribes with Apple's speech (GRNDWRK_MEETING_FILE stands in for the voice in the Simulator).
+  /// Start asks the language, with the last choice ready; the transcript waits to be read, a line's words are fixed,
+  /// and only Send takes it to grndwrk (n_i7y898).
   func testPhoneMeeting() {
     app.launch()
     wait(grndwrk, 20)
@@ -242,9 +244,18 @@ final class VetClinicUITests: XCTestCase {
     transcribeWith("This phone")
     tapMenu("Start a meeting")
     wait(app.alerts["Start a meeting"])
-    XCTAssertTrue(app.alerts.staticTexts["Tell the others: \u{201C}This is recorded and transcribed on my phone.\u{201D}"].exists)
+    let language = app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Transcribed in '")).firstMatch
+    XCTAssertTrue(language.label.hasPrefix("Tell the others: \u{201C}This is recorded and transcribed on my phone.\u{201D}"), language.label)
     app.alerts.textFields.firstMatch.typeText("Coffee machine talk")
-    shot("p01-start")
+    shot("p01-start-with-language")
+    // Change language keeps the title, and the next Start says the new one.
+    app.alerts.buttons["Change language"].tap()
+    wait(app.navigationBars["Transcribe in"])
+    shot("p01b-languages")
+    app.cells.staticTexts["English (United States)"].firstMatch.tap()
+    wait(app.alerts["Start a meeting"])
+    XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Transcribed in English (United States) on this phone.'")).firstMatch.exists)
+    XCTAssertEqual(app.alerts.textFields.firstMatch.value as? String, "Coffee machine talk")
     app.alerts.buttons["Start"].tap()
     sleep(4)
     shot("p02-recording")
@@ -261,11 +272,41 @@ final class VetClinicUITests: XCTestCase {
       shot("p04-transcribe-online")
       app.alerts.buttons["Use Apple's speech"].tap()
     }
+    // Transcribed: it waits for the person. The menu offers Read.
+    let read = app.buttons["grndwrk-menu-read"]
+    for _ in 0..<12 where !read.exists {
+      sleep(5)
+      grndwrk.press(forDuration: 1.3)
+      if !read.waitForExistence(timeout: 3) { closeMenu() }
+    }
+    wait(read, 3, "Read in the menu")
+    XCTAssertTrue(app.staticTexts["\u{201C}Coffee machine talk\u{201D} is ready to read"].exists)
+    shot("p05-menu-ready-to-read")
+    read.tap()
+    let list = wait(app.tables["grndwrk-transcript"], 5, "the transcript")
+    wait(list.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'On Patients \u{00B7} '")).firstMatch, 5, "what was on screen")
+    XCTAssertTrue(list.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Tapped \u{201C}Luna\u{201D}'")).firstMatch.exists)
+    XCTAssertTrue(list.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Marked this moment'")).firstMatch.exists)
+    shot("p06-transcript")
+    // Fix the words of the first line said.
+    let said = list.cells.containing(NSPredicate(format: "label MATCHES '^[0-9]+:[0-9]{2}\\. .+'")).firstMatch
+    wait(said, 5, "a line said").tap()
+    let field = wait(app.textViews["grndwrk-transcript-line"])
+    field.press(forDuration: 1.2)
+    if app.menuItems["Select All"].waitForExistence(timeout: 3) { app.menuItems["Select All"].tap() }
+    field.typeText("Luna needs her booster on Friday.")
+    shot("p07-fix-a-line")
+    app.buttons["grndwrk-transcript-save"].tap()
+    wait(list.staticTexts["Luna needs her booster on Friday."], 5, "the fixed words")
+    shot("p08-fixed")
+    app.buttons["grndwrk-transcript-send"].tap()
+    sleep(3)
     tapMenu("Show comments")
     wait(app.cells.staticTexts["Meetings"]).tap()
     let sent = app.cells.containing(NSPredicate(format: "label CONTAINS 'Sent'")).firstMatch
-    _ = sent.waitForExistence(timeout: 90)
-    shot("p05-meetings-list")
+    _ = sent.waitForExistence(timeout: 60)
+    shot("p09-meetings-list-sent")
+    XCTAssertTrue(sent.exists, "sent once Send was pressed")
   }
 
   /// The phone records; the sound goes to the Mac's Whisper in pieces.

@@ -75,6 +75,12 @@ enum MenuText {
 
   static let macRecords = "Your Mac is recording this meeting"
 
+  /// A meeting transcribed on the phone, waiting to be read before it goes: "“Weekly check-in” is ready to read".
+  static func toRead(_ title: String) -> String {
+    let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    return title.isEmpty ? "A meeting is ready to read" : "\u{201C}\(title)\u{201D} is ready to read"
+  }
+
   /// "For Clinic coordinator, Vet", or nothing without personas.
   static func forLine(_ names: [String]) -> String? {
     let names = names.filter { !$0.isEmpty }
@@ -280,6 +286,8 @@ final class MenuController: UIViewController {
   private var fixGroup: UIView!
   // Meeting bar
   private let meetingText = menuLabel(13, .medium, lines: 0)
+  private let meetingDot = UIView()
+  private var markButton: UIButton!
   private var meetingGroup: UIView!
   private var meetingTimer: Timer?
   // Tiles
@@ -449,7 +457,7 @@ final class MenuController: UIViewController {
   }
 
   private func buildMeeting() {
-    let dot = UIView()
+    let dot = meetingDot
     dot.backgroundColor = .systemRed
     dot.layer.cornerRadius = 4
     dot.translatesAutoresizingMaskIntoConstraints = false
@@ -461,12 +469,18 @@ final class MenuController: UIViewController {
     mark.accessibilityIdentifier = "grndwrk-menu-mark"
     mark.setContentHuggingPriority(.required, for: .horizontal)
     mark.setContentCompressionResistancePriority(.required, for: .horizontal)
+    // While a meeting runs: Mark this moment. After the phone transcribed one: Read, before it goes to grndwrk.
     mark.addAction(UIAction { [weak self] _ in
-      self?.close { overlay in
-        Meetings.log("mark", title: overlay.appWindow().map { Inspector.screen(of: $0).name })
-        overlay.flash("Marked")
+      if Meetings.isOn {
+        self?.close { overlay in
+          Meetings.log("mark", title: overlay.appWindow().map { Inspector.screen(of: $0).name })
+          overlay.flash("Marked")
+        }
+      } else if let m = Meetings.toRead {
+        self?.close { $0.readTranscript(m.key) }
       }
     }, for: .touchUpInside)
+    markButton = mark
     let row = UIStackView(arrangedSubviews: [dot, meetingText, mark])
     row.alignment = .center
     row.spacing = 8
@@ -585,7 +599,12 @@ final class MenuController: UIViewController {
     fixGroup.backgroundColor = Self.color(kind).withAlphaComponent(0.14)
 
     // Meeting
-    meetingGroup.isHidden = !Meetings.isOn
+    let toRead = Meetings.isOn ? nil : Meetings.toRead
+    meetingGroup.isHidden = !Meetings.isOn && toRead == nil
+    meetingDot.backgroundColor = toRead == nil ? .systemRed : .systemBlue
+    markButton.configuration?.title = toRead == nil ? "Mark this moment" : "Read"
+    markButton.accessibilityIdentifier = toRead == nil ? "grndwrk-menu-mark" : "grndwrk-menu-read"
+    markButton.accessibilityLabel = toRead.map { "Read \(MenuText.toRead($0.title))" }
     updateMeetingText()
     if Meetings.recording != nil, meetingTimer == nil {
       meetingTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -633,6 +652,8 @@ final class MenuController: UIViewController {
       meetingText.text = MenuText.recording(title: m.title, seconds: seconds)
     } else if Meetings.joined != nil {
       meetingText.text = MenuText.macRecords
+    } else if let m = Meetings.toRead {
+      meetingText.text = MenuText.toRead(m.title)
     }
   }
 

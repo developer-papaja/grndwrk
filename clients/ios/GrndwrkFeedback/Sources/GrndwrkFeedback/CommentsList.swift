@@ -110,6 +110,7 @@ final class CommentsController: UITableViewController {
     case "recording": return "Recording"
     case "transcribing": return "Transcribing on this phone\u{2026}"
     case "asks": return "Not transcribed yet: this phone cannot do it by itself right now. Tap to choose."
+    case "review": return "Transcribed. Read it, then send it to grndwrk."
     case "waiting": return m.transcriber == "mac" ? "Waiting to send to your Mac's Whisper" : "Waiting to send"
     case "sent": return "Sent" + (m.sentAt.map { " " + Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened) } ?? "")
     default: return m.why ?? "Could not be sent. Tap to try again."
@@ -131,7 +132,7 @@ final class CommentsController: UITableViewController {
       content.secondaryText = [Date(timeIntervalSince1970: Double(m.started) / 1000).formatted(date: .abbreviated, time: .shortened), Self.words(m)].joined(separator: " \u{00B7} ")
       content.imageProperties.tintColor = m.state == "recording" ? .systemRed : m.state == "failed" ? .systemOrange : m.state == "sent" ? .systemGray : .systemBlue
     }
-    cell.accessoryType = .none
+    if case .meeting(let m) = row, m.state == "review" { cell.accessoryType = .disclosureIndicator } else { cell.accessoryType = .none }
     cell.accessoryView = nil
     cell.contentConfiguration = content
     return cell
@@ -141,6 +142,7 @@ final class CommentsController: UITableViewController {
     guard case .meeting(let m) = row else { return }
     switch m.state {
     case "asks": overlay?.askOnline(m.key)
+    case "review": navigationController?.pushViewController(TranscriptController(key: m.key), animated: true)
     case "waiting":
       Task {
         await Meetings.work()
@@ -513,8 +515,12 @@ final class CommentController: UIViewController {
 @MainActor
 final class LanguageController: UITableViewController {
   private let languages = Meetings.languages
+  private let then: (() -> Void)?
 
-  init() { super.init(style: .insetGrouped) }
+  init(then: (() -> Void)? = nil) {
+    self.then = then
+    super.init(style: .insetGrouped)
+  }
   required init?(coder: NSCoder) { fatalError() }
 
   override func viewDidLoad() {
@@ -523,7 +529,9 @@ final class LanguageController: UITableViewController {
     tableView.register(UITableViewCell.self, forCellReuseIdentifier: "l")
     // Pushed from the menu's Settings it has Back; presented on its own, Done.
     if navigationController?.viewControllers.first === self {
-      navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+      navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+        self?.dismiss(animated: true) { [then = self?.then] in then?() }
+      })
     }
   }
 
@@ -544,7 +552,7 @@ final class LanguageController: UITableViewController {
 
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     Meetings.language = languages[indexPath.row]
-    if navigationController?.viewControllers.first === self { dismiss(animated: true) } else { navigationController?.popViewController(animated: true) }
+    if navigationController?.viewControllers.first === self { dismiss(animated: true) { [then] in then?() } } else { navigationController?.popViewController(animated: true) }
   }
 }
 #endif

@@ -146,6 +146,27 @@ class PhoneWorkTest {
     assertEquals("screen", b.getJSONArray("events").getJSONObject(0).getString("kind"))
   }
 
+  // Read before it goes (n_i7y898): the same rows and fixes as iOS's MeetingCore.
+  @Test fun transcriptToRead() {
+    val lines = listOf(Transcript.Line(500, "Where is it?"), Transcript.Line(4000, "On the left"))
+    val events = listOf(
+      Transcript.Event(0, "screen", "Booking", null),
+      Transcript.Event(4000, "tap", "Booking", "Book"),
+      Transcript.Event(5000, "mark", "Booking", null),
+      Transcript.Event(6000, "other", null, null),
+    )
+    assertEquals(
+      listOf(
+        Transcript.Row.Screen(0, "Booking"), Transcript.Row.Said(500, "Where is it?", 0),
+        Transcript.Row.Tap(4000, "Book"), Transcript.Row.Said(4000, "On the left", 1), Transcript.Row.Mark(5000),
+      ),
+      Transcript.rows(lines, events),
+    )
+    assertEquals(listOf(lines[0], Transcript.Line(4000, "On the right")), Transcript.fixed(lines, 1, "  On the right \n"))
+    assertEquals(lines, Transcript.fixed(lines, 1, "   "))
+    assertEquals(lines, Transcript.fixed(lines, 5, "x"))
+  }
+
   @Test fun languageFallsBackToTheLikelyRegion() {
     val likely = { l: java.util.Locale -> mapOf("en" to "en-US", "sv" to "sv-SE")[l.language]?.let { java.util.Locale.forLanguageTag(it) } ?: l }
     val offered = setOf("en-AE", "en-GB", "en-US", "sv-SE")

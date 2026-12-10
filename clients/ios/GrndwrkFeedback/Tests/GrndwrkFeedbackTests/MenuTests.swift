@@ -44,6 +44,8 @@ final class MenuTests: XCTestCase {
     XCTAssertEqual(MenuText.recording(title: "Booking review", seconds: 724), "Recording \u{00B7} Booking review \u{00B7} 12:04")
     XCTAssertEqual(MenuText.recording(title: " ", seconds: 5), "Recording \u{00B7} 0:05")
     XCTAssertEqual(MenuText.macRecords, "Your Mac is recording this meeting")
+    XCTAssertEqual(MenuText.toRead(" Weekly check-in "), "\u{201C}Weekly check-in\u{201D} is ready to read")
+    XCTAssertEqual(MenuText.toRead(""), "A meeting is ready to read")
   }
 
   func testScreenCard() {

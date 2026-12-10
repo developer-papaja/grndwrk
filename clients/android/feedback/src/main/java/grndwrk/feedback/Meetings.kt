@@ -299,6 +299,7 @@ internal object Meetings {
       get() = when (state) {
         "recording" -> "Recording"
         "transcribing" -> "Transcribing on this phone…"
+        "review" -> "Transcribed. Read it, then send it to grndwrk."
         "waiting" -> if (way == Way.MAC) "Waiting to send to your Mac's Whisper" else "Waiting to send"
         "sending" -> "Sending"
         "sent" -> "Sent " + android.text.format.DateFormat.getTimeFormat(Env.app).format(java.util.Date(sent ?: 0L))
@@ -426,11 +427,50 @@ internal object Meetings {
     }
     val list = JSONArray()
     lines.forEach { list.put(JSONObject().put("t", it.t).put("text", it.text)) }
-    write(dir, m.put("lines", list).put("state", "waiting"))
+    // Nothing goes before the person read it and pressed Send (n_i7y898).
+    write(dir, m.put("lines", list).put("state", "review"))
     // Only the transcript is kept.
     audio.delete()
+    Bus.post(Bus.MEETING, mapOf("toRead" to (m.str("title") ?: "")))
+    return false
+  }
+
+  /** The first meeting transcribed on the phone that waits for the person to read it. */
+  val toRead: Kept? get() = kept.lastOrNull { it.state == "review" }
+
+  /** What a meeting waiting to be read holds: its lines, what was on screen, and its language. Null once it is not waiting to be read. */
+  data class ToRead(val title: String, val started: Long, val language: Locale, val lines: List<Transcript.Line>, val events: List<Transcript.Event>)
+
+  fun toRead(key: String): ToRead? {
+    val m = read(File(base, key))?.takeIf { it.str("state") == "review" } ?: return null
+    val lines = m.optJSONArray("lines") ?: JSONArray()
+    val events = m.optJSONArray("events") ?: JSONArray()
+    return ToRead(
+      m.str("title") ?: "", m.optLong("started"), m.str("language")?.let { Locale.forLanguageTag(it) } ?: language,
+      (0 until lines.length()).mapNotNull { lines.optJSONObject(it) }.map { Transcript.Line(it.optLong("t"), it.str("text") ?: "") },
+      (0 until events.length()).mapNotNull { events.optJSONObject(it) }.map { Transcript.Event(it.optLong("t"), it.str("kind") ?: "", it.str("title"), it.str("text")) },
+    )
+  }
+
+  /** The person fixed the words of one line. */
+  fun fix(key: String, index: Int, text: String) {
+    val dir = File(base, key)
+    val m = read(dir)?.takeIf { it.str("state") == "review" } ?: return
+    val lines = m.optJSONArray("lines") ?: return
+    val now = (0 until lines.length()).mapNotNull { lines.optJSONObject(it) }.map { Transcript.Line(it.optLong("t"), it.str("text") ?: "") }
+    val list = JSONArray()
+    Transcript.fixed(now, index, text).forEach { list.put(JSONObject().put("t", it.t).put("text", it.text)) }
+    write(dir, m.put("lines", list))
     Bus.post(Bus.MEETING)
-    return true
+  }
+
+  /** The person read it: it goes to grndwrk now, or once grndwrk is reachable. */
+  fun send(key: String) {
+    val dir = File(base, key)
+    val m = read(dir)?.takeIf { it.str("state") == "review" } ?: return
+    write(dir, m.put("state", "waiting"))
+    Bus.post(Bus.MEETING)
+    Env.scope.launch { flush() }
   }
 
   /** The body of `api/feedback/meeting`. */
@@ -512,6 +552,40 @@ internal object Meetings {
         }
       }
     }
+  }
+}
+
+/** A meeting's transcript as the phone shows it before sending (n_i7y898). The same as iOS's MeetingCore.rows and fixed. */
+internal object Transcript {
+  data class Line(val t: Long, val text: String)
+  data class Event(val t: Long, val kind: String, val title: String?, val text: String?)
+
+  sealed class Row {
+    data class Said(val t: Long, val text: String, val index: Int) : Row()
+    data class Screen(val t: Long, val title: String) : Row()
+    data class Tap(val t: Long, val text: String) : Row()
+    data class Mark(val t: Long) : Row()
+  }
+
+  /** What was said and what was on screen, in time order; what happened on screen comes before words said at the same time. */
+  fun rows(lines: List<Line>, events: List<Event>): List<Row> {
+    val shown = events.mapNotNull { e ->
+      when (e.kind) {
+        "screen" -> e.title?.let { Triple(e.t, 0, Row.Screen(e.t, it)) }
+        "tap" -> e.text?.let { Triple(e.t, 0, Row.Tap(e.t, it)) }
+        "mark" -> Triple(e.t, 0, Row.Mark(e.t))
+        else -> null
+      }
+    }
+    val said = lines.mapIndexed { i, l -> Triple(l.t, 1, Row.Said(l.t, l.text, i)) }
+    return (shown + said).withIndex().sortedWith(compareBy({ it.value.first }, { it.value.second }, { it.index })).map { it.value.third }
+  }
+
+  /** A line the person fixed before sending: its new words, trimmed. Empty words keep the line as it was. */
+  fun fixed(lines: List<Line>, index: Int, text: String): List<Line> {
+    val words = text.trim()
+    if (index !in lines.indices || words.isEmpty()) return lines
+    return lines.toMutableList().also { it[index] = it[index].copy(text = words.take(2000)) }
   }
 }
 

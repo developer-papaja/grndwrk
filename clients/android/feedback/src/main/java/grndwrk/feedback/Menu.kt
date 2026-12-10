@@ -66,6 +66,12 @@ internal object MenuWords {
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
   }
 
+  /** A meeting transcribed on the phone, waiting to be read before it goes: "“Weekly check-in” is ready to read". */
+  fun toRead(title: String): String {
+    val t = title.trim()
+    return if (t.isEmpty()) "A meeting is ready to read" else "“$t” is ready to read"
+  }
+
   /** The meeting bar: the phone records ("Recording · Weekly check-in · 12:04"), or it joined the Mac's. */
   fun meeting(onMac: Boolean, title: String?, elapsedMs: Long?): String {
     if (onMac) return "Your Mac is recording this meeting"
@@ -315,18 +321,23 @@ internal class Menu(private val activity: Activity) {
     accessibilityDelegate = asButton
   }
 
+  /** While a meeting runs: what records, and Mark this moment. After the phone transcribed one: Read, before it goes to grndwrk. */
   private fun meetingBar(): View? {
-    if (!Meetings.running) return null
+    val toRead = if (Meetings.running) null else Meetings.toRead
+    if (!Meetings.running && toRead == null) return null
     val dot = View(activity).apply {
-      background = circle(Colors.red)
+      background = circle(if (toRead == null) Colors.red else Colors.link)
       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    val text = activity.label(meetingWords(), 15f, palette.text, lines = 2)
-    meetingText = text
-    val mark = plain("Mark this moment", then {
+    val text = activity.label(if (toRead == null) meetingWords() else MenuWords.toRead(toRead.title), 15f, palette.text, lines = 2)
+    if (toRead == null) meetingText = text
+    val mark = if (toRead == null) plain("Mark this moment", then {
       Meetings.mark(Inspector.screen(activity).name)
       Overlay.flash("Marked")
-    })
+    }) else plain("Read", then { Overlay.readTranscript(toRead.key) }).apply {
+      contentDescription = "Read ${MenuWords.toRead(toRead.title)}"
+      tag = "grndwrk-menu-read"
+    }
     return LinearLayout(activity).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL

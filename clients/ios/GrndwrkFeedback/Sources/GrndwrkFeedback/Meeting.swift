@@ -79,6 +79,39 @@ enum MeetingCore {
     return o
   }
 
+  /// A line the person fixed before sending: its new words, trimmed. Empty words keep the line as it was.
+  static func fixed(_ lines: [Line], at index: Int, to text: String) -> [Line] {
+    let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard lines.indices.contains(index), !words.isEmpty else { return lines }
+    var out = lines
+    out[index].text = String(words.prefix(2000))
+    return out
+  }
+
+  /// One row of the transcript as the phone shows it before sending: what was said, or what was on screen then.
+  enum Row: Equatable {
+    case said(t: Int64, text: String, index: Int)
+    case screen(t: Int64, title: String)
+    case tap(t: Int64, text: String)
+    case mark(t: Int64)
+  }
+
+  /// What was said and what was on screen, in time order; what happened on screen comes before words said at the same time.
+  static func rows(_ lines: [Line], events: [Event]) -> [Row] {
+    let said = lines.enumerated().map { (t: $0.element.t, order: 1, row: Row.said(t: $0.element.t, text: $0.element.text, index: $0.offset)) }
+    let shown: [(t: Int64, order: Int, row: Row)] = events.compactMap { e in
+      switch e.kind {
+      case "screen": return e.title.map { (e.t, 0, Row.screen(t: e.t, title: $0)) }
+      case "tap": return e.text.map { (e.t, 0, Row.tap(t: e.t, text: $0)) }
+      case "mark": return (e.t, 0, Row.mark(t: e.t))
+      default: return nil
+      }
+    }
+    return (shown + said).enumerated().sorted { a, b in
+      (a.element.t, a.element.order, a.offset) < (b.element.t, b.element.order, b.offset)
+    }.map(\.element.row)
+  }
+
   /// The size of each piece of sound sent to the Mac's Whisper.
   static let pieceSize = 2 * 1024 * 1024
 
@@ -116,7 +149,8 @@ enum Meetings {
     /// phone or mac: who transcribes it.
     var transcriber: String
     var language: String
-    /// recording, transcribing, asks (whether to transcribe online), waiting (to be sent), sent or failed.
+    /// recording, transcribing, asks (whether to transcribe online), review (transcribed on the phone, waiting for the
+    /// person to read it and press Send), waiting (to be sent), sent or failed.
     var state: String
     var why: String?
     var events: [MeetingCore.Event] = []
@@ -555,10 +589,30 @@ enum Meetings {
     let lines = MeetingCore.lines(words, pauses: m.pauses)
     guard !lines.isEmpty else { return fail(m, "Nothing was heard in the recording. Send it to your Mac's Whisper, or delete it.") }
     m.lines = lines
-    m.state = "waiting"
+    // Nothing goes before the person read it and pressed Send (n_i7y898).
+    m.state = "review"
     save(m)
     // Only the transcript is kept.
     try? FileManager.default.removeItem(at: sound(m.key))
+    say("Transcribed. Read it before it goes to grndwrk: long press the grndwrk button, then Read.")
+  }
+
+  /// The first meeting transcribed on the phone that waits for the person to read it.
+  static var toRead: Meeting? { list.last { $0.state == "review" } }
+
+  /// The person fixed the words of one line.
+  static func fix(_ key: String, line index: Int, to text: String) {
+    guard var m = list.first(where: { $0.key == key }), m.state == "review", let lines = m.lines else { return }
+    m.lines = MeetingCore.fixed(lines, at: index, to: text)
+    save(m)
+  }
+
+  /// The person read it: it goes to grndwrk now, or once grndwrk is reachable.
+  static func send(_ key: String) {
+    guard var m = list.first(where: { $0.key == key }), m.state == "review" else { return }
+    m.state = "waiting"
+    save(m)
+    Task { await work() }
   }
 
   private static func cut(_ asset: AVURLAsset, from start: Double, length: Double) async -> URL? {

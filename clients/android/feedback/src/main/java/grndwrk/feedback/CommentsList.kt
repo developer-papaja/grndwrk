@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
  * many were sent. Each opens its own list, and each comment its own page.
  * The refresh button checks again.
  */
-internal class CommentsList(private val activity: Activity, private val start: Mode) {
+internal class CommentsList(private val activity: Activity, private val start: Mode, private val read: String? = null) {
   enum class Mode { OVERVIEW, TO_TEST, WAITING, SENT, MEETINGS }
 
   private sealed class Page {
@@ -31,6 +31,8 @@ internal class CommentsList(private val activity: Activity, private val start: M
     data class One(var item: Outbox.Item) : Page()
     /** Something ready to test that is not this phone's own comment: a thought, or another app's comment. */
     data class Test(val item: Tests.Item) : Page()
+    /** A meeting the phone transcribed, read before it goes to grndwrk (n_i7y898). */
+    data class Transcript(val key: String) : Page()
   }
 
   private val a = activity
@@ -80,7 +82,10 @@ internal class CommentsList(private val activity: Activity, private val start: M
     }
     stack += Page.List(Mode.OVERVIEW)
     if (start != Mode.OVERVIEW) stack += Page.List(start)
-    subs = listOf(Bus.CONNECTION, Bus.OUTBOX, Bus.RELAY, Bus.STORE, Bus.TESTS, Bus.MEETING).map { name -> Bus.on(name) { if (stack.lastOrNull() is Page.List) build() } }
+    if (read != null) stack += Page.Transcript(read)
+    subs = listOf(Bus.CONNECTION, Bus.OUTBOX, Bus.RELAY, Bus.STORE, Bus.TESTS, Bus.MEETING).map { name ->
+      Bus.on(name) { if (stack.lastOrNull() is Page.List || (name == Bus.MEETING && stack.lastOrNull() is Page.Transcript)) build() }
+    }
     Overlay.track(dialog) {
       subs.forEach { it() }
       subs = emptyList()
@@ -140,6 +145,7 @@ internal class CommentsList(private val activity: Activity, private val start: M
       is Page.List -> list(page.mode)
       is Page.One -> one(page)
       is Page.Test -> test(page.item)
+      is Page.Transcript -> transcript(page.key)
     }
   }
 
@@ -417,7 +423,11 @@ internal class CommentsList(private val activity: Activity, private val start: M
       val icon = View(a).apply { background = circle(color) }
       val started = java.util.Date(k.started)
       val secondary = "${dates.first.format(started)} ${dates.second.format(started)} · ${k.words}"
-      val tap: (() -> Unit)? = if (k.state == "failed") ({ failedMeeting(k) }) else null
+      val tap: (() -> Unit)? = when (k.state) {
+        "failed" -> ({ failedMeeting(k) })
+        "review" -> ({ push(Page.Transcript(k.key)) })
+        else -> null
+      }
       val r = line(icon, a.dp(12), k.title.ifEmpty { "A meeting" }, secondary, null, tap, lines = 4)
       if (k.state != "recording") r.setOnLongClickListener {
         Choices(a, k.title.ifEmpty { "A meeting" }, "").add("Delete", destructive = true) { Meetings.delete(k.key) }.show()
@@ -432,6 +442,66 @@ internal class CommentsList(private val activity: Activity, private val start: M
       else "Only the transcript is kept: the sound is deleted once it is transcribed, and the transcript once it reached grndwrk. Sent ones leave this list after a day. Hold a row to delete it.",
     )
   }
+
+  /** Read it, fix a word on a tap, then Send to grndwrk or Delete. Nothing goes before Send. */
+  private fun transcript(key: String) {
+    val m = Meetings.toRead(key)
+    // Sent, deleted, or no longer waiting to be read: back to the list.
+    if (m == null) {
+      stack.removeAll { it is Page.Transcript }
+      return build()
+    }
+    title.text = m.title.ifEmpty { "A meeting" }
+    val started = java.util.Date(m.started)
+    body.addView(a.label("${dates.first.format(started)} ${dates.second.format(started)} · ${m.language.getDisplayName(java.util.Locale.getDefault())}", 13f, palette.secondary).apply {
+      setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(8))
+    })
+    val group = group()
+    for (r in Transcript.rows(m.lines, m.events)) {
+      if (group.childCount > 0 && r is Transcript.Row.Said) group.addView(divider())
+      group.addView(
+        when (r) {
+          is Transcript.Row.Said -> said(key, r)
+          is Transcript.Row.Screen -> onScreen("On ${r.title}", r.t)
+          is Transcript.Row.Tap -> onScreen("Tapped “${r.text}”", r.t)
+          is Transcript.Row.Mark -> onScreen("Marked this moment", r.t)
+        },
+      )
+    }
+    body.addView(group)
+    footer("Only this phone has it until you press Send. Tap a line to fix a word.")
+    val send = button("Send to grndwrk", Glyph.SEND, Colors.link, filled = true) {
+      Meetings.send(key)
+      pop()
+    }
+    send.contentDescription = "Send to grndwrk"
+    body.addView(send, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(16) })
+    val delete = button("Delete", Glyph.TRASH, Colors.red) {
+      alert(a, "Delete this meeting?", "The transcript is deleted from this phone and never goes to grndwrk.", positive = Choice("Delete") { _ -> Meetings.delete(key) })
+    }
+    body.addView(delete, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
+  }
+
+  /** A line said: its time small above it, the words large; a tap fixes the words. */
+  private fun said(key: String, r: Transcript.Row.Said): View {
+    val time = MenuWords.elapsed(r.t)
+    val row = vertical(a, a.dp(2), a.label(time, 12f, palette.secondary), a.label(r.text, 16f, palette.text, lines = 50)).apply {
+      setPadding(a.dp(16), a.dp(10), a.dp(16), a.dp(10))
+      isClickable = true
+      isFocusable = true
+      background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(palette.line), null, ColorDrawable(Color.WHITE))
+      contentDescription = "$time. ${r.text}"
+      tag = "grndwrk-transcript-line"
+      setOnClickListener {
+        alert(a, "Fix the words at $time", null, positive = Choice("Save") { text -> Meetings.fix(key, r.index, text) }, field = "The words said" to r.text)
+      }
+    }
+    return row
+  }
+
+  /** What was on screen: small and grey, between what was said. */
+  private fun onScreen(words: String, t: Long): View =
+    a.label("$words · ${MenuWords.elapsed(t)}", 13f, palette.secondary).apply { setPadding(a.dp(16), a.dp(6), a.dp(16), a.dp(6)) }
 
   private fun failedMeeting(k: Meetings.Kept) {
     val sheet = Choices(a, k.title.ifEmpty { "A meeting" }, k.why ?: "")

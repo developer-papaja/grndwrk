@@ -733,7 +733,9 @@ final class OverlayController: UIViewController {
   // MARK: Meetings
 
   /// Start a meeting: join the one the Mac records, or record here with a title.
-  func startMeeting() {
+  /// Start a meeting: a title, the line to tell the others and, when the phone transcribes, the language
+  /// it will be transcribed in, the last choice ready (n_izim2g). `title` keeps what was typed across Change language.
+  func startMeeting(title typed: String = "") {
     Task {
       if Outbox.isNear, await Meetings.onMac() != nil {
         if case .joined = await Meetings.start(title: "") { flash("Your Mac is recording this meeting; this phone adds what it shows.") }
@@ -744,9 +746,14 @@ final class OverlayController: UIViewController {
         alert.addAction(UIAlertAction(title: "OK", style: .cancel))
         return present(alert, animated: true)
       }
-      let alert = UIAlertController(title: "Start a meeting", message: "Tell the others: \u{201C}\(Meetings.tellOthers)\u{201D}", preferredStyle: .alert)
-      alert.addTextField { $0.placeholder = "What is it about?"; $0.autocapitalizationType = .sentences }
-      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+      let onPhone = Meetings.transcriber == "phone"
+      let language = onPhone ? "\n\nTranscribed in \(Meetings.name(Meetings.language)) on this phone. You read it before it goes to grndwrk." : ""
+      let alert = UIAlertController(title: "Start a meeting", message: "Tell the others: \u{201C}\(Meetings.tellOthers)\u{201D}" + language, preferredStyle: .alert)
+      alert.addTextField {
+        $0.placeholder = "What is it about?"
+        $0.autocapitalizationType = .sentences
+        $0.text = typed
+      }
       alert.addAction(UIAlertAction(title: "Start", style: .default) { [weak self] _ in
         let title = alert.textFields?.first?.text ?? ""
         Task {
@@ -757,8 +764,20 @@ final class OverlayController: UIViewController {
           }
         }
       })
+      if onPhone {
+        alert.addAction(UIAlertAction(title: "Change language", style: .default) { [weak self] _ in
+          let title = alert.textFields?.first?.text ?? ""
+          self?.chooseLanguage { self?.startMeeting(title: title) }
+        })
+      }
+      alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
       present(alert, animated: true)
     }
+  }
+
+  /// Read a meeting the phone transcribed, before it goes to grndwrk.
+  func readTranscript(_ key: String) {
+    present(UINavigationController(rootViewController: TranscriptController(key: key)), animated: true)
   }
 
   func chooseTranscriber() {
@@ -771,8 +790,9 @@ final class OverlayController: UIViewController {
     present(sheet, animated: true)
   }
 
-  func chooseLanguage() {
-    let nav = UINavigationController(rootViewController: LanguageController())
+  /// The language meetings are transcribed in. `then` runs once one is picked and the list is gone.
+  func chooseLanguage(then: (() -> Void)? = nil) {
+    let nav = UINavigationController(rootViewController: LanguageController(then: then))
     present(nav, animated: true)
   }
 
