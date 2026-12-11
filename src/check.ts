@@ -1,5 +1,7 @@
 import { join, relative } from 'node:path'
-import { handsOverTest } from './shared/thread.js'
+import { entryKind, handsOverTest, ruleOf } from './shared/entries.js'
+import { testEntryIndex, testSteps } from './shared/feedback.js'
+import { appendEntry, splitBody, splitQuestions } from './shared/thread.js'
 import { readdir, readFile } from './store/fs.js'
 import { readMatter } from './store/matter.js'
 import { entryFileTime } from './store/threads.js'
@@ -13,7 +15,7 @@ import { entryFileTime } from './store/threads.js'
  */
 export interface Finding {
   file: string
-  kind: 'error' | 'fix' | 'question'
+  kind: 'error' | 'fix' | 'question' | 'disguised'
   message: string
 }
 
@@ -68,24 +70,63 @@ export async function checkMap(gwDir: string): Promise<Finding[]> {
       else findings.push({ file: at, kind: 'error', message: `Not named like a thread entry, so the map leaves it out. Name it <Unix time in milliseconds>-<two lowercase letters or digits>.md, such as ${Date.now()}-a7.md, with the time it was written.` })
     }
     const entries = files.filter((f) => entryFileTime(f) !== null).sort((a, b) => (entryFileTime(a) ?? 0) - (entryFileTime(b) ?? 0) || (a < b ? -1 : 1))
+    // The thread as the map reads it, to know which questions are still open.
+    let body = ''
+    const asks: { at: string; text: string; n: number }[] = []
     for (const file of entries) {
       const m = await read(join(gwDir, 'threads', owner, file))
       const who = String(m?.data.who ?? '').trim().toLowerCase()
-      if (who === 'claude-asks') open++
-      else if (who === 'you') open = 0
-      // Steps to test what was built close nothing, so they hide nothing either.
-      else if (who === 'claude' && open && !handsOverTest(m?.content ?? '')) {
-        findings.push({ file: rel(join(gwDir, 'threads', owner, file)), kind: 'question', message: `A plain claude entry right after ${open} open question${open > 1 ? 's' : ''} closes ${open > 1 ? 'them' : 'it'}. If ${open > 1 ? 'they are' : 'it is'} still open, make this entry claude-asks or put it in the question.` })
+      const at = rel(join(gwDir, 'threads', owner, file))
+      if (who !== 'you' && who !== 'claude' && who !== 'claude-asks') continue
+      const text = m?.content ?? ''
+      if (text.trim()) {
+        body = appendEntry(body, who, text, String(m?.data.date ?? ''))
+        if (who === 'claude-asks') asks.push({ at, text, n: splitBody(body).entries.length - 1 })
+      }
+      // What each kind does comes from one table, the one the rules give agents (src/shared/entries.ts).
+      const kind = entryKind(who, text)
+      if (kind === 'asks') open++
+      else if (kind === 'answer' || kind === 'remark') open = 0
+      else if (ruleOf(kind).closes === 'all' && open) {
+        findings.push({ file: at, kind: 'question', message: `A plain claude entry right after ${open} open question${open > 1 ? 's' : ''} closes ${open > 1 ? 'them' : 'it'}. If ${open > 1 ? 'they are' : 'it is'} still open, make this entry claude-asks or put it in the question.` })
         open = 0
       }
     }
+    // A disguise matters while the person still has to read it: history that was answered stays as it is.
+    const read2 = splitBody(body).entries
+    // A hand-over written as a question, while it is the round to test now.
+    const round = testEntryIndex(read2)
+    for (const a of asks) if (read2[a.n]?.open || a.n === round) findings.push(...disguised(a.at, a.text))
   }
   return findings
 }
 
+/** An id with nothing else: `n_k2m4ab`, `(p_k2m4)`, `` `s_q6fool` ``. */
+const ID_ONLY = /^[\s(`*_"']*(?:n|p|pe|s|f|r|sg|v)_[a-z0-9]{4,12}[\s)`*_"'.]*$/i
+
+/**
+ * One kind of entry dressed as another (n_d4yjtm): a question that holds
+ * steps to test (work handed over, which only shows as Ready to test as a
+ * plain claude entry), a question that asks nothing, an option that names
+ * something only by its id, which the person cannot read.
+ */
+export function disguised(file: string, text: string): Finding[] {
+  const out: Finding[] = []
+  if (handsOverTest(text) || testSteps(text).steps.length) out.push({ file, kind: 'disguised', message: 'A question that holds steps to test. Work handed over is a claude entry (who: claude) with the To test: list, so it shows under Ready to test and closes nothing. If two rules seemed to ask for this, write a claude entry starting "Rules do not fit:" instead, naming them.' })
+  // A disguised hand-over is no question at all: said once, above.
+  const handOver = out.length > 0
+  splitQuestions(handOver ? testSteps(text).fix : text).forEach((q, i, all) => {
+    const which = all.length > 1 ? `Question ${i + 1}` : 'The question'
+    if (!handOver && q.question.trim() && !q.question.includes('?')) out.push({ file, kind: 'disguised', message: `${which} asks nothing: it has no "?". Write it as a question the person can answer, or as a claude entry if it only tells them something.` })
+    const bare = q.options.filter((o) => ID_ONLY.test(o))
+    if (bare.length) out.push({ file, kind: 'disguised', message: `${which} has ${bare.length === 1 ? 'an option' : `${bare.length} options`} naming something only by its id (${bare.map((o) => o.trim()).join(', ')}). Name it in words; the id may follow.` })
+  })
+  return out
+}
+
 export function formatFindings(findings: Finding[]): string {
   if (!findings.length) return 'Every file in the map reads.'
-  const label = { error: 'Does not read', fix: 'Fix', question: 'Hidden question' }
+  const label = { error: 'Does not read', fix: 'Fix', question: 'Hidden question', disguised: 'Disguised entry' }
   // Messages quote the files, which can come from anyone through git: no control characters reach the terminal.
   // Newlines too: a file name holding one could print a line of its own that reads as grndwrk's (an Update line agents act on).
   const plain = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')

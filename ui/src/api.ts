@@ -232,3 +232,11 @@ export const readTeamProject = async (_url: string): Promise<TeamProjectRead> =>
 }
 export const signInToProject = async (_url: string, _token: string) => 'All projects is on the page on a team\'s store'
 export const openProjectPage = (_url: string, _nodeId = '') => {}
+
+/** A rule file's difference from what grndwrk ships (n_d4yjtm): lines kept, removed (yours) and added (grndwrk's), with gaps between. */
+export type RuleDiffLine = { op: ' ' | '-' | '+'; text: string } | { op: 'gap'; count: number }
+export const fetchRuleDifference = (file: string) => request<{ file: string; state: string; lines: RuleDiffLine[] }>('GET', `/api/rules/difference?file=${encodeURIComponent(file)}`)
+export const chooseRuleFile = (file: string, choice: 'update' | 'keep') => request<{ file: string; choice: string }>('POST', '/api/rules/choose', { file, choice })
+/** "Rules do not fit:" entries agents wrote, each with a link to report it to grndwrk. */
+export interface RulesDoNotFit { owner: string; run: string; date: string; rules: (string | null)[]; line: string; issue: string }
+export const fetchRulesDoNotFit = () => request<RulesDoNotFit[]>('GET', '/api/rules/do-not-fit').catch(() => [] as RulesDoNotFit[])

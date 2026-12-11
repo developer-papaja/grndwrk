@@ -1,0 +1,1 @@
+**Change only what changed.** On a re-run, leave every file exactly as it is, byte for byte, unless something it says is no longer true: do not reword, reorder or reformat what is already there. Two people running this command on their own branches then make the same changes or none, and git merges them.

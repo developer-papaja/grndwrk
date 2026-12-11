@@ -42,9 +42,18 @@ export function testEntryIndex(entries: { who: string; text: string }[]): number
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i]
     if (e.who === 'you' && /^\s*Tested\b/.test(e.text)) return -1
-    if (e.who === 'claude' && testSteps(e.text).steps.length) return i
+    if (holdsTestRound(e)) return i
   }
   return -1
+}
+
+/**
+ * An entry that hands over steps to test: the agent's, or a question holding
+ * them. A hand-over written as a question by mistake is still taken for what it
+ * is, so the work shows under Ready to test (`grndwrk check` names it, n_d4yjtm).
+ */
+export function holdsTestRound(e: { who: string; text: string }): boolean {
+  return (e.who === 'claude' || e.who === 'claude-asks') && testSteps(e.text).steps.length > 0
 }
 
 /**
@@ -172,8 +181,8 @@ export function roundChecks(entries: { who: string; text: string }[], at: number
   const checks = [...own.checks]
   for (const e of entries.slice(at + 1)) {
     if (e.who === 'you' && /^\s*Tested\b/.test(e.text)) break
+    if (holdsTestRound(e)) break
     if (e.who !== 'claude') continue
-    if (testSteps(e.text).steps.length) break
     for (const [n, c] of checkedSteps(e.text)) if (n < checks.length) checks[n] = c
   }
   return checks

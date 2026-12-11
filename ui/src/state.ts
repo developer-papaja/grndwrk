@@ -29,6 +29,8 @@ import { parseCapture, sameTitle } from './capture'
 import { fetchProject, fetchWaiting, saveWaiting, savePersonalInfo, fetchDiscuss, saveDiscuss, saveAnswerBy, type WaitingState, type Discuss } from './api'
 import { fetchShared, saveProduct, segmentOnlyHere, segmentSameAs, setSharedExcept } from './api'
 import { createFeature, deleteFeature, fetchFeatures, updateFeature } from './api'
+import { entryKind } from '../../src/shared/entries'
+import { chooseRuleFile, fetchRuleDifference, fetchRulesDoNotFit, type RuleDiffLine, type RulesDoNotFit } from './api'
 import { PAGE, session, signIn, signOut, acceptHanded, declineHanded, fetchReleases, fetchViews, createView, updateView, deleteView, teamProjects, readTeamProject, signInToProject, openProjectPage, SignInThere, type TeamProject, type TeamProjectRead } from './api'
 import { searchThoughts } from '../../src/shared/overview'
 import { releaseLabel, releasesOf, type Release } from '../../src/shared/releases'
@@ -2084,7 +2086,7 @@ export const state = Alpine.reactive({
     if (!n || !files.length) return []
     const t = this.thread
     const ms = (i: number) => Number(/^(\d{9,13})-/.exec(t[i]?.run ?? '')?.[1] ?? 0)
-    const rounds = t.map((e, i) => (e.who === 'claude' && this.testSteps(e.text).steps.length ? i : -1)).filter((i) => i >= 0)
+    const rounds = t.map((e, i) => ((e.who === 'claude' || e.who === 'claude-asks') && this.testSteps(e.text).steps.length ? i : -1)).filter((i) => i >= 0)
     const at = rounds.indexOf(entry)
     if (at < 0) return []
     const from = at > 0 ? ms(rounds[at - 1]) : 0
@@ -2637,7 +2639,7 @@ export const state = Alpine.reactive({
   pastTest(entry: number, count: number): { marks: ('ok' | 'bad' | undefined)[]; result: '' | 'works' | 'fails' } {
     const marks: ('ok' | 'bad' | undefined)[] = Array(count).fill(undefined)
     const after = this.thread.slice(entry + 1)
-    const nextRound = after.findIndex((e) => e.who === 'claude' && testSteps(e.text).steps.length > 0)
+    const nextRound = after.findIndex((e) => (e.who === 'claude' || e.who === 'claude-asks') && testSteps(e.text).steps.length > 0)
     const tested = (nextRound < 0 ? after : after.slice(0, nextRound)).find((e) => e.who === 'you' && /^Tested /.test(e.text.trim()))
     if (!tested) return { marks, result: '' }
     if (/^Tested [^:\n]*: (it works|approved)\b/.test(tested.text.trim())) return { marks: marks.map(() => 'ok'), result: 'works' }
@@ -2871,7 +2873,7 @@ export const state = Alpine.reactive({
     const t = this.thread
     const starts: number[] = []
     for (let i = t.length - 1; i >= 0; i--) {
-      if (t[i].who === 'claude' && this.testSteps(t[i].text).steps.length) {
+      if ((t[i].who === 'claude' || t[i].who === 'claude-asks') && this.testSteps(t[i].text).steps.length) {
         starts.push(i)
         break
       }
@@ -2951,6 +2953,11 @@ export const state = Alpine.reactive({
     const u = (this.project.updates ?? {}) as { current?: unknown; rules?: unknown; installed_by?: unknown; latest?: unknown; changed?: unknown }
     const current = typeof u.current === 'string' ? u.current : ''
     const lines: { id: string; text: string; command: string }[] = []
+    // A grndwrk that lists each rule file says it file by file below (ruleFileRows), with Update and Keep mine.
+    if (Array.isArray((u as { files?: unknown }).files)) {
+      if (typeof u.latest === 'string' && u.latest) lines.push({ id: 'npm', text: `grndwrk ${u.latest} is out (this is ${current}). Update it, then run grndwrk init in each project.`, command: 'npm install -g grndwrk' })
+      return lines
+    }
     if (typeof u.rules === 'number' && u.rules > 0) {
       const by = typeof u.installed_by === 'string' && u.installed_by !== current ? `, installed by grndwrk ${u.installed_by}` : ''
       lines.push({ id: 'rules', text: `Your agent works by rules older than this grndwrk (${current}${by}): ${u.rules} file${u.rules > 1 ? 's' : ''}. Run grndwrk init in this project to update them; files you changed are kept.`, command: 'grndwrk init' })
@@ -2960,6 +2967,96 @@ export const state = Alpine.reactive({
     if (changed.length) lines.push({ id: 'changed', text: `You changed ${changed.length === 1 ? 'a file' : `${changed.length} files`} of grndwrk's, and this grndwrk has a newer one: ${changed.join(', ')}. Yours ${changed.length === 1 ? 'is' : 'are'} kept. Ask your agent what is new; it compares the two.`, command: 'npx grndwrk check' })
     if (typeof u.latest === 'string' && u.latest) lines.push({ id: 'npm', text: `grndwrk ${u.latest} is out (this is ${current}). Update it, then run grndwrk init in each project.`, command: 'npm install -g grndwrk' })
     return lines
+  },
+  /**
+   * The rule and command files your agent follows that differ from what this
+   * grndwrk ships (n_d4yjtm), each with Show the difference, Update and Keep
+   * mine. One the person kept is not listed until grndwrk's changes.
+   */
+  get ruleFileRows(): { file: string; state: string; label: string }[] {
+    const u = (this.project.updates ?? {}) as { files?: unknown }
+    if (!Array.isArray(u.files)) return []
+    const words: Record<string, string> = { new: 'New in this grndwrk, not in your project yet', behind: 'As grndwrk wrote it; grndwrk has a newer one', changed: 'Changed since grndwrk wrote it' }
+    return u.files
+      .filter((f): f is { file: string; state: string } => !!f && typeof f.file === 'string' && typeof f.state === 'string')
+      .map((f) => ({ file: f.file, state: f.state, label: words[f.state] ?? f.state }))
+  },
+  get ruleFilesIntro(): string {
+    const n = this.ruleFileRows.length
+    const current = String((this.project.updates as { current?: unknown } | undefined)?.current ?? '')
+    return `${n === 1 ? 'One file' : `${n} files`} your agent follows ${n === 1 ? 'differs' : 'differ'} from what this grndwrk${current ? ` (${current})` : ''} ships. Look at each and choose: Update writes grndwrk's (a file you changed is backed up first in .grndwrk/backup/rules/), Keep mine leaves yours until grndwrk's changes.`
+  },
+  /** The difference open under one rule file, read only: yours removed, grndwrk's added. */
+  ruleDiff: null as null | { file: string; lines: RuleDiffLine[]; error?: string },
+  ruleBusy: '',
+  async toggleRuleDifference(file: string) {
+    if (this.ruleDiff && this.ruleDiff.file === file) {
+      this.ruleDiff = null
+      return
+    }
+    this.ruleDiff = { file, lines: [] }
+    try {
+      const d = await fetchRuleDifference(file)
+      if (this.ruleDiff && this.ruleDiff.file === file) this.ruleDiff = { file, lines: d.lines }
+    } catch (err) {
+      if (this.ruleDiff && this.ruleDiff.file === file) this.ruleDiff = { file, lines: [], error: errorText(err) }
+    }
+  },
+  ruleDiffShown(file: string): boolean {
+    return !!this.ruleDiff && this.ruleDiff.file === file
+  },
+  /** One line of the difference as the view draws it: its sign, words and color. */
+  ruleDiffLine(l: RuleDiffLine): { sign: string; text: string; tone: string } {
+    if (l.op === 'gap') return { sign: '', text: `${l.count} line${l.count === 1 ? '' : 's'} the same`, tone: 'text-fog/40 italic' }
+    if (l.op === '+') return { sign: '+', text: l.text, tone: 'bg-emerald-400/10 text-emerald-200' }
+    if (l.op === '-') return { sign: '-', text: l.text, tone: 'bg-rose-400/10 text-rose-200' }
+    return { sign: '', text: l.text, tone: 'text-fog/60' }
+  },
+  async chooseRule(file: string, choice: 'update' | 'keep') {
+    this.ruleBusy = file
+    try {
+      await chooseRuleFile(file, choice)
+      if (this.ruleDiff && this.ruleDiff.file === file) this.ruleDiff = null
+      this.project = await fetchProject()
+      this.flash(choice === 'update' ? `Updated ${file} to grndwrk's.` : `Kept yours: ${file}. Not asked again until grndwrk's changes.`)
+    } catch (err) {
+      this.flash(errorText(err))
+    } finally {
+      this.ruleBusy = ''
+    }
+  },
+  /** An entry that asks the person something, by the table of entries: a hand-over written as a question is shown as work to test (n_d4yjtm). */
+  asksQuestion(e: { who: string; text: string }): boolean {
+    return e.who === 'claude-asks' && entryKind('claude-asks', this.entryWords(e.text)) === 'asks'
+  },
+  /** "Rules do not fit:" entries agents wrote in the map, newest first, to report to grndwrk. */
+  rulesDoNotFit: [] as RulesDoNotFit[],
+  async loadRulesDoNotFit() {
+    this.rulesDoNotFit = await fetchRulesDoNotFit()
+  },
+  rulesTimer: 0 as ReturnType<typeof setTimeout> | 0,
+  /** Read again shortly after a thread changed, once for a burst of changes. */
+  rulesDoNotFitSoon() {
+    if (this.rulesTimer) clearTimeout(this.rulesTimer)
+    this.rulesTimer = setTimeout(() => void this.loadRulesDoNotFit(), 800)
+  },
+  /** What a "Rules do not fit" entry is on, in words: the thought's, screen's or persona's title. */
+  rulesDoNotFitWhere(r: RulesDoNotFit): string {
+    const n = this.nodes[r.owner]
+    if (n) return n.title
+    const s = this.screens.find((x) => x.id === r.owner)
+    if (s) return s.title
+    const p = this.personas.find((x) => x.id === r.owner)
+    return p ? p.name : r.owner
+  },
+  rulesDoNotFitNames(r: RulesDoNotFit): string {
+    const name = (x: string | null) => (x ? `“${x}”` : 'a rule named in other words')
+    return `${name(r.rules[0])} and ${name(r.rules[1])}`
+  },
+  openRulesDoNotFit(r: RulesDoNotFit) {
+    if (this.nodes[r.owner]) this.goToNode(r.owner)
+    else if (this.screens.some((x) => x.id === r.owner)) this.openScreen(r.owner)
+    else if (this.personas.some((x) => x.id === r.owner)) this.openPersona(r.owner)
   },
   /** The project's name for the rail: project.md's name, or the folder's. */
   get projectLabel(): string {

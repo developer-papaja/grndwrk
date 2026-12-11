@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asSkill, init } from '../src/init.js'
+import { shippedText } from '../src/rules.js'
 import { readMatter } from '../src/store/matter.js'
-import { noMapMessage, PACKAGE_ROOT } from '../src/root.js'
+import { noMapMessage } from '../src/root.js'
 
 let root: string
 beforeEach(async () => {
@@ -18,7 +19,7 @@ afterEach(async () => {
 })
 
 const command = (name: string) => join(root, '.claude', 'commands', name)
-const shipped = (name: string) => readFile(join(PACKAGE_ROOT, 'commands', name), 'utf8')
+const shipped = async (name: string) => shippedText(`commands/${name}`)
 
 describe('init', () => {
   it('installs the commands as skills for Codex and Cursor, and the map rules as AGENTS.md and a skill', async () => {
@@ -28,7 +29,7 @@ describe('init', () => {
     expect(skill.data.description).toMatch(/ready to build/)
     expect(skill.data['disable-model-invocation']).toBe(true)
     expect(skill.content).toBe(readMatter(await shipped('readiness.md')).content)
-    const rules = await readFile(join(PACKAGE_ROOT, 'templates', 'CLAUDE.md'), 'utf8')
+    const rules = shippedText('templates/CLAUDE.md')
     expect(await readFile(join(root, '.grndwrk', 'AGENTS.md'), 'utf8')).toBe(rules)
     const map = readMatter(await readFile(join(root, '.agents', 'skills', 'grndwrk-map', 'SKILL.md'), 'utf8'))
     expect(map.data.name).toBe('grndwrk-map')
@@ -136,7 +137,7 @@ describe('init', () => {
     const sum = (await import('node:crypto')).createHash('sha256').update(old).digest('hex').slice(0, 16)
     await writeFile(join(root, '.groundwork', 'commands.json'), JSON.stringify({ '.groundwork/CLAUDE.md': sum }))
     await init(root)
-    expect(await readFile(join(root, '.grndwrk', 'CLAUDE.md'), 'utf8')).toBe(await readFile(join(PACKAGE_ROOT, 'templates', 'CLAUDE.md'), 'utf8'))
+    expect(await readFile(join(root, '.grndwrk', 'CLAUDE.md'), 'utf8')).toBe(shippedText('templates/CLAUDE.md'))
     expect(Object.keys(JSON.parse(await readFile(join(root, '.grndwrk', 'commands.json'), 'utf8')))).not.toContain('.groundwork/CLAUDE.md')
   })
 
@@ -176,7 +177,7 @@ describe('init', () => {
   it('gives Claude the map rules in .grndwrk/CLAUDE.md, and keeps them when the person changed them', async () => {
     const rules = join(root, '.grndwrk', 'CLAUDE.md')
     await init(root)
-    const shippedRules = await readFile(join(PACKAGE_ROOT, 'templates', 'CLAUDE.md'), 'utf8')
+    const shippedRules = shippedText('templates/CLAUDE.md')
     expect(await readFile(rules, 'utf8')).toBe(shippedRules)
     expect(shippedRules).toContain('built:')
     expect(await readFile(join(root, '.grndwrk', '.gitignore'), 'utf8')).toContain('local.json')
