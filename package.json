@@ -67,7 +67,7 @@
     "@types/alpinejs": "^3.17.0",
     "@types/node": "^26.6.4",
     "@vue/reactivity": "^3.5.43",
-    "dompurify": "^3.4.17",
+    "dompurify": "3.5.0",
     "marked": "^18.1.1",
     "modern-screenshot": "4.7.0",
     "playwright-core": "1.64.0",
