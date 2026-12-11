@@ -244,6 +244,9 @@ const handlers = {
     else if (event.type === 'device:request') state.addDeviceRequest(event.device)
     else if (event.type === 'device:done') void state.loadSiteRequests()
     else if (event.type === 'relay:waiting') void state.loadRelay()
+    else if (event.type === 'meeting:live') {
+      if (state.rec?.id === event.id) void state.loadLive()
+    }
     else if (event.type === 'site:done') {
       state.dropSiteRequest(event.origin)
       void state.loadSiteRequests()

@@ -10,6 +10,9 @@ const decode = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').re
 /** Every Alpine expression in the map's page, with its line. */
 function expressions(): { name: string; value: string; line: number }[] {
   const out: { name: string; value: string; line: number }[] = []
+  // Lines counted as the matches go, not from the start each time: the page is long.
+  let line = 1
+  let at = 0
   for (const m of html.matchAll(/\s((?:x-|@|:)[\w.:-]+)="([^"]*)"/g)) {
     const name = m[1]
     // Not expressions: names, CSS classes for transitions, a place to teleport to.
@@ -17,7 +20,8 @@ function expressions(): { name: string; value: string; line: number }[] {
     let value = decode(m[2])
     if (name === 'x-for') value = value.replace(/^\s*\(?[^)]*?\)?\s+(in|of)\s+/, '')
     if (!value.trim()) continue
-    out.push({ name, value, line: html.slice(0, m.index).split('\n').length })
+    for (; at < (m.index ?? 0); at++) if (html.charCodeAt(at) === 10) line++
+    out.push({ name, value, line })
   }
   return out
 }

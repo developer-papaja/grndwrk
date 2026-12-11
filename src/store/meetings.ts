@@ -8,6 +8,7 @@ import { updateScreen, listScreens } from './screens.js'
 import { createFeature, listFeatures, updateFeature } from './features.js'
 import { appendAnswer, appendEntry, questions, sameQuestion } from '../shared/thread.js'
 import { setReask } from './waiting.js'
+import { listPersonas, updatePersona } from './personas.js'
 import { cleanText } from '../shared/text.js'
 
 /**
@@ -407,7 +408,11 @@ export async function setAsideProposals(gwDir: string, id: string): Promise<void
 }
 
 /** The thought, screen or feature an item is about, and how to write to its thread. */
-async function owner(gwDir: string, store: NodeStore, on: string): Promise<{ id: string; body: string; write: (body: string) => Promise<unknown> } | null> {
+export async function owner(gwDir: string, store: NodeStore, on: string): Promise<{ id: string; body: string; write: (body: string) => Promise<unknown> } | null> {
+  if (on.startsWith('pe_')) {
+    const pe = (await listPersonas(gwDir)).find((x) => x.id === on)
+    return pe ? { id: pe.id, body: pe.body, write: (body) => updatePersona(gwDir, pe.id, { body }) } : null
+  }
   if (on.startsWith('n_')) {
     const n = await store.get(on).catch(() => null)
     return n ? { id: n.id, body: n.body, write: (body) => store.update(n.id, { body }) } : null

@@ -121,11 +121,18 @@ export type MeetingOutcome = 'answer' | 'note' | 'unclear' | 'thought' | 'featur
 export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer' | 'note' | 'unclear' | 'question' | 'feature'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; screens?: string[]; unsure?: string; state: 'open' | 'added' | 'dropped'; added?: string; outcome?: MeetingOutcome | 'decision' | 'comment' | 'question'; problem?: string; undoable?: boolean }
 export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen'; who?: 'You' | 'The call' }
 export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; call?: boolean; problems?: { id: string; why: string }[]; proposing?: boolean; proposingSince?: number; proposeProblem?: string; proposeWhy?: 'missing' | 'failed' | 'timeout' | 'stopped' }
-export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string; call?: boolean }
+export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string; call?: boolean; live?: boolean; liveProblem?: string }
+/** Live help in a meeting (n_cwrz7t): a suggestion from the person's agent, tagged with the question it belongs to. */
+export interface LiveSuggestion { id: string; kind: 'followup' | 'explain' | 'answer'; text: string; why?: string; picks?: string[]; key: string; on?: string; about: string; question?: string; at: number; trigger: 'talk' | 'moved' | 'asked'; state: 'new' | 'used' | 'dismissed' | 'added' }
+export interface LiveStatus { on: boolean; problem?: string; busy?: { key: string; about: string; since: number }; waiting?: { key: string; about: string }; listening: boolean; subject?: { key: string; kind: string; id?: string; about: string; question?: string }; heard: { t: number; text: string; who?: string }[]; suggestions: LiveSuggestion[] }
 export interface Transcriber { command: boolean; model: string | null }
 // Recording a meeting on this Mac (n_izim2g step 2).
 export const fetchCurrentMeeting = () => request<{ meeting: RecordingMeeting | null; transcriber: Transcriber }>('GET', '/api/meetings/current')
-export const startMeetingCall = (title: string, call = false) => request<RecordingMeeting>('POST', '/api/meetings/start', call ? { title, call: true } : { title })
+export const startMeetingCall = (title: string, call = false, live = false) => request<RecordingMeeting>('POST', '/api/meetings/start', { title, ...(call ? { call: true } : {}), ...(live ? { live: true } : {}) })
+export const fetchLive = (id: string) => request<LiveStatus>('GET', `/api/meetings/${encodeURIComponent(id)}/live`)
+export const askLiveCall = (id: string, key?: string) => request<LiveStatus>('POST', `/api/meetings/${encodeURIComponent(id)}/live/ask`, key ? { key } : {})
+export const markLiveCall = (id: string, sid: string, state: 'used' | 'dismissed') => request<LiveStatus>('POST', `/api/meetings/${encodeURIComponent(id)}/live/mark`, { sid, state })
+export const addLiveCall = (id: string, sid: string) => request<LiveStatus>('POST', `/api/meetings/${encodeURIComponent(id)}/live/add`, { sid })
 export const stopMeetingCall = (id: string) => request<RecordingMeeting>('POST', `/api/meetings/${encodeURIComponent(id)}/stop`, {})
 export const retryMeetingCall = (id: string) => request<RecordingMeeting>('POST', `/api/meetings/${encodeURIComponent(id)}/retry`, {})
 export const logMeeting = (id: string, events: Record<string, unknown>[]) => request<{ logged: number }>('POST', `/api/meetings/${encodeURIComponent(id)}/log`, { events })

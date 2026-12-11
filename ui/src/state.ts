@@ -16,6 +16,7 @@ import { isNewComment, isRelayComment, needsSeen } from '../../src/shared/unseen
 import { markSeen as postSeen } from './api'
 import { fetchProof, saveProofSetting, type ProofFile, type ProofSetting } from './api'
 import { applyMeeting, fetchMeetings, type Meeting, type MeetingItem, type MeetingOutcome, type TranscriptLine } from './api'
+import { addLiveCall, askLiveCall, fetchLive, markLiveCall, type LiveStatus, type LiveSuggestion } from './api'
 import { deleteMeetingCall, fetchTranscript, fetchCurrentMeeting, logMeeting, proposeMeetingCall, retryMeetingCall, stopProposeCall, undoMeetingItemCall, saveTranscriberModel, sendMeetingAudio, startMeetingCall, stopMeetingCall, type RecordingMeeting, type Transcriber } from './api'
 
 // The recorder and its microphone, kept outside the store: Alpine must not wrap them.
@@ -1344,6 +1345,20 @@ export const state = Alpine.reactive({
   recCallNote: '' as '' | 'no-audio' | 'failed',
   /** The call's sound stopped during the meeting (the tab was closed or its sharing stopped); the microphone goes on. */
   recCallLost: false,
+  /**
+   * Live help for the meeting about to start (n_cwrz7t): off by default, never
+   * remembered, since it runs Whisper and the person's own Claude Code on this
+   * Mac while it records. Said in plain words where it is ticked.
+   */
+  recLive: false,
+  /** Why Live could not start (no Whisper, no Claude Code): the meeting records anyway. */
+  liveNote: '',
+  /** What live help heard and suggests, for the meeting this tab records. */
+  liveHelp: null as LiveStatus | null,
+  /** The side panel open, or folded to a small button. */
+  liveOpen: true,
+  /** Read out to a screen reader when a suggestion comes. */
+  liveAnnounce: '',
   setRecCall(on: boolean) {
     this.recCall = on
     this.recCallNote = ''
@@ -1360,6 +1375,12 @@ export const state = Alpine.reactive({
   },
   /** The line to say to the others before it records. */
   get recSayLine(): string {
+    // Live help sends what is said, as text, to the person's own agent: never say nothing goes online then.
+    if (this.recLive) {
+      return this.recWithCall
+        ? 'Tell the others: "This call is recorded and transcribed on my Mac. While we talk, the text goes to my AI agent, Claude, to suggest questions."'
+        : 'Tell the others: "This is recorded and transcribed on my Mac. While we talk, the text goes to my AI agent, Claude, to suggest questions."'
+    }
     return this.recWithCall
       ? 'Tell the others: "This call is recorded and transcribed on my Mac. It is sent nowhere else."'
       : 'Tell the others: "This is recorded and transcribed on my Mac, nothing goes online."'
@@ -1417,6 +1438,7 @@ export const state = Alpine.reactive({
       this.recTranscriber = r.transcriber
       // A meeting another tab records: shown, but only the tab that records can stop it.
       if (!recorder) this.rec = r.meeting
+      void this.loadLive()
     } catch {
       // Offline: asked again on reconnect.
     }
@@ -1486,8 +1508,12 @@ export const state = Alpine.reactive({
       return false
     }
     try {
-      const m = await startMeetingCall(title ?? this.recTitle, withCall)
+      const m = await startMeetingCall(title ?? this.recTitle, withCall, this.recLive)
       this.rec = m
+      this.liveNote = m.liveProblem ?? ''
+      this.recLive = false
+      this.liveHelp = null
+      this.liveOpen = true
       const type = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
       /** A recorder for one track: its pieces go to grndwrk in order, after the other track's, with when it started. */
       const record = (stream: MediaStream, track: 'mic' | 'call'): MediaRecorder => {
@@ -1508,7 +1534,8 @@ export const state = Alpine.reactive({
       // The microphone went away (unplugged, taken by another app): what was said so far is kept and transcribed.
       for (const t of micStream.getAudioTracks()) t.addEventListener('ended', () => this.recordingLost(), { once: true })
       recorder.addEventListener('error', () => this.recordingLost(), { once: true })
-      recorder.start(5000)
+      // Live help hears the talk in shorter pieces, so what it suggests keeps up.
+      recorder.start(m.live ? 3000 : 5000)
       this.recCallLost = false
       // A meeting already running that records no call (started in another tab): it takes no call pieces, so the tab's sound is let go.
       if (callStream && !m.call) dropCall()
@@ -1517,7 +1544,7 @@ export const state = Alpine.reactive({
         // The call's tab was closed or its sharing stopped: said in the meeting bar, and the microphone goes on.
         for (const t of callStream.getAudioTracks()) t.addEventListener('ended', () => this.callLost(), { once: true })
         callRecorder.addEventListener('error', () => this.callLost(), { once: true })
-        callRecorder.start(5000)
+        callRecorder.start(m.live ? 3000 : 5000)
       }
       const t0 = Date.now()
       this.recElapsed = 0
@@ -1528,6 +1555,8 @@ export const state = Alpine.reactive({
       this.recTitle = ''
       // What is on screen now is logged by the watcher in main.ts, which sees the meeting start.
       this.flash(callStream ? 'Recording you and the call. It is transcribed on this Mac when you stop.' : 'Recording. It is transcribed on this Mac when you stop.')
+      if (m.liveProblem) this.flash(m.liveProblem)
+      if (m.live) void this.loadLive()
       return true
     } catch (err) {
       for (const t of micStream?.getTracks() ?? []) t.stop()
@@ -1577,7 +1606,127 @@ export const state = Alpine.reactive({
     }
     this.rec = null
     this.recOpen = false
+    this.liveHelp = null
     await this.loadMeetings()
+  },
+  /** Live help is on in the meeting this tab records: the side panel shows, only here. */
+  get liveShown(): boolean {
+    return this.recHere && !!this.rec?.live
+  },
+  /** Docked beside the questions while going through them together; elsewhere a card over the corner. */
+  get liveDocked(): boolean {
+    return this.view === 'focus' && !!this.together
+  },
+  async loadLive() {
+    const m = this.rec
+    if (!m?.live || !recorder) {
+      this.liveHelp = null
+      return
+    }
+    try {
+      const before = new Set((this.liveHelp?.suggestions ?? []).map((x) => x.id))
+      const got = await fetchLive(m.id)
+      if (this.rec?.id !== m.id) return
+      const fresh = got.suggestions.filter((x) => !before.has(x.id) && x.state === 'new')
+      if (this.liveHelp && fresh.length) this.liveAnnounce = `${fresh.length === 1 ? 'A suggestion' : `${fresh.length} suggestions`} from your agent, about “${fresh[0].about}”.`
+      this.liveHelp = got
+    } catch {
+      // Offline: asked again on reconnect.
+    }
+  },
+  /** The key of the question in front, as live help names it: the question's waiting key. */
+  get liveCurrentKey(): string {
+    const tq = this.view === 'focus' ? this.togetherItem : null
+    if (tq) return waitingKey(tq.id, this.rawQuestion(tq))
+    return this.liveHelp?.subject?.key ?? ''
+  },
+  /**
+   * The suggestions by the question they belong to, the question in front
+   * first, then the others newest first. One that came after the group moved
+   * on stays under its own question's name, never under the one in front.
+   */
+  get liveGroups(): { key: string; about: string; question: string; current: boolean; items: LiveSuggestion[] }[] {
+    const cur = this.liveCurrentKey
+    const groups = new Map<string, { key: string; about: string; question: string; current: boolean; items: LiveSuggestion[] }>()
+    for (const x of [...(this.liveHelp?.suggestions ?? [])].reverse()) {
+      if (x.state === 'dismissed') continue
+      const g = groups.get(x.key) ?? { key: x.key, about: x.about, question: x.question ?? '', current: x.key === cur, items: [] }
+      g.items.push(x)
+      groups.set(x.key, g)
+    }
+    const all = [...groups.values()]
+    return [...all.filter((g) => g.current), ...all.filter((g) => !g.current)]
+  },
+  /** What the agent does now, in words, naming the question it reads about. */
+  get liveBusyLine(): string {
+    const b = this.liveHelp?.busy
+    if (!b) return ''
+    return b.key === this.liveCurrentKey ? 'Your agent reads what was said on this question…' : `Your agent reads what was said on an earlier question, “${b.about}”…`
+  },
+  liveKindLabel(x: LiveSuggestion): string {
+    return x.kind === 'followup' ? 'Follow-up question' : x.kind === 'explain' ? 'Explanation' : 'Suggested answer'
+  },
+  liveGroupTitle(g: { current: boolean; about: string }): string {
+    return g.current ? 'This question' : `Earlier: about “${g.about}”`
+  },
+  /** When it came, on the meeting's clock. */
+  liveClock(x: LiveSuggestion): string {
+    const s = Math.floor(x.at / 1000)
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  },
+  get liveNewCount(): number {
+    return (this.liveHelp?.suggestions ?? []).filter((x) => x.state === 'new').length
+  },
+  async liveAsk() {
+    const m = this.rec
+    if (!m?.live || !recorder) return
+    try {
+      const key = this.view === 'focus' && this.togetherItem ? this.liveCurrentKey : undefined
+      this.liveHelp = await askLiveCall(m.id, key)
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  async liveDismiss(x: LiveSuggestion) {
+    if (!this.rec) return
+    try {
+      this.liveHelp = await markLiveCall(this.rec.id, x.id, 'dismissed')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /** A suggested answer can be used only while its question is open in front of the group: going there first when it is another one gone through now. */
+  liveCanUse(x: LiveSuggestion): boolean {
+    const t = this.together
+    if (x.kind !== 'answer' || !t || this.view !== 'focus') return false
+    const item = t.items.find((i) => waitingKey(i.id, this.rawQuestion(i)) === x.key)
+    return !!item && this.inbox.some((i) => i.key === item.key)
+  },
+  liveUseLabel(x: LiveSuggestion): string {
+    return x.key === this.liveCurrentKey ? 'Put in the answer box' : 'Go to it and put in the answer box'
+  },
+  /** Put a suggested answer into the answer box: the options it picks ticked, its words in the box. Never sent by itself. */
+  liveUse(x: LiveSuggestion) {
+    const t = this.together
+    if (!t || !this.liveCanUse(x)) return
+    const n = t.items.findIndex((i) => waitingKey(i.id, this.rawQuestion(i)) === x.key)
+    if (n !== t.at) this.togetherGo(n)
+    const options = this.togetherLive?.options ?? []
+    this.togetherPicked = (x.picks ?? []).filter((p) => options.includes(p))
+    this.togetherDraft = this.togetherDraft.trim() ? `${this.togetherDraft.trim()}
+${x.text}` : x.text
+    if (this.rec) void markLiveCall(this.rec.id, x.id, 'used').then((r) => (this.liveHelp = r), () => {})
+    focusWhenVisible('together-answer')
+  },
+  /** Add a follow-up question to the thread of what the question was on, as a question from the agent. */
+  async liveAdd(x: LiveSuggestion) {
+    if (!this.rec) return
+    try {
+      this.liveHelp = await addLiveCall(this.rec.id, x.id)
+      this.flash(`Added to the thread of “${x.about}”.`)
+    } catch (err) {
+      this.flash(errorText(err))
+    }
   },
   /** What is on screen now, for the meeting's log: the view and what is open in it. */
   onScreenNow(): Record<string, unknown> {
