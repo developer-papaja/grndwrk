@@ -1,3 +1,5 @@
+import { entryKind, ruleOf } from './entries.js'
+
 /**
  * A node's notes can end in a thread: a short dialog between the person and
  * Claude, kept as plain markdown in the node file.
@@ -180,23 +182,24 @@ export function questions(body: string): Question[] {
   return questionsIn(splitBody(body).entries)
 }
 
-/** An entry that hands work over to be tested: it has `To test:` steps, or marks steps checked. */
-export function handsOverTest(text: string): boolean {
-  return /^\s*(?:\*\*)?(?:To test|Checked)(?:\*\*)?:\s*$/im.test(text)
-}
+export { handsOverTest, rulesDoNotFit } from './entries.js'
 
 function questionsIn(entries: Entry[]): Question[] {
   const all: Question[] = []
   entries.forEach((e, i) => {
     const pending = all.filter((q) => q.open)
-    if (e.who === 'claude-asks') {
+    if (e.who === 'claude-asks' && entryKind('claude-asks', e.text) === 'asks') {
       splitQuestions(e.text).forEach((q, j) => {
         all.push({ entry: i, index: j, date: e.date, ...q, open: true })
       })
+    } else if (e.who === 'claude-asks') {
+      // A hand-over written as a question: work to test, which asks and closes nothing.
+      return
     } else if (e.who === 'claude') {
       // Claude moved on: what it asked before is no longer waiting. Steps to test what it
-      // built are not moving on: they leave every question open (2026-12-09, n_izim2g).
-      if (handsOverTest(e.text)) return
+      // built, and saying two rules do not fit, are not moving on: they leave every
+      // question open (2026-12-09, n_izim2g; the table in entries.ts, n_d4yjtm).
+      if (ruleOf(entryKind('claude', e.text)).closes !== 'all') return
       for (const q of pending) q.open = false
     } else {
       // An answer the person changed since: the newer one counts.

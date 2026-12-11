@@ -632,16 +632,38 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       if (!(await markAnswered(ctx.gwDir, gapMatch[1], input.answered_by, input.enough === true))) throw new NotFound(gapMatch[1])
       return send(res, 200, await readReadiness(ctx.gwDir))
     }
+    // Rule files that differ from what this grndwrk ships, and what the person chooses for each (n_d4yjtm, src/updates.ts).
+    if (url.pathname === '/api/rules/difference' && method === 'GET') {
+      const { ruleDifference } = await import('../updates.js')
+      const { diffHunks, lineDiff } = await import('../shared/diff.js')
+      const d = await ruleDifference(dirname(ctx.gwDir), url.searchParams.get('file') ?? '')
+      if (!d) return send(res, 404, { error: 'Not a rule file grndwrk installs here' })
+      return send(res, 200, { file: d.file, state: d.state, lines: diffHunks(lineDiff(d.mine, d.theirs)) })
+    }
+    if (url.pathname === '/api/rules/choose' && method === 'POST') {
+      // It writes the files agents follow: only from the map's own page, on this Mac itself.
+      if (req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Only from the map' })
+      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '')) return send(res, 403, { error: 'Only from the map' })
+      const site = req.headers['sec-fetch-site']
+      if (site !== undefined && site !== 'same-origin') return send(res, 403, { error: 'Only from the map' })
+      const b = (await readBody(req)) as { file?: unknown; choice?: unknown }
+      if (typeof b.file !== 'string' || (b.choice !== 'update' && b.choice !== 'keep')) throw new BadInput('Send { file, choice: "update" | "keep" }')
+      const { chooseRule } = await import('../updates.js')
+      // Only a path grndwrk installs, matched exactly against its own list; anything else is unknown here.
+      const done = await chooseRule(dirname(ctx.gwDir), b.file, b.choice)
+      if (!done) return send(res, 404, { error: 'Not a rule file grndwrk installs here' })
+      broadcast({ type: 'file:change', path: 'commands.json' })
+      return send(res, 200, { file: done.file, choice: b.choice })
+    }
+    if (url.pathname === '/api/rules/do-not-fit' && method === 'GET') {
+      const { rulesDoNotFitEntries } = await import('./rules-report.js')
+      return send(res, 200, await rulesDoNotFitEntries(ctx.gwDir))
+    }
     if (url.pathname === '/api/project' && method === 'GET') {
       const { data, body, pages } = await readProject(ctx.gwDir)
       // folder: the project's folder name, shown when project.md has no name.
       // updates: what is behind, for a line on Status (src/updates.ts).
-      const { outdatedRules, knownLatest, isNewer } = await import('../updates.js')
-      const { packageVersion } = await import('../init.js')
-      const current = packageVersion()
-      const rules = await outdatedRules(dirname(ctx.gwDir)).catch(() => ({ files: [] as string[], installedBy: null, changed: [] as { file: string }[] }))
-      const latest = await knownLatest().catch(() => null)
-      const updates = { current, rules: rules.files.length, installed_by: rules.installedBy, changed: rules.changed.map((c) => c.file), latest: latest && isNewer(latest, current) ? latest : null }
+      const updates = await projectUpdates(ctx.gwDir)
       return send(res, 200, { ...data, body, pages, folder: basename(dirname(ctx.gwDir)), updates })
     }
     if (url.pathname === '/api/project' && method === 'PATCH') {
@@ -699,12 +721,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       const { data, body, pages } = await readProject(ctx.gwDir)
       // folder: the project's folder name, shown when project.md has no name.
       // updates: what is behind, for a line on Status (src/updates.ts).
-      const { outdatedRules, knownLatest, isNewer } = await import('../updates.js')
-      const { packageVersion } = await import('../init.js')
-      const current = packageVersion()
-      const rules = await outdatedRules(dirname(ctx.gwDir)).catch(() => ({ files: [] as string[], installedBy: null, changed: [] as { file: string }[] }))
-      const latest = await knownLatest().catch(() => null)
-      const updates = { current, rules: rules.files.length, installed_by: rules.installedBy, changed: rules.changed.map((c) => c.file), latest: latest && isNewer(latest, current) ? latest : null }
+      const updates = await projectUpdates(ctx.gwDir)
       return send(res, 200, { ...data, body, pages, folder: basename(dirname(ctx.gwDir)), updates })
     }
     // Questions waiting for someone's answer, and whether the map may hold their names.
@@ -973,4 +990,28 @@ async function proposeSummary(gwDir: string, id: string): Promise<{ proposing?: 
   const s = await proposeState(gwDir, id)
   if (!s) return {}
   return s.state === 'proposing' ? { proposing: true, proposingSince: s.since } : { proposeProblem: s.problem ?? 'Your agent stopped before it finished.', proposeWhy: s.why ?? 'failed' }
+}
+
+/**
+ * What is behind, for Status (src/updates.ts): how many rule files init would
+ * update, the ones the person changed, every rule file that differs and was
+ * not kept (`files`, each with Show the difference, Update and Keep mine), and
+ * a newer grndwrk on npm.
+ */
+async function projectUpdates(gwDir: string) {
+  const { outdatedRules, knownLatest, isNewer, ruleFiles } = await import('../updates.js')
+  const { packageVersion } = await import('../init.js')
+  const current = packageVersion()
+  const rules = await outdatedRules(dirname(gwDir)).catch(() => ({ files: [] as string[], installedBy: null, changed: [] as { file: string }[] }))
+  const files = await ruleFiles(dirname(gwDir)).catch(() => [])
+  const latest = await knownLatest().catch(() => null)
+  return {
+    current,
+    rules: rules.files.length,
+    installed_by: rules.installedBy,
+    changed: rules.changed.map((c) => c.file),
+    files: files.filter((f) => !f.kept).map((f) => ({ file: f.file, state: f.state })),
+    kept: files.filter((f) => f.kept).length,
+    latest: latest && isNewer(latest, current) ? latest : null,
+  }
 }

@@ -10,6 +10,7 @@ import { checkAgentTools, toolsReport } from './agent-tools.js'
 import type { StoreConfig } from './shared-store/config.js'
 import { GW_DIR, OLD_GW_DIR, PACKAGE_ROOT } from './root.js'
 import { scalar } from './store/frontmatter.js'
+import { fillShared } from './rules.js'
 import { readProject, writeFields } from './store/project.js'
 import { setPersonalInfo } from './store/waiting.js'
 import { personalInfo } from './shared/waiting.js'
@@ -156,7 +157,8 @@ export async function managedFiles(projectRoot: string): Promise<{ dest: string;
   const commandsSrc = join(PACKAGE_ROOT, 'commands')
   const files: { dest: string; shipped: string; key: string; unknown: Unknown; source: string }[] = []
   for (const file of (await readdir(commandsSrc)).filter((f) => f.endsWith('.md')).sort()) {
-    const shipped = await readFile(join(commandsSrc, file), 'utf8')
+    // The shared paragraphs filled in, so the installed copy is plain text (src/rules.ts, n_d4yjtm).
+    const shipped = fillShared(await readFile(join(commandsSrc, file), 'utf8'), file.replace(/\.md$/, ''))
     const name = file.replace(/\.md$/, '')
     // One command per name: a project that has its own (/release) keeps it, and grndwrk's is left out (n_8xlz1f).
     if (await projectOwns(projectRoot, name)) continue
@@ -165,7 +167,7 @@ export async function managedFiles(projectRoot: string): Promise<{ dest: string;
     files.push({ dest: join(projectRoot, '.agents', 'skills', name, 'SKILL.md'), shipped: asSkill(name, shipped, false), key: `.agents/skills/${name}`, unknown: 'keep', source })
   }
   const rulesSource = join(PACKAGE_ROOT, 'templates', 'CLAUDE.md')
-  const rules = await readFile(rulesSource, 'utf8')
+  const rules = fillShared(await readFile(rulesSource, 'utf8'), 'CLAUDE')
   for (const file of ['CLAUDE.md', 'AGENTS.md']) files.push({ dest: join(gw, file), shipped: rules, key: `.grndwrk/${file}`, unknown: 'review', source: rulesSource })
   files.push({ dest: join(projectRoot, '.agents', 'skills', 'grndwrk-map', 'SKILL.md'), shipped: asSkill('grndwrk-map', rules, true), key: '.agents/skills/grndwrk-map', unknown: 'review', source: rulesSource })
   return files
@@ -487,6 +489,11 @@ async function installManaged(o: { dest: string; shipped: string; key: string; u
     say('created', dest)
   } else if (current === shipped) {
     say('ok', dest)
+  } else if ((installed[`keep:${key}`] ?? '').split(' ')[1] === hash(shipped)) {
+    // Keep mine, chosen in the map or at start for this version of grndwrk's (src/updates.ts): asked again once it changes.
+    say('kept', dest)
+    console.log('           you chose Keep mine for this version of it')
+    return
   } else if (installed[key] && installed[key] === hash(current)) {
     await writeFile(dest, shipped)
     say('updated', dest)

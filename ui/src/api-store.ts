@@ -1126,3 +1126,14 @@ export function openProjectPage(url: string, nodeId = '') {
   }
   location.assign(there + (/^n_[A-Za-z0-9_-]{1,60}$/.test(nodeId) ? `#open=${nodeId}` : ''))
 }
+
+// The rule files agents follow are in each person's own project, not in the store.
+export type RuleDiffLine = { op: ' ' | '-' | '+'; text: string } | { op: 'gap'; count: number }
+export const fetchRuleDifference = async (_file: string): Promise<{ file: string; state: string; lines: RuleDiffLine[] }> => {
+  throw new Error(ON_MAC)
+}
+export const chooseRuleFile = async (_file: string, _choice: 'update' | 'keep'): Promise<{ file: string; choice: string }> => {
+  throw new Error(ON_MAC)
+}
+export interface RulesDoNotFit { owner: string; run: string; date: string; rules: (string | null)[]; line: string; issue: string }
+export const fetchRulesDoNotFit = async () => [] as RulesDoNotFit[]
