@@ -33,13 +33,24 @@ export interface MeetingInfo {
   call?: boolean
   /** When each track's recording started, in ms from `started`, so their lines line up. */
   tracks?: Partial<Record<Track, number>>
+  /** Live help (n_cwrz7t): turned on for this meeting, so grndwrk transcribes as it records and runs the person's agent beside it. */
+  live?: boolean
 }
+
+/** A line of a meeting's log, as kept: ms from the start, what kind, and what it names. */
+export interface LogLine { t: number; kind: string; id?: string; title?: string; path?: string; text?: string; where?: string }
+
+/**
+ * Live help listens here (src/server/live.ts): what the map logged, and a
+ * meeting about to stop, so its own work ends before the transcript is made.
+ */
+export const meetingHooks: { logged?: (gwDir: string, id: string, lines: LogLine[]) => void; stopping?: (gwDir: string, id: string) => Promise<void> } = {}
 
 /** The tracks the map's tab may send: the microphone, and a call's tab sound. Nothing else names a file. */
 export const TRACKS = ['mic', 'call'] as const
 export type Track = (typeof TRACKS)[number]
 export const isTrack = (v: unknown): v is Track => TRACKS.includes(v as Track)
-const trackFile = (track: Track) => (track === 'call' ? 'call.webm' : 'audio.webm')
+export const trackFile = (track: Track) => (track === 'call' ? 'call.webm' : 'audio.webm')
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_AUDIO = 400_000_000
@@ -79,7 +90,7 @@ export async function currentMeeting(gwDir: string): Promise<MeetingInfo | null>
   return null
 }
 
-export async function startMeeting(gwDir: string, title: string, call = false): Promise<MeetingInfo> {
+export async function startMeeting(gwDir: string, title: string, call = false, live = false): Promise<MeetingInfo> {
   const running = await currentMeeting(gwDir)
   if (running) return running
   const name = one(title, 80) || 'A meeting'
@@ -88,7 +99,7 @@ export async function startMeeting(gwDir: string, title: string, call = false): 
   const id = `${date}-${slug}-${Math.random().toString(36).slice(2, 4)}`
   await mkdir(dir(gwDir, id), { recursive: true })
   await keepOutOfGit(gwDir, 'meetings/')
-  const info: MeetingInfo = { id, title: name, date, started: Date.now(), state: 'recording', ...(call ? { call: true } : {}) }
+  const info: MeetingInfo = { id, title: name, date, started: Date.now(), state: 'recording', ...(call ? { call: true } : {}), ...(live ? { live: true } : {}) }
   await writeInfo(gwDir, info)
   return info
 }
@@ -132,6 +143,7 @@ export async function addLog(gwDir: string, id: string, events: unknown[], only?
   // A meeting's log holds at most 5 MB, whoever sends to it.
   if ((await stat(join(dir(gwDir, id), 'log.jsonl')).then((s) => s.size, () => 0)) > MAX_LOG) return 0
   const lines: string[] = []
+  const kept: LogLine[] = []
   for (const e of events.slice(0, 200)) {
     if (!e || typeof e !== 'object') continue
     const o = e as Record<string, unknown>
@@ -144,8 +156,10 @@ export async function addLog(gwDir: string, id: string, events: unknown[], only?
     if (typeof o.id === 'string' && /^[a-z]{1,3}_[A-Za-z0-9_-]{1,60}$/.test(o.id)) line.id = o.id
     for (const k of ['title', 'path', 'text', 'where'] as const) if (one(o[k], 200)) line[k] = one(o[k], 200)
     lines.push(JSON.stringify(line))
+    kept.push(line as unknown as LogLine)
   }
   if (lines.length) await appendFile(join(dir(gwDir, id), 'log.jsonl'), lines.join('\n') + '\n')
+  if (kept.length && info.live) meetingHooks.logged?.(gwDir, id, kept)
   return lines.length
 }
 
@@ -196,6 +210,8 @@ export async function stopMeeting(gwDir: string, id: string, onDone?: () => void
   const info = await readInfo(gwDir, id)
   if (!info) throw new Error(`No meeting ${id}`)
   if (info.state === 'recording') {
+    // Live help ends first: its own transcribing and agent stop, so only the transcript is made from the sound.
+    if (info.live) await meetingHooks.stopping?.(gwDir, id)
     info.state = 'transcribing'
     await writeInfo(gwDir, info)
   }
@@ -411,7 +427,7 @@ const clock = (ms: number) => {
 }
 
 /** What a log line says was on screen, in words. */
-function onScreen(e: { kind: string; title?: string; path?: string; text?: string; id?: string; where?: string }): string {
+export function onScreen(e: { kind: string; title?: string; path?: string; text?: string; id?: string; where?: string }): string {
   const name = e.title ? `${e.title}${e.id ? ` (${e.id})` : ''}` : (e.id ?? '')
   if (e.kind === 'page') return `Page ${e.path ?? ''}${e.title ? `, ${e.title}` : ''}${e.where ? ` (${e.where})` : ''}`
   if (e.kind === 'click') return `Clicked ${e.text ? `"${e.text}"` : 'something'}${e.path ? ` on ${e.path}` : ''}`

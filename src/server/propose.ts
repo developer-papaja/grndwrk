@@ -160,7 +160,7 @@ export async function meetingPrompt(id: string): Promise<string> {
 
 const restricted = new Set<string>()
 /** Whether this Claude Code has restricted mode (2.1.340 and later); without it the agent is not started. */
-async function hasRestricted(claude: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+export async function hasRestricted(claude: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   // Only a yes is kept: Claude Code updated while grndwrk runs is asked again.
   if (restricted.has(claude)) return true
   const yes = await new Promise<boolean>((done) => {

@@ -976,6 +976,14 @@
                   <span x-show="!$store.gw.canRecordCall" class="block leading-snug text-fog/55">Recording a call needs Chrome, Arc, Edge or Brave.</span>
                 </span>
               </label>
+<!-- Live help (n_cwrz7t): off unless ticked for this meeting; it runs the person's own Whisper and Claude Code while it records -->
+              <label id="meeting-live" class="mt-2 flex cursor-pointer items-start gap-2 text-body text-fog/80">
+                <input type="checkbox" class="mt-0.5 accent-accent" x-model="$store.gw.recLive" />
+                <span class="min-w-0">
+                  <span class="block">Live help</span>
+                  <span class="block leading-snug text-fog/55">Transcribes in short pieces with your own Whisper and runs your own Claude Code on this Mac while you talk. It suggests follow-up questions, explanations and answers in a panel only you see.</span>
+                </span>
+              </label>
               <p class="mt-2 text-body leading-snug text-fog/55" x-text="$store.gw.recSayLine"></p>
               <div class="mt-2 text-body" x-show="$store.gw.recTranscriber">
                 <p x-show="$store.gw.recTranscriber && $store.gw.recTranscriber.command && $store.gw.recTranscriber.model" class="truncate text-emerald-300" :title="$store.gw.recTranscriber && $store.gw.recTranscriber.model" x-text="'Transcribed with Whisper: ' + (($store.gw.recTranscriber && $store.gw.recTranscriber.model) || '').split('/').pop()"></p>
@@ -1000,6 +1008,8 @@
             <div>
               <div class="flex items-center gap-2 text-body font-medium text-fog"><span class="size-2 motion-safe:animate-pulse rounded-full bg-rose-500"></span><span x-text="$store.gw.rec.title"></span><span class="ml-auto font-mono text-fog/60" x-text="$store.gw.recClock"></span></div>
               <p x-show="$store.gw.rec.call && !$store.gw.recCallLost" class="mt-1 flex items-center gap-1.5 text-body text-fog/70"><svg class="size-3.5 shrink-0" aria-hidden="true"><use href="#i-video" /></svg>Recording you and the call</p>
+              <p x-show="$store.gw.liveShown" class="mt-1 flex items-center gap-1.5 text-body text-fog/70"><svg class="size-3.5 shrink-0" aria-hidden="true"><use href="#i-sparkles" /></svg>Live help is on<button x-show="!$store.gw.liveOpen" type="button" class="ml-auto text-accent hover:underline" @click="$store.gw.liveOpen = true">Show it</button></p>
+              <p x-show="$store.gw.liveNote" class="mt-1 text-body text-amber-300" x-text="$store.gw.liveNote"></p>
               <p x-show="$store.gw.rec.call && $store.gw.recCallLost" id="meeting-call-lost" class="mt-1 text-body text-amber-300" role="status">The call's sound stopped. Your microphone still records.</p>
               <p class="mt-1 text-body leading-snug text-fog/55">Show what you talk about: the map and the Comment button note what is on screen. Mark when something matters.</p>
               <p x-show="$store.gw.recProblem" class="mt-2 text-body text-rose-300" x-text="$store.gw.recProblem"></p>
@@ -4234,7 +4244,7 @@
     </aside>
 
     <!-- Going through questions together (n_j9etd3): one question at a time, large, for a group at one screen. Covers the Inbox until it is left. Recording is a control in its top bar, not a mode. -->
-    <section x-cloak x-show="$store.gw.view === 'focus' && $store.gw.together" id="together" class="fixed inset-y-0 left-16 right-0 z-[5] flex flex-col overflow-y-auto bg-ink text-body" aria-label="Going through questions together">
+    <section x-cloak x-show="$store.gw.view === 'focus' && $store.gw.together" id="together" class="fixed inset-y-0 left-16 right-0 z-[5] flex flex-col overflow-y-auto bg-ink text-body" :class="$store.gw.liveShown && $store.gw.liveOpen ? 'lg:right-80' : ''" aria-label="Going through questions together">
       <template x-if="$store.gw.together">
         <div class="flex min-h-full flex-col">
           <header class="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-ink/95 px-4 py-3 backdrop-blur sm:px-8">
@@ -4373,7 +4383,7 @@
                 <button type="button" class="flex items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-title text-fog/80 hover:bg-tint/8 hover:text-fog" title="Next (→)" @click="$store.gw.togetherNext()">Next<svg class="size-4"><use href="#i-arrow-right" /></svg></button>
               </div>
 
-              <p class="mt-10 border-t border-line pt-4 text-center text-body text-fog/50" x-text="'1 to 9 pick · Enter answers · ← → step · Esc leaves' + ($store.gw.recHere ? ' · M marks' : '')"></p>
+              <p class="mt-10 border-t border-line pt-4 text-center text-body text-fog/50" x-text="'1 to 9 pick · Enter answers · ← → step · Esc leaves' + ($store.gw.recHere ? ' · M marks' : '') + ($store.gw.liveShown ? ' · A asks your agent' : '')"></p>
             </div>
           </template>
 
@@ -4412,6 +4422,14 @@
                   <span x-show="!$store.gw.canRecordCall" class="block leading-snug text-fog/55">Recording a call needs Chrome, Arc, Edge or Brave.</span>
                 </span>
               </label>
+        <!-- Live help (n_cwrz7t): off unless ticked for this meeting; it runs the person's own Whisper and Claude Code while it records -->
+              <label id="meet-ask-live" class="mt-2 flex cursor-pointer items-start gap-2 text-body text-fog/80">
+                <input type="checkbox" class="mt-0.5 accent-accent" x-model="$store.gw.recLive" />
+                <span class="min-w-0">
+                  <span class="block">Live help</span>
+                  <span class="block leading-snug text-fog/55">Transcribes in short pieces with your own Whisper and runs your own Claude Code on this Mac while you talk. It suggests follow-up questions, explanations and answers in a panel only you see.</span>
+                </span>
+              </label>
         <p class="mt-2 leading-snug text-fog/55" x-text="$store.gw.recSayLine"></p>
         <div x-show="$store.gw.recTranscriber && (!$store.gw.recTranscriber.command || !$store.gw.recTranscriber.model)" class="mt-2">
           <p x-show="$store.gw.recTranscriber && !$store.gw.recTranscriber.command" class="text-amber-300">No Whisper found: brew install whisper-cpp. You can still record, and transcribe later.</p>
@@ -4436,6 +4454,60 @@
         </div>
       </form>
     </div>
+
+    <!-- Live help (n_cwrz7t): only in the tab that records a Live meeting, only for the one at the keyboard. Docked beside Together, a card in the corner elsewhere. -->
+    <p class="sr-only" role="status" aria-live="polite" x-text="$store.gw.liveShown ? $store.gw.liveAnnounce : ''"></p>
+    <button x-cloak x-show="$store.gw.liveShown && !$store.gw.liveOpen" type="button" id="live-show" class="fixed bottom-20 right-4 z-30 flex items-center gap-1.5 rounded-full border border-line bg-panel px-3 py-1.5 text-body text-fog shadow-lg shadow-shade/30 hover:bg-tint/8" @click="$store.gw.liveOpen = true" :aria-label="'Show live help' + ($store.gw.liveNewCount ? ', ' + $store.gw.liveNewCount + ' new' : '')">
+      <svg class="size-4 text-accent" aria-hidden="true"><use href="#i-sparkles" /></svg>Live help
+      <span x-show="$store.gw.liveNewCount" class="rounded-full bg-accent px-1.5 text-tag font-medium text-white" x-text="$store.gw.liveNewCount"></span>
+    </button>
+    <aside x-cloak x-show="$store.gw.liveShown && $store.gw.liveOpen" id="live" aria-label="Live help" class="fixed z-30 flex flex-col bg-panel text-body"
+      :class="$store.gw.liveDocked ? 'inset-y-0 right-0 w-80 border-l border-line' : 'bottom-20 right-4 max-h-[70vh] w-80 rounded-xl border border-line shadow-lg shadow-shade/30'">
+      <header class="flex items-center gap-2 border-b border-line px-3 py-2.5">
+        <svg class="size-4 shrink-0 text-accent" aria-hidden="true"><use href="#i-sparkles" /></svg>
+        <h2 class="min-w-0 flex-1 font-medium text-fog">Live help</h2>
+        <button type="button" id="live-hide" class="grid size-7 place-items-center rounded-md text-fog/60 hover:bg-tint/8 hover:text-fog" aria-label="Hide live help" title="Hide (it keeps listening)" @click="$store.gw.liveOpen = false"><svg class="size-4"><use href="#i-close" /></svg></button>
+      </header>
+      <div class="border-b border-line px-3 py-2.5">
+        <p class="leading-snug text-fog/55">Only you see this. Your agent reads what is said and suggests; nothing goes into the map unless you press.</p>
+        <button type="button" id="live-ask" class="mt-2 w-full rounded-md border border-line px-3 py-1.5 text-fog/85 hover:bg-tint/8 disabled:opacity-40" :disabled="!!($store.gw.liveHelp && $store.gw.liveHelp.busy)" title="Ask the agent now (A)" @click="$store.gw.liveAsk()">Ask the agent now</button>
+        <p x-show="$store.gw.liveBusyLine" class="mt-2 flex items-center gap-1.5 text-fog/70" role="status"><span class="size-1.5 shrink-0 rounded-full bg-accent motion-safe:animate-pulse"></span><span x-text="$store.gw.liveBusyLine"></span></p>
+        <p x-show="$store.gw.liveHelp && $store.gw.liveHelp.problem" class="mt-2 text-amber-300" x-text="$store.gw.liveHelp ? $store.gw.liveHelp.problem : ''"></p>
+      </div>
+      <div class="min-h-0 flex-1 overflow-y-auto px-3 py-2.5">
+        <p x-show="!$store.gw.liveGroups.length" class="leading-snug text-fog/50">Nothing yet. Your agent speaks up about every 20 seconds of talk, when you move to the next question, and when you ask.</p>
+        <template x-for="g in $store.gw.liveGroups" :key="g.key">
+          <section class="live-group mb-4" :aria-label="$store.gw.liveGroupTitle(g)">
+            <div class="text-tag font-semibold uppercase tracking-wide" :class="g.current ? 'text-accent' : 'text-fog/45'" x-text="$store.gw.liveGroupTitle(g)"></div>
+            <p x-show="g.question" class="mt-0.5 line-clamp-2 text-fog/60" x-text="g.question"></p>
+            <template x-for="x in g.items" :key="x.id">
+              <article class="live-card mt-2 rounded-lg border px-2.5 py-2" :class="x.state === 'new' ? 'border-accent/40 bg-accent/5' : 'border-line'">
+                <div class="flex items-center gap-2">
+                  <span class="text-tag font-medium uppercase tracking-wide text-fog/55" x-text="$store.gw.liveKindLabel(x)"></span>
+                  <span class="ml-auto font-mono text-tag text-fog/40" x-text="$store.gw.liveClock(x)"></span>
+                  <button type="button" class="grid size-6 place-items-center rounded text-fog/45 hover:bg-tint/8 hover:text-fog" :aria-label="'Dismiss: ' + x.text" title="Dismiss" @click="$store.gw.liveDismiss(x)"><svg class="size-3.5"><use href="#i-close" /></svg></button>
+                </div>
+                <p x-show="x.picks && x.picks.length" class="mt-1 text-fog/85" x-text="x.picks ? 'Pick: ' + x.picks.join(', ') : ''"></p>
+                <p class="mt-1 text-title leading-snug text-fog" x-text="x.text"></p>
+                <p x-show="x.why" class="mt-1 leading-snug text-fog/50" x-text="x.why"></p>
+                <div class="mt-1.5 flex flex-wrap gap-1.5">
+                  <button x-show="$store.gw.liveCanUse(x) && x.state !== 'used'" type="button" class="rounded-md bg-accent/15 px-2 py-1 text-fog hover:bg-accent/25" @click="$store.gw.liveUse(x)" x-text="$store.gw.liveUseLabel(x)"></button>
+                  <span x-show="x.state === 'used'" class="px-1 py-1 text-fog/45">In the answer box</span>
+                  <button x-show="x.kind === 'followup' && x.on && x.state !== 'added'" type="button" class="rounded-md border border-line px-2 py-1 text-fog/80 hover:bg-tint/8" @click="$store.gw.liveAdd(x)">Add to the thread</button>
+                  <span x-show="x.state === 'added'" class="px-1 py-1 text-emerald-300">Added to the thread</span>
+                </div>
+              </article>
+            </template>
+          </section>
+        </template>
+      </div>
+      <details x-show="$store.gw.liveHelp && $store.gw.liveHelp.heard.length" class="border-t border-line px-3 py-2">
+        <summary class="cursor-pointer text-fog/55">What it heard last</summary>
+        <template x-for="h in ($store.gw.liveHelp ? $store.gw.liveHelp.heard : [])" :key="h.t">
+          <p class="mt-1 leading-snug text-fog/65" x-text="(h.who ? h.who + ': ' : '') + h.text"></p>
+        </template>
+      </details>
+    </aside>
 
     <!-- Details: docked on the right, or a small pill when minimized (on the map, at the end of its toolbar) -->
     <button

@@ -8,7 +8,8 @@ altitude: 3
 links: [n_lij9fr, n_nzlfi6]
 status: open
 created: 2026-11-30
-summary: "Live whisper.cpp per slide, the agent reads the transcript and writes follow-ups to a panel only the presenter sees."
+summary: "Built: Live help in a meeting suggests follow-ups, explanations and answers beside Together; your test is left."
+built: 2026-12-11
 ---
 During a session (n_lij9fr), it helps to see what was said on the current question and get follow-ups while the person is still in the room.
 

@@ -19,6 +19,7 @@ import { changeOwnEntry, EntryRefused, removeOwnEntry } from '../store/threads.j
 import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../store/local.js'
 import { listProof, openProof } from '../store/proof.js'
 import { applyMeeting, deleteMeeting, listMeetings, readTranscript, undoMeetingItem } from '../store/meetings.js'
+import { addFollowUp, askLive, liveProblem, liveStatus, markSuggestion, startLive } from './live.js'
 import { isMeetingId, proposeMeeting, ProposeRefused, proposeState, stopProposal } from './propose.js'
 import { addAudio, addLog, currentMeeting, isTrack, meetingInfo, setTranscriberModel, startMeeting, stopMeeting, transcribe, transcriber } from './meeting.js'
 import { LinkRefused } from '../store/fs.js'
@@ -94,6 +95,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       } catch (err) {
         throw new BadInput((err as Error).message)
       }
+      // A Live meeting that went on while grndwrk restarted: live help picks up again (it does nothing for any other meeting).
+      void startLive(ctx.gwDir, ctx.store, audioMatch[1], { onChange: liveChanged(audioMatch[1]) }).catch(() => {})
       return send(res, 200, { ok: true })
     }
 
@@ -441,8 +444,44 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       return send(res, 200, { meeting: await currentMeeting(ctx.gwDir), transcriber: { command: !!t.command, model: t.model } })
     }
     if (url.pathname === '/api/meetings/start' && method === 'POST') {
-      const b = (await readBody(req)) as { title?: unknown; call?: unknown }
-      return send(res, 200, await startMeeting(ctx.gwDir, typeof b.title === 'string' ? b.title : '', b.call === true))
+      const b = (await readBody(req)) as { title?: unknown; call?: unknown; live?: unknown }
+      // Live help (n_cwrz7t) starts programs on this Mac while it records: asked for only from the map itself.
+      if (b.live === true && !mapOnly(req)) return send(res, 403, { error: 'Only from the map' })
+      const problem = b.live === true ? await liveProblem(ctx.gwDir) : null
+      const info = await startMeeting(ctx.gwDir, typeof b.title === 'string' ? b.title : '', b.call === true, b.live === true && !problem)
+      if (info.live) await startLive(ctx.gwDir, ctx.store, info.id, { onChange: liveChanged(info.id) })
+      return send(res, 200, { ...info, ...(problem ? { liveProblem: problem } : {}) })
+    }
+    // Live help in a meeting (n_cwrz7t): what it heard and suggests, Ask the agent now, and acting on a suggestion. The map's own page only.
+    const liveMatch = url.pathname.match(/^\/api\/meetings\/([^/]{1,64})\/live(?:\/(ask|mark|add))?$/)
+    if (liveMatch) {
+      if (!mapOnly(req, method === 'GET')) return send(res, 403, { error: 'Only from the map' })
+      const [, id, what] = liveMatch
+      if (!isMeetingId(id)) throw new NotFound(id)
+      if (!what && method === 'GET') return send(res, 200, await liveStatus(ctx.gwDir, id))
+      if (what && method === 'POST') {
+        const b = (await readBody(req)) as { key?: unknown; sid?: unknown; state?: unknown }
+        if (what === 'ask') {
+          const key = typeof b.key === 'string' && /^[A-Za-z0-9_:-]{1,80}$/.test(b.key) ? b.key : undefined
+          if (!(await askLive(ctx.gwDir, id, key))) throw new BadInput('Live help is not on in this meeting')
+          return send(res, 202, await liveStatus(ctx.gwDir, id))
+        }
+        if (typeof b.sid !== 'string' || !/^ls_[a-f0-9]{8}$/.test(b.sid)) throw new BadInput('Send { sid }')
+        if (what === 'mark') {
+          if (b.state !== 'used' && b.state !== 'dismissed') throw new BadInput('The state is used or dismissed')
+          if (!(await markSuggestion(ctx.gwDir, id, b.sid, b.state))) throw new NotFound(b.sid)
+        } else {
+          try {
+            if (!(await addFollowUp(ctx.gwDir, ctx.store, id, b.sid))) throw new NotFound(b.sid)
+          } catch (err) {
+            if (err instanceof NotFound) throw err
+            throw new BadInput((err as Error).message)
+          }
+          await ctx.nodes.sync()
+        }
+        broadcast({ type: 'meeting:live', id })
+        return send(res, 200, await liveStatus(ctx.gwDir, id))
+      }
     }
     if (url.pathname === '/api/meetings/transcriber' && method === 'PATCH') {
       const b = (await readBody(req)) as { model?: unknown }
@@ -983,6 +1022,24 @@ function segmentsInput(o: Record<string, unknown>): Record<string, PersonaInSegm
 /** Devices on the tailnet for the map: asking, allowed, and whether --tailscale runs. */
 async function devicesOf(tailnet: Tailnet | undefined) {
   return { on: !!tailnet, asking: tailnet?.list() ?? [], allowed: (await tailnet?.allowedList()) ?? [] }
+}
+
+/** Tell the map's tab that live help changed for a meeting. */
+const liveChanged = (id: string) => () => broadcast({ type: 'meeting:live', id })
+
+/**
+ * What starts programs on this Mac answers only the map's own page: the
+ * Origin is the map's (a GET from the same page may send none), the Host is
+ * this Mac itself (never the Android emulator's address for it), and the
+ * browser says it is the same site.
+ */
+function mapOnly(req: IncomingMessage, get = false): boolean {
+  const host = req.headers.host ?? ''
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) return false
+  const origin = req.headers.origin
+  if (origin !== undefined ? origin !== `http://${host}` : !get) return false
+  const site = req.headers['sec-fetch-site']
+  return site === undefined || site === 'same-origin'
 }
 
 /** What Make proposals is doing for a meeting, for the Inbox: running, or why it failed. */

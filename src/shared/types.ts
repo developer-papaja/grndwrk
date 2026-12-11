@@ -79,6 +79,8 @@ export type ServerEvent =
   | { type: 'device:done'; ip: string }
   /** A phone joined through the relay and waits to be allowed, or no longer does: the map asks again. */
   | { type: 'relay:waiting' }
+  /** Live help in a meeting (n_cwrz7t): something was heard, the agent started or ended, a suggestion came. */
+  | { type: 'meeting:live'; id: string }
 
 /** A device on the person's Tailscale network: its address, and its name there when Tailscale says it. */
 export interface TailnetDevice {
