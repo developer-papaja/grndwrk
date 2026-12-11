@@ -8,9 +8,9 @@ altitude: 3
 links: [n_lij9fr, n_nzlfi6, n_cwrz7t, n_km57fu, n_j3ppbc]
 status: open
 created: 2026-12-09
-built: 2026-12-10
+built: 2026-12-12
 by: Måns Brengesjö
-summary: "Built: Make proposals, and proposals to act on in the Inbox; yours to test. Your Swedish Whisper model stays."
+summary: "Built: start and stop a meeting from the web button, and its new menu; yours to test. One question on Open the map."
 ---
 When I show a feature to a colleague, on my phone or in the browser, everything we say is what I later have to write to the agent myself. I want Start meeting: it records the discussion while we go through the UI, transcribes it, and the feedback lands in the map directly. Sometimes it is a presentation of things in grndwrk instead.
 
