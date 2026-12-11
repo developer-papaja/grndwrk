@@ -15,7 +15,7 @@ import { today } from '../store/frontmatter.js'
 import { appendEntry, questions, splitBody } from '../shared/thread.js'
 import { questionLine, waitingKey } from '../shared/waiting.js'
 import { cleanText } from '../shared/text.js'
-import { PACKAGE_ROOT } from '../root.js'
+import { shippedText } from '../rules.js'
 import { type LogLine, type MeetingInfo, type Said, type Track, meetingHooks, meetingInfo, mergeTracks, onScreen, trackFile, transcriber, whisperSegments } from './meeting.js'
 import { agentEnv, findClaude, hasRestricted, isMeetingId } from './propose.js'
 
@@ -465,7 +465,8 @@ async function questionContext(s: Session, subject: LiveSubject): Promise<{ abou
 
 /** The fixed prompt, filled in. Each part is put in once, never read again for placeholders. */
 export async function livePrompt(parts: Record<'LANGUAGE' | 'SUBJECT' | 'ABOUT' | 'THREAD' | 'SCREEN' | 'EARLIER' | 'TRANSCRIPT', string>): Promise<string> {
-  const text = await readFileFs(join(PACKAGE_ROOT, 'templates', 'live.md'), 'utf8')
+  // Through the shared paragraphs like every shipped prompt (src/rules.ts); it names none today, since they speak of the map's files and this agent has no tools.
+  const text = shippedText('templates/live.md')
   // Nothing from the map or the talk may close the block it sits in.
   const safe = (v: string) => defuse(cleanText(v, true)).replace(/<\/?(subject|what_it_is_about|earlier_in_its_thread|on_screen|already_suggested|transcript)>/gi, '')
   return text.replace(/\{\{(LANGUAGE|SUBJECT|ABOUT|THREAD|SCREEN|EARLIER|TRANSCRIPT)\}\}/g, (_m, k: keyof typeof parts) => (k === 'LANGUAGE' ? parts[k] : safe(parts[k])))

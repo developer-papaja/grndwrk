@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { handleApi } from '../src/server/api.js'
 import { NodeSync } from '../src/server/events.js'
 import { addFollowUp, askLive, heardForTests, isLive, liveArgs, livePrompt, liveSettled, liveStatus, markSuggestion, quiet, readAnswer, startLive, stopLive } from '../src/server/live.js'
-import { addLog, startMeeting, stopMeeting } from '../src/server/meeting.js'
+import { addAudio, addLog, startMeeting, stopMeeting } from '../src/server/meeting.js'
+import { writeLocal } from '../src/store/local.js'
 import { NodeStore } from '../src/store/nodes.js'
 import { questions, splitBody } from '../src/shared/thread.js'
 import { waitingKey } from '../src/shared/waiting.js'
@@ -181,6 +182,40 @@ describe('live help in a meeting', () => {
     expect(await addFollowUp(gw, store, m.id, follow.id)).toBeNull()
     await markSuggestion(gw, m.id, answer.id, 'dismissed')
     expect((await liveStatus(gw, m.id)).suggestions.map((x) => x.id)).toEqual([follow.id])
+    await stopLive(gw, m.id)
+  })
+
+  it.runIf(posix)('hears a call as two tracks, You and The call, the echo of the call through the speakers left out', async () => {
+    await fakeClaude('suggest')
+    // A fake ffmpeg that writes ten seconds of loud sound, and a fake whisper-cli that hears each track its own words.
+    const ffmpeg = `#!/bin/sh\nfor last; do :; done\n${JSON.stringify(process.execPath)} -e "const b=Buffer.alloc(44+320000);for(let i=0;i<160000;i++)b.writeInt16LE(i%2?4000:-4000,44+i*2);require('fs').writeFileSync(process.argv[1],b)" "$last"\n`
+    const whisper = `#!${process.execPath}
+const a = process.argv.slice(2), out = a[a.indexOf('-of') + 1], wav = a[a.indexOf('-f') + 1]
+const call = /live-call/.test(wav)
+const said = call ? [{ offsets: { from: 0, to: 3000 }, text: ' Can we move Bella to Monday morning?' }] : [{ offsets: { from: 0, to: 3000 }, text: ' Can we move Bella to Monday morning?' }, { offsets: { from: 4000, to: 6000 }, text: ' Yes, Monday works for the coordinator.' }]
+require('fs').writeFileSync(out + '.json', JSON.stringify({ transcription: said }))
+`
+    await writeFile(join(bin, 'ffmpeg'), ffmpeg)
+    await writeFile(join(bin, 'whisper-cli'), whisper)
+    await chmod(join(bin, 'ffmpeg'), 0o755)
+    await chmod(join(bin, 'whisper-cli'), 0o755)
+    await writeFile(join(tmp, 'ggml-test.bin'), 'model')
+    await writeLocal(gw, { transcriber: { command: join(bin, 'whisper-cli'), model: join(tmp, 'ggml-test.bin') } })
+    const m = await startMeeting(gw, 'A call', true, true)
+    const now = Date.now()
+    await addAudio(gw, m.id, Buffer.from('mic sound'), 'mic', now)
+    await addAudio(gw, m.id, Buffer.from('call sound'), 'call', now)
+    await startLive(gw, store, m.id, { path: bin })
+    await askLive(gw, m.id)
+    await liveSettled(gw, m.id)
+    const heard = (await liveStatus(gw, m.id)).heard
+    expect(heard.map((h) => [h.who, h.text])).toEqual([
+      ['The call', 'Can we move Bella to Monday morning?'],
+      ['You', 'Yes, Monday works for the coordinator.'],
+    ])
+    const [run] = await runs()
+    expect(run.argv[1]).toContain('The call: Can we move Bella to Monday morning?')
+    expect(run.argv[1]).toContain('You: Yes, Monday works for the coordinator.')
     await stopLive(gw, m.id)
   })
 
