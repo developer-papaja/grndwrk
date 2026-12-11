@@ -94,7 +94,56 @@ internal object MenuWords {
     else -> null
   }
 
-  fun forLine(personas: List<String>): String? = personas.takeIf { it.isNotEmpty() }?.let { "For " + it.joinToString(", ") }
+  // This screen: the purpose shows clearly; who it is for, and why, opens on a tap (n_itzhv9).
+
+  const val NO_PURPOSE = "No purpose written yet."
+  fun purposeOf(purpose: String?): String = purpose?.trim()?.takeIf { it.isNotEmpty() } ?: NO_PURPOSE
+  private fun stop(t: String): String = t.trim().let { if (it.endsWith(".") || it.endsWith("!") || it.endsWith("?")) it else "$it." }
+
+  /** The card's text as TalkBack reads it, one element: "This screen, Appointments. See the day." */
+  fun cardSpoken(title: String, purpose: String?): String = "This screen, ${stop(title)} ${stop(purposeOf(purpose))}"
+
+  /** The row that opens who the screen is for, and why, with the names as its value. */
+  const val WHO_TITLE = "Who it is for"
+  fun whoValue(names: List<String>): String? = names.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.joinToString(", ")
+  fun whoSpoken(names: List<String>): String = (listOf(WHO_TITLE) + names.filter { it.isNotEmpty() }).joinToString(", ")
+  const val JOBS_CAPTION = "What they come here to do"
+
+  // Settings: four sections with headings.
+  val HEADINGS = listOf("Connection", "Your team", "Transcription", "The button")
+
+  /** How this phone reaches grndwrk on the Mac, for the Connection section's status row. */
+  enum class Mac { CONNECTED, NOT_PAIRED, OFFLINE, LOOKING }
+  fun macTitle(project: String): String = project.ifEmpty { "Your Mac" }
+  fun macState(mac: Mac): String = when (mac) {
+    Mac.CONNECTED -> "Connected"
+    Mac.NOT_PAIRED -> "Not paired"
+    Mac.OFFLINE -> "Not connected"
+    Mac.LOOKING -> "Looking..."
+  }
+  fun connectionFooter(mac: Mac, team: Boolean): String? = when (mac) {
+    Mac.NOT_PAIRED -> "Pairing shows four digits here and in the map on the Mac."
+    Mac.OFFLINE -> if (team) "Comments go through your team for now." else "Start grndwrk with --lan on the Mac, on the same Wi-Fi. Comments wait on this phone."
+    else -> null
+  }
+  /** A status row as one element: "Vet Clinic, Connected, 10.0.2.2:7940". */
+  fun statusSpoken(title: String, state: String, detail: String?): String = listOfNotNull(title, state, detail?.takeIf { it.isNotEmpty() }).joinToString(", ")
+
+  const val TEAM_NONE = "For sending comments when you are away from the Mac."
+  fun relayState(waiting: Boolean): String = if (waiting) "Waiting to be allowed" else "Joined"
+  fun storeState(refused: Boolean): String = if (refused) "Refused" else "Joined"
+  const val RELAY_WAITING = "Tell the digits to whoever invited you. They allow this phone in the map."
+  const val STORE_REFUSED = "The store no longer takes this phone's link. Ask your team for a new one."
+  /** "Your digits, 4, 8, 2, 1": read one by one. */
+  fun digitsSpoken(digits: String): String = "Your digits, " + digits.toList().joinToString(", ")
+
+  fun transcriptionFooter(phone: Boolean): String =
+    if (phone) "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted."
+    else "The sound goes to your Mac's Whisper when the phone is near it, and is deleted from the phone once the Mac has it."
+  /** Under each choice of Transcribe with. */
+  fun transcriberLine(phone: Boolean): String = if (phone) "You read it before it is sent." else "The sound goes to Whisper on your Mac."
+
+  const val HIDE_FOOTER = "It comes back when the app is opened again."
 }
 
 /**
@@ -232,7 +281,7 @@ internal class Menu(private val activity: Activity) {
     statusDot = null
     statusRow = null
     meetingText = null
-    val page = page(settingsHeader(), *settingsSections().toTypedArray(), hideGroup())
+    val page = page(settingsHeader(), *settingsSections().toTypedArray())
     swap(page)
     page.getChildAt(0)?.let { it.post { it.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED) } }
   }
@@ -379,42 +428,76 @@ internal class Menu(private val activity: Activity) {
     return row
   }
 
-  /** This screen as the map has it: collapsed to its title, purpose and who it is for; a tap shows each persona's summary and jobs. */
+  /**
+   * This screen as the map has it: the purpose shows clearly, in the text color, up to four lines;
+   * "Who it is for", with the names as its value, opens each persona's summary and jobs (n_itzhv9).
+   */
   private fun screenCard(): View {
     val a = activity
     val found = about
     val caption = a.label("This screen", 12f, palette.secondary)
     val title = a.label(found?.title ?: screen.name, 15f, palette.text).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
-    val purpose = a.label(if (!aboutLoaded) "Loading..." else found?.purpose ?: "", 13f, palette.secondary, lines = 2)
+    val hasPurpose = !found?.purpose.isNullOrBlank()
     val names = found?.personas?.map { it.name } ?: emptyList()
-    val forLine = a.label(MenuWords.forLine(names) ?: "", 13f, palette.secondary, lines = 1)
-    val canExpand = found?.personas?.isNotEmpty() == true
-    val texts = vertical(a, dp(2), caption, title, purpose, forLine)
-    if (aboutLoaded) {
-      if (found?.purpose == null) purpose.visibility = View.GONE
-      if (names.isEmpty() || expanded) forLine.visibility = View.GONE
-      // Open, the whole purpose shows.
-      if (expanded) purpose.maxLines = Int.MAX_VALUE
-    } else {
-      // Keeps the room a purpose of two lines and the For line take, so nothing jumps when the map answers.
-      purpose.minLines = 2
-      forLine.text = " "
+    val canExpand = aboutLoaded && names.isNotEmpty()
+    val purpose = a.label(if (!aboutLoaded) "Loading..." else MenuWords.purposeOf(found?.purpose), 15f, if (aboutLoaded && hasPurpose) palette.text else palette.secondary)
+    // Four lines while closed; in full when open, or when there is nothing to open.
+    if (canExpand && !expanded) {
+      purpose.maxLines = 4
+      purpose.ellipsize = android.text.TextUtils.TruncateAt.END
     }
+    // The map did not answer (or does not know the screen): only its name, never "No purpose written yet."
+    if (aboutLoaded && found == null) purpose.visibility = View.GONE
+    val texts = vertical(a, dp(2), caption, title, purpose)
     val head = LinearLayout(a).apply {
       orientation = LinearLayout.HORIZONTAL
       gravity = Gravity.CENTER_VERTICAL
-      setPadding(dp(16), dp(12), dp(12), dp(12))
+      setPadding(dp(16), dp(12), dp(16), dp(12))
       minimumHeight = dp(48)
       addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
       for (i in 0 until texts.childCount) texts.getChildAt(i).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      contentDescription = if (aboutLoaded && found == null) "This screen, ${title.text}."
+        else MenuWords.cardSpoken(title.text.toString(), if (aboutLoaded) found?.purpose else "Loading...")
+      isFocusable = true
+      tag = "grndwrk-screen-card"
     }
-    val spoken = listOfNotNull("This screen, ${title.text}.", found?.purpose, MenuWords.forLine(names)?.let { "$it." }).joinToString(" ")
+    val card = LinearLayout(a).apply {
+      orientation = LinearLayout.VERTICAL
+      background = rounded(palette.card, dp(12).toFloat())
+      addView(head)
+    }
     if (canExpand) {
-      head.addView(View(a).apply {
-        background = Icon(if (expanded) Glyph.UP else Glyph.DOWN, palette.secondary, dp(16))
+      card.addView(View(a).apply { setBackgroundColor(palette.line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(16) })
+      val whoTitle = a.label(MenuWords.WHO_TITLE, 15f, palette.text).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+      val whoValue = a.label(MenuWords.whoValue(names) ?: "", 15f, palette.secondary, lines = if (stacked) 0 else 1).apply {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-      }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
-      head.contentDescription = spoken
+        if (!stacked) {
+          ellipsize = android.text.TextUtils.TruncateAt.END
+          gravity = Gravity.END
+        }
+        visibility = if (expanded) View.GONE else View.VISIBLE
+      }
+      // The names go under the title at the largest text sizes.
+      val whoTexts = if (stacked) vertical(a, dp(2), whoTitle, whoValue) else LinearLayout(a).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(whoTitle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(whoValue, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+      }
+      val row = LinearLayout(a).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        minimumHeight = dp(48)
+        addView(whoTexts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(View(a).apply {
+          background = Icon(if (expanded) Glyph.UP else Glyph.DOWN, palette.secondary, dp(16))
+          importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(8) })
+      }
+      card.addView(row)
+      val head = row
+      head.contentDescription = MenuWords.whoSpoken(names)
       head.isClickable = true
       head.isFocusable = true
       if (Build.VERSION.SDK_INT >= 30) head.stateDescription = if (expanded) "Expanded" else "Collapsed"
@@ -436,29 +519,27 @@ internal class Menu(private val activity: Activity) {
       head.setOnClickListener {
         expanded = !expanded
         showMain()
-        // Keep TalkBack on the card after it is drawn again.
-        scroll.post { scroll.findViewWithTag<View>("grndwrk-screen-card")?.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED) }
+        // Keep TalkBack on the row after it is drawn again.
+        scroll.post { scroll.findViewWithTag<View>("grndwrk-menu-who")?.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED) }
       }
-      head.tag = "grndwrk-screen-card"
-    } else {
-      head.contentDescription = spoken
-      head.isFocusable = true
+      head.tag = "grndwrk-menu-who"
     }
-    val card = LinearLayout(a).apply {
-      orientation = LinearLayout.VERTICAL
-      background = rounded(palette.card, dp(12).toFloat())
-      addView(head)
-    }
-    if (expanded && found != null) {
+    if (expanded && canExpand && found != null) {
       val details = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(16), 0, dp(16), dp(12))
+        setPadding(dp(16), 0, dp(16), dp(14))
       }
       found.personas.forEachIndexed { i, p ->
-        val name = a.label("For ${p.name}", 15f, palette.text).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
-        details.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = dp(12) })
-        p.summary?.let { details.addView(a.label(it, 13f, palette.secondary)) }
-        for (job in p.jobs) details.addView(a.label("• $job", 13f, palette.text), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+        val name = a.label(p.name, 15f, palette.text).apply {
+          typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+          accessibilityHeading()
+        }
+        details.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = dp(14) })
+        p.summary?.let { details.addView(a.label(it, 15f, palette.secondary)) }
+        if (p.jobs.isNotEmpty()) {
+          details.addView(a.label(MenuWords.JOBS_CAPTION, 12f, palette.secondary), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+          for (job in p.jobs) details.addView(a.label("• $job", 15f, palette.text), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
+        }
       }
       card.addView(details)
     }
@@ -548,40 +629,130 @@ internal class Menu(private val activity: Activity) {
     return vertical(a, dp(6), *parts.toTypedArray())
   }
 
+  /**
+   * Four sections with headings (n_itzhv9): Connection, Your team, Transcription, The button. Each starts
+   * with where it stands, then only what can be done from there, then a line under it.
+   */
   private fun settingsSections(): List<View> {
     val a = activity
-    val connection = section(
-      "Connection",
-      listOf(
-        a.row("Pair with the Mac", null, false, palette, color = Colors.link, onClick = then { Overlay.pairFromSettings() }),
-        a.row("Enter pairing code", null, false, palette, color = Colors.link, onClick = then { Overlay.codeFromSettings() }),
-        a.row("Connect with the Mac's address", null, false, palette, color = Colors.link, onClick = then { Overlay.askForAddress() }),
-      ),
-      Overlay.status(),
-    )
-    val team = mutableListOf<View>()
+    val h = MenuWords.HEADINGS
     val store = Store.joined
     val relay = Relay.joined
-    if (store == null && relay == null) team += a.row("Join with a store link or invite", null, false, palette, color = Colors.link, onClick = then { Join.present(a) { Overlay.updateBadge() } })
-    if (store != null) {
-      if (store.refused != null) team += a.row("Join again with a store link", null, false, palette, color = Colors.link, onClick = then { Join.present(a) { Overlay.updateBadge() } })
-      team += a.row("Leave your team's store", null, false, palette, color = Colors.link, onClick = then { Join.leaveStore(a) })
+    val team = store != null || relay != null
+
+    // Connection
+    val (mac, project, detail) = when (val s = Connection.state) {
+      is Connection.State.Connected -> Triple(MenuWords.Mac.CONNECTED, s.project, s.host)
+      is Connection.State.NeedsCode -> Triple(MenuWords.Mac.NOT_PAIRED, s.project, s.host)
+      is Connection.State.Offline -> Triple(MenuWords.Mac.OFFLINE, "", s.why)
+      else -> Triple(MenuWords.Mac.LOOKING, "", null)
     }
+    val macColor = when (mac) {
+      MenuWords.Mac.CONNECTED -> Colors.green
+      MenuWords.Mac.NOT_PAIRED -> Colors.orange
+      else -> Colors.gray
+    }
+    val connection = mutableListOf(statusRow(MenuWords.macTitle(project), MenuWords.macState(mac), detail, macColor, "grndwrk-settings-mac"))
+    if (mac == MenuWords.Mac.NOT_PAIRED) {
+      connection += a.row("Pair with the Mac", null, false, palette, color = Colors.link, onClick = then { Overlay.pairFromSettings() })
+      connection += a.row("Enter pairing code", null, false, palette, color = Colors.link, onClick = then { Overlay.codeFromSettings() })
+    } else {
+      connection += a.row("Connect with the Mac's address", null, false, palette, color = Colors.link, onClick = then { Overlay.askForAddress() })
+    }
+
+    // Your team
+    val teamRows = mutableListOf<View>()
+    var teamNote: String? = null
     if (relay != null) {
-      if (relay.refused != null) team += a.row("Show the digits to be allowed", null, false, palette, color = Colors.link, onClick = then { Join.showDigits(a) })
-      team += a.row("Leave the relay", null, false, palette, color = Colors.link, onClick = then { Join.leaveRelay(a) })
+      val waiting = relay.refused != null
+      val host = try { java.net.URL(relay.url).host } catch (_: Exception) { relay.url }
+      teamRows += statusRow("Relay", MenuWords.relayState(waiting), host, if (waiting) Colors.orange else Colors.green, "grndwrk-settings-relay")
+      if (waiting) {
+        teamRows += digitsRow(relay.digits)
+        teamNote = MenuWords.RELAY_WAITING
+      }
+      teamRows += a.row("Leave the relay", null, false, palette, color = Colors.red, onClick = then { Join.leaveRelay(a) })
     }
-    val teamNote = if (store != null) Store.status?.let { "$it." } else Relay.status?.let { "$it." }
-    val meetings = mutableListOf<View>(
-      a.row("Transcribe with", if (Meetings.way == Meetings.Way.PHONE) "This phone" else "My Mac's Whisper", true, palette, onClick = then { Overlay.pickWay() }),
+    if (store != null) {
+      val refused = store.refused != null
+      teamRows += statusRow("Store", MenuWords.storeState(refused), Store.host, if (refused) Colors.red else Colors.green, "grndwrk-settings-store")
+      if (refused) {
+        teamRows += a.row("Join again with a store link", null, false, palette, color = Colors.link, onClick = then { Join.present(a) { Overlay.updateBadge() } })
+        teamNote = MenuWords.STORE_REFUSED
+      }
+      teamRows += a.row("Leave your team's store", null, false, palette, color = Colors.red, onClick = then { Join.leaveStore(a) })
+    }
+    if (!team) {
+      teamRows += a.row("Join with a store link or invite", null, false, palette, color = Colors.link, onClick = then { Join.present(a) { Overlay.updateBadge() } })
+      teamNote = MenuWords.TEAM_NONE
+    }
+
+    // Transcription
+    val phone = Meetings.way == Meetings.Way.PHONE
+    val transcription = mutableListOf<View>(
+      a.row("Transcribe with", if (phone) "This phone" else "My Mac's Whisper", true, palette, onClick = then { Overlay.pickWay() }),
     )
-    if (Meetings.way == Meetings.Way.PHONE && Transcriber.possible(a)) {
-      meetings += a.row("Transcribe in", Meetings.languageWords, true, palette, onClick = then { Overlay.pickMeetingLanguage() })
+    if (phone && Transcriber.possible(a)) {
+      transcription += a.row("Language", Meetings.languageWords, true, palette, onClick = then { Overlay.pickMeetingLanguage("Language") })
     }
-    return listOf(connection, section("Your team", team, teamNote), section("Meetings", meetings))
+
+    // The button
+    val hide = a.row("Hide the grndwrk button", null, false, palette, color = Colors.red, onClick = then { Overlay.confirmHide() })
+
+    return listOf(
+      section(h[0], connection, MenuWords.connectionFooter(mac, team)),
+      section(h[1], teamRows, teamNote),
+      section(h[2], transcription, MenuWords.transcriptionFooter(phone)),
+      section(h[3], listOf(hide), MenuWords.HIDE_FOOTER),
+    )
   }
 
-  private fun hideGroup(): View = activity.group(palette, listOf(
-    activity.row("Hide the grndwrk button", null, false, palette, color = Colors.red, onClick = then { Overlay.confirmHide() }),
-  ))
+  /** Where something stands, read only: the name and the address under it, the state in words with its dot on the right (under it all at the largest sizes). */
+  private fun statusRow(title: String, state: String, detail: String?, color: Int, id: String): View {
+    val a = activity
+    val name = a.label(title, 15f, palette.text).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    val under = detail?.takeIf { it.isNotEmpty() }?.let { a.label(it, 13f, palette.secondary) }
+    val dot = View(a).apply { background = circle(color) }
+    val stateText = a.label(state, 13f, palette.secondary)
+    val stateRow = LinearLayout(a).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(6) })
+      addView(stateText)
+    }
+    val texts = vertical(a, dp(2), *listOfNotNull(name, under, if (stacked) stateRow else null).toTypedArray())
+    return LinearLayout(a).apply {
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      minimumHeight = dp(56)
+      setPadding(dp(16), dp(10), dp(16), dp(10))
+      addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+      if (!stacked) addView(stateRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+      // One element for TalkBack, read as text, never a button.
+      importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+      for (v in listOf(name, under, stateText, dot)) v?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      contentDescription = MenuWords.statusSpoken(title, state, detail)
+      isFocusable = true
+      tag = id
+    }
+  }
+
+  /** "Your digits 4821", to tell whoever invited you; read one by one. */
+  private fun digitsRow(digits: String): View {
+    val a = activity
+    val title = a.label("Your digits", 15f, palette.text)
+    val value = a.label(digits, 17f, palette.text, bold = true).apply { typeface = Typeface.MONOSPACE; letterSpacing = 0.1f }
+    return LinearLayout(a).apply {
+      orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+      gravity = if (stacked) Gravity.START else Gravity.CENTER_VERTICAL
+      minimumHeight = dp(48)
+      setPadding(dp(16), dp(10), dp(16), dp(10))
+      addView(title, if (stacked) LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) else LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+      addView(value)
+      for (v in listOf(title, value)) v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      contentDescription = MenuWords.digitsSpoken(digits)
+      isFocusable = true
+      tag = "grndwrk-settings-digits"
+    }
+  }
 }

@@ -523,14 +523,23 @@ internal class Choices(private val activity: Activity, title: String, message: S
 
   val showing: Boolean get() = dialog.isShowing
 
-  fun add(title: String, destructive: Boolean = false, run: () -> Unit): Choices {
+  /** A choice; `detail` is a smaller grey line under it, as "You read it before it is sent." under This phone. */
+  fun add(title: String, destructive: Boolean = false, detail: String? = null, run: () -> Unit): Choices {
     val row = activity.label(title, 17f, if (destructive) Colors.red else Colors.link).apply {
+      if (detail != null) {
+        val all = android.text.SpannableStringBuilder(title).append("\n")
+        val from = all.length
+        all.append(detail)
+        all.setSpan(android.text.style.RelativeSizeSpan(0.8f), from, all.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        all.setSpan(android.text.style.ForegroundColorSpan(palette.secondary), from, all.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text = all
+      }
       gravity = Gravity.CENTER
       minHeight = activity.dp(52)
       setPadding(activity.dp(16), activity.dp(12), activity.dp(16), activity.dp(12))
       isClickable = true
       isFocusable = true
-      contentDescription = title
+      contentDescription = if (detail != null) "$title. $detail" else title
       setOnClickListener {
         dialog.dismiss()
         run()

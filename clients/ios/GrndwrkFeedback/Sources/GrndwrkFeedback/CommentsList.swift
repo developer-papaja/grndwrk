@@ -554,7 +554,9 @@ final class LanguageController: UITableViewController {
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    title = picked == nil ? "Transcribe in" : "Transcribe again"
+    // From Settings, under Transcription, the row and the page say Language; on its own, Transcribe in.
+    let fromSettings = navigationController?.viewControllers.first is MenuController
+    title = picked != nil ? "Transcribe again" : fromSettings ? "Language" : "Transcribe in"
     tableView.register(UITableViewCell.self, forCellReuseIdentifier: "l")
     tableView.accessibilityIdentifier = picked == nil ? "grndwrk-languages" : "grndwrk-transcript-languages"
     // Pushed from the menu's Settings it has Back; presented on its own, Done.

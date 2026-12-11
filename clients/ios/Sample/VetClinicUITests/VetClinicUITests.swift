@@ -68,7 +68,7 @@ final class VetClinicUITests: XCTestCase {
     }
     XCTAssertFalse(statusLine.exists || app.navigationBars["Settings"].exists, "the menu closed")
   }
-  /// Settings, Meetings, Transcribe with: This phone or My Mac's Whisper.
+  /// Settings, Transcription, Transcribe with: This phone or My Mac's Whisper.
   private func transcribeWith(_ choice: String) {
     wait(grndwrk).press(forDuration: 1.3)
     wait(app.buttons["Settings"], 5).tap()
@@ -456,7 +456,7 @@ final class VetClinicUITests: XCTestCase {
     // Back to the phone's language for the next run.
     grndwrk.press(forDuration: 1.3)
     wait(app.buttons["Settings"], 5).tap()
-    wait(app.cells.staticTexts["Transcribe in"]).tap()
+    wait(app.cells.staticTexts["Language"]).tap()
     wait(app.cells.staticTexts["English (United States)"]).tap()
     wait(app.navigationBars["Settings"])
     closeMenu()
@@ -492,7 +492,8 @@ final class VetClinicUITests: XCTestCase {
   // MARK: The long-press menu (n_itzhv9)
 
   private var statusLine: XCUIElement { app.buttons["grndwrk-menu-status"] }
-  private var screenCard: XCUIElement { app.buttons["grndwrk-menu-screen"] }
+  private var screenCard: XCUIElement { app.descendants(matching: .any)["grndwrk-menu-screen"].firstMatch }
+  private var whoRow: XCUIElement { app.buttons["grndwrk-menu-who"] }
   /// Run with SHOT_PREFIX set to tell light, dark and the largest text size apart.
   private var prefix: String { env["SHOT_PREFIX"] ?? "" }
 
@@ -514,10 +515,14 @@ final class VetClinicUITests: XCTestCase {
     XCTAssertTrue(app.buttons["Start a meeting"].exists)
     XCTAssertTrue(app.buttons["Show comments"].exists)
     XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'localhost'")).firstMatch.exists, "no address on the main page")
-    // The card is one button for VoiceOver: what it shows is its label.
-    wait(app.buttons.containing(NSPredicate(format: "label CONTAINS 'See the day'")).firstMatch, 6, "the screen's purpose")
-    XCTAssertEqual(screenCard.label, "This screen, Appointments. See the day's visits at the clinic and book a new one in a few taps. For Clinic coordinator, Vet.")
-    XCTAssertEqual(screenCard.value as? String, "Collapsed")
+    // The card's text is one element, not a button: the purpose shows as the menu opens (n_itzhv9).
+    wait(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'See the day'")).firstMatch, 6, "the screen's purpose")
+    XCTAssertEqual(screenCard.label, "This screen, Appointments. See the day's visits at the clinic and book a new one in a few taps.")
+    XCTAssertFalse(app.buttons["grndwrk-menu-screen"].exists, "the card's text is no button")
+    // Who it is for, and why, is the row under it, with the names as its value.
+    XCTAssertEqual(whoRow.label, "Who it is for, Clinic coordinator, Vet")
+    XCTAssertEqual(whoRow.value as? String, "Collapsed")
+    XCTAssertFalse(app.staticTexts["Runs the clinic's day, and the product with it. Not IT."].exists, "closed")
     sleep(1)
     shot("\(prefix)menu-01-connected")
     if #available(iOS 17, *), env["AUDIT"] != nil {
@@ -529,25 +534,46 @@ final class VetClinicUITests: XCTestCase {
       }
     }
 
-    screenCard.tap()
+    whoRow.tap()
     wait(app.staticTexts["\u{2022} Move appointments when a vet calls in sick."], 5, "a persona's jobs")
-    XCTAssertTrue(app.staticTexts["For Clinic coordinator"].exists)
+    XCTAssertTrue(app.staticTexts["Clinic coordinator"].exists)
     XCTAssertTrue(app.staticTexts["Runs the clinic's day, and the product with it. Not IT."].exists)
-    XCTAssertEqual(screenCard.value as? String, "Expanded")
+    XCTAssertTrue(app.staticTexts["What they come here to do"].exists)
+    XCTAssertTrue(app.staticTexts["\u{2022} See who comes next and why."].exists, "the second persona's jobs")
+    XCTAssertEqual(whoRow.value as? String, "Expanded")
     sleep(1)
     shot("\(prefix)menu-02-card-open")
-    screenCard.tap()
+    whoRow.tap()
     sleep(1)
 
     status.tap()
     wait(app.navigationBars["Settings"])
-    wait(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'at localhost'")).firstMatch, 5, "the address in Settings")
-    for row in ["Pair with the Mac", "Enter pairing code", "Connect with the Mac's address", "Join with a store link or invite", "Transcribe with", "Hide the grndwrk button"] {
+    // Four sections with headings; Connection starts with where it stands, the address under the project's name.
+    for heading in ["Connection", "Your team", "Transcription"] {
+      XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", heading)).firstMatch.exists, heading)
+    }
+    let mac = wait(app.descendants(matching: .any)["grndwrk-settings-mac"].firstMatch, 5, "the Connection status row")
+    XCTAssertTrue(mac.label.hasPrefix("Vet Clinic, Connected, localhost"), mac.label)
+    for row in ["Connect with the Mac's address", "Join with a store link or invite", "Transcribe with", "Language", "Hide the grndwrk button"] {
       XCTAssertTrue(app.cells.staticTexts[row].exists, row)
     }
-    sleep(1)
+    // Connected: nothing to pair, so no pairing rows.
+    XCTAssertFalse(app.cells.staticTexts["Pair with the Mac"].exists)
+    XCTAssertFalse(app.cells.staticTexts["Enter pairing code"].exists)
+    XCTAssertTrue(app.staticTexts["For sending comments when you are away from the Mac."].exists)
+    XCTAssertTrue(app.staticTexts["It comes back when the app is opened again."].exists)
     sleep(1)
     shot("\(prefix)menu-03-settings")
+    app.swipeUp()
+    sleep(1)
+    shot("\(prefix)menu-03b-settings-end")
+    app.cells.staticTexts["Transcribe with"].tap()
+    wait(app.navigationBars["Transcribe with"])
+    XCTAssertTrue(app.staticTexts["You read it before it is sent."].exists)
+    XCTAssertTrue(app.staticTexts["The sound goes to Whisper on your Mac."].exists)
+    shot("\(prefix)menu-03c-transcribe-with")
+    app.navigationBars["Transcribe with"].buttons.firstMatch.tap()
+    wait(app.navigationBars["Settings"])
     app.navigationBars["Settings"].buttons.firstMatch.tap()
     wait(statusLine)
     closeMenu()
@@ -574,7 +600,10 @@ final class VetClinicUITests: XCTestCase {
     shot("\(prefix)menu-05-offline")
     status.tap()
     wait(app.navigationBars["Settings"])
-    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Not connected.'")).firstMatch.exists, "the whole status")
+    let mac = wait(app.descendants(matching: .any)["grndwrk-settings-mac"].firstMatch, 5, "the Connection status row")
+    XCTAssertTrue(mac.label.hasPrefix("Your Mac, Not connected, ") || mac.label.hasPrefix("Vet Clinic, Not connected, "), mac.label)
+    XCTAssertTrue(app.cells.staticTexts["Connect with the Mac's address"].exists)
+    XCTAssertTrue(app.staticTexts["Start grndwrk with --lan on the Mac, on the same Wi-Fi. Comments wait on this phone."].exists)
     sleep(1)
     shot("\(prefix)menu-06-offline-settings")
     closeMenu()
