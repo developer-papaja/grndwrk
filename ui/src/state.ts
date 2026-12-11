@@ -1510,6 +1510,8 @@ export const state = Alpine.reactive({
       recorder.addEventListener('error', () => this.recordingLost(), { once: true })
       recorder.start(5000)
       this.recCallLost = false
+      // A meeting already running that records no call (started in another tab): it takes no call pieces, so the tab's sound is let go.
+      if (callStream && !m.call) dropCall()
       if (callStream) {
         callRecorder = record(callStream, 'call')
         // The call's tab was closed or its sharing stopped: said in the meeting bar, and the microphone goes on.

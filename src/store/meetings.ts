@@ -462,7 +462,8 @@ export async function readTranscript(gwDir: string, id: string): Promise<{ at: n
   const secs = (t: string) => t.split(':').reduce((n, p) => n * 60 + Number(p), 0)
   const out: { at: number | null; text: string; kind: 'said' | 'screen'; who?: 'You' | 'The call' }[] = []
   // A recorded call (n_jkh6el) says who spoke: the person who recorded it (You) or the call.
-  const call = /^Recorded from a call/m.test(raw.slice(0, 2000))
+  // Only the line under the title says so (grndwrk writes it); a transcript given to /meeting may hold such words anywhere else.
+  const call = /^Recorded from a call/.test(raw.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#')) ?? '')
   for (const line of raw.split('\n').slice(0, 20_000)) {
     const l = line.trim()
     if (!l || l.startsWith('#')) continue

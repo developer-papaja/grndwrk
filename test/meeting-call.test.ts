@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { handleApi } from '../src/server/api.js'
 import { NodeSync } from '../src/server/events.js'
-import { addAudio, CALL_HOW, ECHO_PAIRS, ECHO_WORDS, echoShare, isEcho, meetingInfo, mergeTracks, startMeeting, transcribe, transcriptText, whisperSegments, wordsOf } from '../src/server/meeting.js'
+import { addAudio, afterEcho, CALL_HOW, ECHO_PAIRS, ECHO_WORDS, echoShare, isEcho, meetingInfo, mergeTracks, startMeeting, transcribe, transcriptText, whisperSegments, wordsOf } from '../src/server/meeting.js'
 import { readMeeting, readTranscript } from '../src/store/meetings.js'
 import { NodeStore } from '../src/store/nodes.js'
 
@@ -88,13 +88,27 @@ describe('merging a call’s two tracks', () => {
     ])
   })
 
+  it('keeps the person’s answer when Whisper made one line of the echo and the answer', () => {
+    // Speakers on: the microphone hears the question and the person answers at once, one segment of sound.
+    const call = [{ t: 9000, end: 12000, text: 'Ska vi flytta vaccinationerna till måndag förmiddag?' }]
+    const mic = { t: 9100, end: 14500, text: 'Ska vi flytta vaccinationerna till måndag förmiddag? Ja, det passar bra.' }
+    expect(isEcho(mic, call)).toBe(true)
+    expect(afterEcho(mic, call)).toBe('Ja, det passar bra.')
+    expect(mergeTracks([mic], call).map((l) => `${l.who}: ${l.text}`)).toEqual(['The call: Ska vi flytta vaccinationerna till måndag förmiddag?', 'You: Ja, det passar bra.'])
+    // Before the echo too, and a misheard word inside the echo stays out.
+    expect(afterEcho({ t: 8000, end: 12500, text: 'Vänta lite nu. Ska vi flytta vaccinationen till måndag förmiddag?' }, call)).toBe('Vänta lite nu.')
+    // Nothing beyond the echo, or one word only: the line is the echo, dropped whole.
+    expect(afterEcho({ t: 9100, end: 12000, text: 'Ska vi flytta vaccinationerna till måndag förmiddag? Ja.' }, call)).toBeUndefined()
+    expect(mergeTracks([{ t: 9100, end: 12000, text: 'Ska vi flytta vaccinationerna till måndag förmiddag' }], call).map((l) => l.who)).toEqual(['The call'])
+  })
+
   it('counts each word as often as the call said it', () => {
     // "det" twice on the microphone, once in the call: one of the two is shared.
     expect(echoShare({ t: 0, end: 1000, text: 'det det' }, [{ t: 0, end: 1000, text: 'det' }]).words).toBe(0.5)
   })
 
-  it('reads Whisper’s segments, moved by when the track started, without its tokens and sound notes', () => {
-    const out = { transcription: [{ offsets: { from: 0, to: 2000 }, text: ' Hej <|0.00|>' }, { offsets: { from: 2000, to: 3000 }, text: ' [Musik]' }, { offsets: { from: 3000, to: 5000 }, text: ' Hur mår katten?' }] }
+  it('reads Whisper’s segments, moved by when the track started, without its tokens, sound notes and lines without a word', () => {
+    const out = { transcription: [{ offsets: { from: 0, to: 2000 }, text: ' Hej <|0.00|>' }, { offsets: { from: 2000, to: 3000 }, text: ' [Musik]' }, { offsets: { from: 2500, to: 2900 }, text: ' ...' }, { offsets: { from: 3000, to: 5000 }, text: ' Hur mår katten?' }] }
     expect(whisperSegments(out, 1200)).toEqual([
       { t: 1200, end: 3200, text: 'Hej' },
       { t: 4200, end: 6200, text: 'Hur mår katten?' },
@@ -116,6 +130,13 @@ describe('merging a call’s two tracks', () => {
     ])
     // The first line says what the names mean, for the agent; the panel leaves it out.
     expect(lines.some((l) => /Recorded from a call/.test(l.text))).toBe(false)
+  })
+
+  it('takes a transcript for a call only when the line under its title says so', async () => {
+    const id = '2026-12-11-pasted-ab'
+    await mkdir(join(gw, 'meetings', id), { recursive: true })
+    await writeFile(join(gw, 'meetings', id, 'transcript.md'), '# Notes · 2026-12-11\n\nTyped up by hand.\n\nRecorded from a call, they said.\n[00:01] You: said it first.\n')
+    expect((await readTranscript(gw, id)).find((l) => l.at !== null)).toEqual({ at: 1, text: 'You: said it first.', kind: 'said' })
   })
 
   it('reads "You:" as words in a meeting that was no call', async () => {
@@ -180,8 +201,8 @@ describe('recording a call’s second track', () => {
 const posix = process.platform !== 'win32'
 
 describe('transcribing a call', () => {
-  it.runIf(posix)('transcribes each track, merges them by time with who spoke, drops the echo and deletes the sound', async () => {
-    // A fake ffmpeg that copies, and a fake whisper-cli that answers by which track it hears.
+  /** A fake ffmpeg that copies, and a fake whisper-cli that answers by which track it hears (`callFails`: not the call's), then a call meeting with both tracks, transcribed. */
+  async function transcribedCall(callFails = false) {
     const bin = join(tmp, 'bin')
     await mkdir(bin)
     await writeFile(join(bin, 'ffmpeg'), `#!/bin/sh\nfor a; do last="$a"; done\nprev=""\nfor a; do if [ "$prev" = "-i" ]; then in="$a"; fi; prev="$a"; done\ncp "$in" "$last"\n`)
@@ -189,6 +210,7 @@ describe('transcribing a call', () => {
 const fs = require('node:fs')
 const a = process.argv.slice(2), f = a[a.indexOf('-f') + 1], of = a[a.indexOf('-of') + 1]
 const call = fs.readFileSync(f, 'utf8').startsWith('call')
+if (call && ${callFails}) { process.stderr.write('Invalid data found when processing input'); process.exit(1) }
 const seg = (from, to, text) => ({ offsets: { from, to }, text })
 fs.writeFileSync(of + '.json', JSON.stringify({ transcription: call
   ? [seg(2000, 5000, ' Hej, hör du mig?'), seg(9000, 12000, ' Ska vi ta vaccinationerna på måndag?')]
@@ -211,6 +233,11 @@ fs.writeFileSync(of + '.json', JSON.stringify({ transcription: call
     } finally {
       process.env.PATH = was
     }
+    return { m, info }
+  }
+
+  it.runIf(posix)('transcribes each track, merges them by time with who spoke, drops the echo and deletes the sound', async () => {
+    const { m, info } = await transcribedCall()
     expect(info.problem).toBeUndefined()
     expect(info.state).toBe('transcribed')
     const text = await readFile(join(gw, 'meetings', m.id, 'transcript.md'), 'utf8')
@@ -218,6 +245,15 @@ fs.writeFileSync(of + '.json', JSON.stringify({ transcription: call
     // The call's track started a second later: its lines are moved by that second. The echo is gone.
     expect(said).toEqual(['[00:00] You: Hej!', '[00:03] The call: Hej, hör du mig?', '[00:10] The call: Ska vi ta vaccinationerna på måndag?', '[00:12] You: Ja, måndag passar.'])
     expect(text).toMatch(/^Recorded from a call and transcribed on this Mac/m)
+    expect((await readdir(join(gw, 'meetings', m.id))).sort()).toEqual(['meeting.json', 'transcript.md'])
+  })
+
+  it.runIf(posix)('keeps your side when the call’s track cannot be read, and says so', async () => {
+    const { m, info } = await transcribedCall(true)
+    expect(info.state).toBe('transcribed')
+    const text = await readFile(join(gw, 'meetings', m.id, 'transcript.md'), 'utf8')
+    expect(text.split('\n').filter((l) => l.startsWith('['))).toEqual(['[00:00] You: Hej!', '[00:09] You: Ska vi ta vaccinationerna på måndag', '[00:12] You: Ja, måndag passar.'])
+    expect(text).toMatch(/^Recorded from a call and transcribed on this Mac.*\. The call's sound could not be read \(.*\), so only your side is here\. A report/m)
     expect((await readdir(join(gw, 'meetings', m.id))).sort()).toEqual(['meeting.json', 'transcript.md'])
   })
 })

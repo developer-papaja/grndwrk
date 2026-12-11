@@ -234,8 +234,21 @@ export async function transcribe(gwDir: string, info: MeetingInfo): Promise<Meet
       await run(command, ['-m', model, '-l', 'auto', '-f', wav, '-oj', '-of', out, '-np'], 3 * 3600_000)
       return whisperSegments(JSON.parse(await readFile(`${out}.json`, 'utf8')), offset)
     }
-    const mine = mic ? await track(mic, 'audio', info.tracks?.mic ?? 0) : []
-    const theirs = call ? await track(call, 'call', info.tracks?.call ?? 0) : []
+    // A call's two tracks are read one at a time: when one of them cannot be read (its first piece never came, so no WebM header), the other one still makes the transcript, and says what is missing.
+    const lost: string[] = []
+    const read = async (file: string | null, name: 'audio' | 'call', offset: number): Promise<Said[]> => {
+      if (!file) return []
+      if (!info.call) return track(file, name, offset)
+      try {
+        return await track(file, name, offset)
+      } catch (err) {
+        lost.push(`${name === 'call' ? "The call's sound" : 'Your microphone'} could not be read (${(err as Error).message.split('\n')[0].slice(0, 200)}), so only ${name === 'call' ? 'your side' : "the call's side"} is here`)
+        return []
+      }
+    }
+    const mine = await read(mic, 'audio', info.tracks?.mic ?? 0)
+    const theirs = await read(call, 'call', info.tracks?.call ?? 0)
+    if (mic && call && lost.length === 2) throw new Error(lost.join(' '))
     const parts: Said[] = info.call ? mergeTracks(mine, theirs) : mine
     const log = await readFile(join(d, 'log.jsonl'), 'utf8').catch(() => '')
     const events = log.split('\n').filter(Boolean).flatMap((l) => {
@@ -245,7 +258,7 @@ export async function transcribe(gwDir: string, info: MeetingInfo): Promise<Meet
         return []
       }
     })
-    const how = info.phone ? `Recorded on a phone (${info.phone.platform}) and transcribed on this Mac${sentBy(info)}` : info.call ? CALL_HOW : undefined
+    const how = info.phone ? `Recorded on a phone (${info.phone.platform}) and transcribed on this Mac${sentBy(info)}` : info.call ? [CALL_HOW, ...lost].join('. ') : undefined
     await writeFile(join(d, 'transcript.md'), transcriptText(info, parts, events, how))
     for (const f of [mic, call, ...made]) if (f) await rm(f, { force: true })
     Object.assign(info, { state: 'transcribed' })
@@ -273,7 +286,7 @@ export function whisperSegments(out: unknown, offset = 0): Said[] {
       const t = (s.offsets?.from ?? 0) + offset
       return { t, end: Math.max(t, (s.offsets?.to ?? s.offsets?.from ?? 0) + offset), text: (s.text ?? '').replace(/<\|[^|]{0,40}\|>/g, '').trim() }
     })
-    .filter((s) => s.text && !/^[[(].*[\])]$/.test(s.text))
+    .filter((s) => wordsOf(s.text).length > 0 && !/^[[(].*[\])]$/.test(s.text))
 }
 
 /** The words of a line, lowercased, without punctuation: letters and digits in any language. */
@@ -338,13 +351,53 @@ export function isEcho(mic: Said, call: Said[]): boolean {
 }
 
 /**
+ * What is left of a microphone line that is an echo, once the call's words are
+ * taken out: Whisper often makes one line of the call heard through the
+ * speakers and the person's answer right after it ("Ska vi ta måndag? Ja, det
+ * passar."), and that answer is what a decision needs. The line's words are
+ * matched to the call's in order (a misheard word skipped); what was not heard
+ * in the call is kept, as runs of at least two words, when at least two words
+ * are left. Otherwise nothing (`undefined`): the whole line was the echo.
+ */
+export function afterEcho(mic: Said, call: Said[], slack = 1500): string | undefined {
+  const text = mic.text.normalize('NFKC')
+  const spans = [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => ({ word: m[0].toLowerCase(), from: m.index ?? 0, to: (m.index ?? 0) + m[0].length }))
+  const heard = callWordsNear(mic, call, slack)
+  const echoed: boolean[] = []
+  let j = 0
+  for (const s of spans) {
+    let k = j
+    while (k < heard.length && k < j + 3 && heard[k] !== s.word) k++
+    const found = k < heard.length && heard[k] === s.word
+    echoed.push(found)
+    if (found) j = k + 1
+  }
+  const runs: { from: number; to: number; n: number }[] = []
+  spans.forEach((s, i) => {
+    if (echoed[i]) return
+    const last = runs.at(-1)
+    if (last && i > 0 && !echoed[i - 1]) Object.assign(last, { to: s.to, n: last.n + 1 })
+    else runs.push({ from: s.from, to: s.to, n: 1 })
+  })
+  const kept = runs.filter((r) => r.n >= 2)
+  if (kept.reduce((n, r) => n + r.n, 0) < 2) return undefined
+  // From the run's first word to the end of its sentence mark, so "Ja, det passar bra." keeps its full stop.
+  return kept.map((r) => text.slice(r.from, r.to + (text.slice(r.to).match(/^[.!?…]+/)?.[0].length ?? 0))).join(' … ')
+}
+
+/**
  * One transcript from a call's two tracks: the microphone's lines are "You",
  * the call's "The call" (a call never plays your own voice back to you, so the
  * tracks say who spoke), in time order. A microphone line that is an echo of
- * the call (`isEcho`) is dropped, the call's own line kept.
+ * the call (`isEcho`) is dropped, the call's own line kept, except what the
+ * person said in the same line after or before it (`afterEcho`).
  */
 export function mergeTracks(mic: Said[], call: Said[]): Said[] {
-  const mine = mic.filter((m) => !isEcho(m, call)).map((m) => ({ ...m, who: 'You' as const }))
+  const mine = mic.flatMap((m) => {
+    if (!isEcho(m, call)) return [{ ...m, who: 'You' as const }]
+    const left = afterEcho(m, call)
+    return left ? [{ ...m, text: left, who: 'You' as const }] : []
+  })
   const theirs = call.map((c) => ({ ...c, who: 'The call' as const }))
   return [...mine, ...theirs].sort((a, b) => a.t - b.t)
 }
