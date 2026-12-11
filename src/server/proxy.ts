@@ -9,13 +9,37 @@ import { PACKAGE_ROOT } from '../root.js'
 import { BadInput, type NodeStore } from '../store/nodes.js'
 import type { NodeSync } from './events.js'
 import { commentPicture, createFeedback, onSite, parseFeedback, placedComment, testedOnWeb, webComments, webTestId, webTests } from './feedback.js'
-import { openOnMac } from './comments.js'
+import { openOnMac, openStartInMap } from './comments.js'
 import type { Sites } from './sites.js'
 import { listScreens } from '../store/screens.js'
 import { listPersonas } from '../store/personas.js'
 import { screenContext } from '../shared/screen-context.js'
 import { isTailnetHost, plainIp, type Tailnet } from './tailnet.js'
-import { addLog, currentMeeting, PAGE_KINDS } from './meeting.js'
+import { addLog, currentMeeting, PAGE_KINDS, stopMeeting } from './meeting.js'
+import { askTab, mapTab, recordingLost } from './meeting-remote.js'
+import { readProject } from '../store/project.js'
+import { basename, dirname } from 'node:path'
+
+/** The button's meeting actions (n_izim2g). */
+const MEETING_ACTS = ['meeting/start', 'meeting/stop', 'meeting/open']
+
+/**
+ * A page opened on this Mac: the request came from this machine itself, to a
+ * local name. Never a device over Tailscale (its own address), and never the
+ * Android emulator's name for the Mac (10.0.2.2), which also arrives from here.
+ */
+export function onThisMac(req: IncomingMessage): boolean {
+  const from = (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '')
+  if (from !== '127.0.0.1' && from !== '::1') return false
+  const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '')
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.localhost')
+}
+
+/** The project's name, as the map's rail shows it. */
+async function projectName(gwDir: string): Promise<string> {
+  const name = await readProject(gwDir).then((p) => String(p.data.name ?? '').trim(), () => '')
+  return (name || basename(dirname(gwDir))).slice(0, 80)
+}
 
 /**
  * Sits in front of the product's dev server and adds the comment overlay to
@@ -105,11 +129,11 @@ export async function handleOverlay(req: IncomingMessage, res: ServerResponse, c
     // Testing built fixes on the page they were made on. Only for the page's
     // own server (the proxy) or a site the person allowed, never asking, and
     // only that site's own comments that are ready to test.
-    if (['tests', 'tested', 'show', 'screen', 'meeting', 'meeting-log', 'comments', 'picture'].includes(name) && req.method !== 'OPTIONS') {
+    if (['tests', 'tested', 'show', 'screen', 'meeting', 'meeting-log', 'comments', 'picture', ...MEETING_ACTS].includes(name) && req.method !== 'OPTIONS') {
       await handleTests(req, res, ctx, name, origin, sameOrigin, cors)
       return true
     }
-    if (['feedback', 'tested', 'show', 'meeting-log'].includes(name) && req.method === 'OPTIONS') {
+    if (['feedback', 'tested', 'show', 'meeting-log', ...MEETING_ACTS].includes(name) && req.method === 'OPTIONS') {
       // The browser asks before a page on another origin sends JSON. Only local development addresses get a yes.
       if (!cors['Access-Control-Allow-Origin']) {
         res.writeHead(403).end()
@@ -193,9 +217,45 @@ async function handleTests(req: IncomingMessage, res: ServerResponse, ctx: Overl
     return image ? reply(200, { image }) : reply(404, { error: 'No picture' })
   }
   // A meeting recording on this Mac (n_izim2g): the product's button shows it and logs the pages and clicks. The product only.
+  // A page opened on this Mac may also start and stop one (`canStart`); with it, whether a map tab is there to record and its microphone.
   if (name === 'meeting' && req.method === 'GET') {
     const m = product ? await currentMeeting(ctx.gwDir) : null
-    return reply(200, { meeting: m ? { id: m.id, title: m.title, started: m.started } : null })
+    const can = product && onThisMac(req)
+    return reply(200, {
+      meeting: m ? { id: m.id, title: m.title, started: m.started, ...(m.call ? { call: true } : {}), ...(m.live ? { live: true } : {}), ...(can && recordingLost(m.id) ? { lost: true } : {}) } : null,
+      canStart: can,
+      now: Date.now(),
+      ...(can ? { map: mapTab(), project: await projectName(ctx.gwDir), ...(ctx.uiUrl ? { mapUrl: ctx.uiUrl() } : {}) } : {}),
+    })
+  }
+  // Start, stop, or open the map's Start meeting from the button: a page opened on this Mac only, never a device on Tailscale.
+  if (MEETING_ACTS.includes(name)) {
+    if (req.method !== 'POST' || !(req.headers['content-type'] ?? '').startsWith('application/json')) return reply(415, { error: 'Send JSON' })
+    if (!product || !onThisMac(req)) return reply(403, { error: 'Only on this Mac' })
+    const b = JSON.parse((await readAll(req, 4_000)).toString('utf8') || '{}') as { title?: unknown; path?: unknown }
+    const title = typeof b.title === 'string' ? b.title.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+    let now = await currentMeeting(ctx.gwDir)
+    // A meeting whose recording tab went away is over: what reached grndwrk is transcribed, and a new one may start.
+    if (now && name === 'meeting/start' && recordingLost(now.id)) {
+      await stopMeeting(ctx.gwDir, now.id)
+      now = null
+    }
+    if (name === 'meeting/start') {
+      if (now) return reply(200, { result: 'recording', meeting: { id: now.id, title: now.title, started: now.started } })
+      const path = typeof b.path === 'string' && isSitePath(b.path) ? b.path.slice(0, 300) : undefined
+      const r = await askTab({ kind: 'start', title, ...(path ? { path } : {}) })
+      const m = r.result === 'started' ? await currentMeeting(ctx.gwDir) : null
+      return reply(200, { ...r, ...(m ? { meeting: { id: m.id, title: m.title, started: m.started } } : {}) })
+    }
+    if (name === 'meeting/stop') {
+      if (!now) return reply(200, { result: 'stopped' })
+      const r = await askTab({ kind: 'stop', id: now.id })
+      // The recording tab is gone or did not answer: stopped here, and what reached grndwrk is transcribed.
+      if (r.result !== 'stopped') await stopMeeting(ctx.gwDir, now.id)
+      return reply(200, { result: 'stopped' })
+    }
+    // meeting/open: the map's Start meeting, with this title, one click from recording; in a map tab, or a new one.
+    return reply(200, { opened: ctx.uiUrl ? await openStartInMap(title, ctx.uiUrl()) : 'new tab' })
   }
   // The screen the page is, for the button's menu: its purpose and who it is for, from the map.
   if (name === 'screen' && req.method === 'GET') {

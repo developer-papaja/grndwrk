@@ -24,6 +24,8 @@ let recorder: MediaRecorder | null = null
 let micStream: MediaStream | null = null
 /** A video call's sound (n_jkh6el): the shared tab's audio, recorded by a recorder of its own as a second track. */
 let callRecorder: MediaRecorder | null = null
+/** The last microphone refusal came from macOS, not the browser's site setting. */
+let micBySystem = false
 let callStream: MediaStream | null = null
 let recTimer: ReturnType<typeof setInterval> | null = null
 /** Pieces of sound go to grndwrk one after another, in the order they were recorded. */
@@ -1487,7 +1489,8 @@ export const state = Alpine.reactive({
    * With a call (`call`, by default the box Also record a call), the call's tab
    * is shared first and its sound recorded as a track of its own (n_jkh6el).
    */
-  async startRecording(title?: string, call?: boolean): Promise<boolean> {
+  async startRecording(title?: string, call?: boolean, live?: boolean): Promise<boolean> {
+    const withLive = live ?? this.recLive
     this.recProblem = ''
     this.recDenied = false
     this.recCallNote = ''
@@ -1503,14 +1506,18 @@ export const state = Alpine.reactive({
     }
     try {
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    } catch {
+    } catch (err) {
       dropCall()
       this.recDenied = true
-      this.recProblem = 'The microphone was not allowed. Allow it for this page in the browser, then start again.'
+      // macOS itself can keep the browser from the microphone, whatever the page was allowed.
+      micBySystem = /system/i.test(String((err as Error)?.message ?? ''))
+      this.recProblem = micBySystem
+        ? 'macOS does not let this browser use the microphone. Allow it in System Settings, Privacy & Security, Microphone, then start again.'
+        : 'The microphone was not allowed. Allow it for this page in the browser, then start again.'
       return false
     }
     try {
-      const m = await startMeetingCall(title ?? this.recTitle, withCall, this.recLive)
+      const m = await startMeetingCall(title ?? this.recTitle, withCall, withLive)
       this.rec = m
       this.liveNote = m.liveProblem ?? ''
       this.recLive = false
@@ -1568,6 +1575,35 @@ export const state = Alpine.reactive({
       this.recProblem = errorText(err)
       return false
     }
+  },
+  /**
+   * The product's Comment button asked this tab to start a meeting (n_izim2g),
+   * maybe while it is in the background: the same start as the map's own,
+   * the microphone only, without live help. Says what came of it, for the button.
+   */
+  async startFromButton(title: string): Promise<{ result: 'started' | 'recording' | 'mic-denied' | 'mic-ask' | 'failed'; id?: string; problem?: string }> {
+    if (recorder && this.rec) return { result: 'recording', id: this.rec.id }
+    const ok = await this.startRecording(title || 'A meeting', false, false)
+    if (ok && this.rec) return { result: 'started', id: this.rec.id }
+    if (this.recDenied) return micBySystem ? { result: 'mic-denied', problem: this.recProblem } : { result: 'mic-denied' }
+    return { result: 'failed', problem: this.recProblem }
+  },
+  /** The button's Stop, for the meeting this tab records: stopped as the map's own Stop does. */
+  async stopFromButton(id: string): Promise<boolean> {
+    if (!recorder || this.rec?.id !== id) return false
+    await this.stopRecording()
+    return true
+  },
+  /** The button asked for Start meeting in the map: the panel opens with its title, one click from recording. */
+  askedToStart(title: string) {
+    if (recorder) return
+    this.recTitle = title
+    this.recOpen = true
+    void this.loadRecording()
+  },
+  /** The id of the meeting this tab records, for its wait (empty when it records none). */
+  get recordingHereId(): string {
+    return recorder && this.rec ? this.rec.id : ''
   },
   /** The call's sound stopped by itself: its recorder hands over what it has, the microphone records on. */
   callLost() {

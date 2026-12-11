@@ -81,6 +81,8 @@ export type ServerEvent =
   | { type: 'relay:waiting' }
   /** Live help in a meeting (n_cwrz7t): something was heard, the agent started or ended, a suggestion came. */
   | { type: 'meeting:live'; id: string }
+  /** The product's Comment button asked to start a meeting: the map opens Start meeting with this title, one click from recording (n_izim2g). */
+  | { type: 'meeting:ask'; title: string }
 
 /** A device on the person's Tailscale network: its address, and its name there when Tailscale says it. */
 export interface TailnetDevice {

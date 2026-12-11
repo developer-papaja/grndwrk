@@ -247,6 +247,7 @@ const handlers = {
     else if (event.type === 'device:request') state.addDeviceRequest(event.device)
     else if (event.type === 'device:done') void state.loadSiteRequests()
     else if (event.type === 'relay:waiting') void state.loadRelay()
+    else if (event.type === 'meeting:ask') state.askedToStart(event.title)
     else if (event.type === 'meeting:live') {
       if (state.rec?.id === event.id) void state.loadLive()
     }
@@ -316,7 +317,7 @@ document.addEventListener('visibilitychange', () => {
 // Its answer also keeps the tab's icon honest: grey once grndwrk stops answering.
 function stillOpen() {
   if (!document.hidden || PAGE) return
-  fetch('/api/tab', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+  fetch('/api/tab', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mic: micState }) })
     .then((r) => (state.live = r.ok))
     .catch(() => (state.live = false))
 }
@@ -328,3 +329,81 @@ window.addEventListener('pagehide', (e) => {
   if (!e.persisted && !PAGE) navigator.sendBeacon('/api/tab?gone=1')
 })
 if (!document.hidden) connect()
+
+/**
+ * Starting and stopping a meeting from the product's Comment button (n_izim2g).
+ * This tab records, so the button asks it, maybe while it is in the
+ * background: it keeps a held request at grndwrk, which answers it at once
+ * when the button asks (a held request's answer is never slowed down in the
+ * background, only timers are). One map tab at a time waits (a Web Lock), so
+ * open tabs do not use up the browser's connections; the tab that records
+ * waits too, for the button's Stop. It says its microphone permission, so
+ * the button knows before asking whether the map can record without a prompt.
+ */
+let micState: 'granted' | 'prompt' | 'denied' | 'unknown' = 'unknown'
+async function watchMic() {
+  try {
+    const p = await navigator.permissions.query({ name: 'microphone' as PermissionName })
+    micState = p.state
+    p.addEventListener('change', () => {
+      micState = p.state
+      // Said at once, so the button does not offer a start the map cannot make without asking.
+      void fetch('/api/tab', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mic: micState }) }).catch(() => {})
+    })
+  } catch {
+    // Safari before 16, or no Permissions API for the microphone: the start is tried and says what came of it.
+  }
+}
+const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms))
+async function answerCommand(rid: string, body: Record<string, unknown>) {
+  await fetch(`/api/meetings/remote/${rid}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {})
+}
+let waiting = false
+/** Wait for the button, while `keep` holds. One loop per tab. */
+async function waitForButton(keep: () => boolean) {
+  if (waiting) return
+  waiting = true
+  try {
+    while (keep()) {
+      let res: Response
+      try {
+        res = await fetch('/api/tab/wait', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mic: micState, recording: state.recordingHereId }) })
+      } catch {
+        await pause(3000)
+        continue
+      }
+      if (res.status !== 200) {
+        if (res.status !== 204) await pause(3000)
+        continue
+      }
+      const { command } = (await res.json().catch(() => ({}))) as { command?: { rid: string; kind: string; title?: string; id?: string } }
+      if (!command?.rid) continue
+      if (command.kind === 'start') {
+        // Never longer than the button waits: a browser that holds the microphone back from a tab in the background says nothing.
+        const r = await Promise.race([state.startFromButton(command.title ?? ''), pause(5000).then(() => ({ result: 'timeout' as const }))])
+        await answerCommand(command.rid, r)
+      } else if (command.kind === 'stop' && command.id) {
+        await answerCommand(command.rid, { result: (await state.stopFromButton(command.id)) ? 'stopped' : 'failed' })
+      }
+    }
+  } finally {
+    waiting = false
+  }
+}
+if (!PAGE) {
+  void watchMic()
+  const forever = () => true
+  // Holding the lock, it waits for good; while this tab's own recording loop runs, it tries again a second later.
+  const hold = async () => {
+    for (;;) {
+      await waitForButton(forever)
+      await pause(1000)
+    }
+  }
+  if (navigator.locks?.request) void navigator.locks.request('grndwrk.meeting-wait', hold)
+  else void hold()
+  // A tab that records without holding the lock still waits, for the button's Stop.
+  Alpine.effect(() => {
+    if (state.rec?.state === 'recording' && state.recElapsed >= 0 && state.recordingHereId) void waitForButton(() => !!state.recordingHereId)
+  })
+}

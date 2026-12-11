@@ -169,6 +169,80 @@
   globalThis.__grndwrkScreenCard = { WHO, JOBS, whoValue, whoAria, purposeOf, screenAria, opens }
 })()
 
+// The menu's words (n_izim2g, from Fable's design): the status line, the fix-it
+// row, the meeting bar and the start card's failures. Pure, so
+// test/overlay-menu.test.ts checks them on Node.
+;(() => {
+  /** "0:12", "12:05", "1:02:03": a meeting's clock. */
+  const clock = (ms) => {
+    const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, '0')
+    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
+  }
+  /** "12 seconds", "1 minute 5 seconds": the clock as a screen reader says it. */
+  const spoken = (ms) => {
+    const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60
+    const part = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+    return [h ? part(h, 'hour') : '', m ? part(m, 'minute') : '', sec || (!h && !m) ? part(sec, 'second') : ''].filter(Boolean).join(' ')
+  }
+  /**
+   * The status line: `mode` local, relay or store; `state` on, wait or off
+   * (local: answering, allow this site, not answering). Never the address.
+   */
+  const statusText = ({ mode, state, project, waiting }) => {
+    const head = mode === 'store'
+      ? (state === 'on' ? 'Through your team\'s store' : state === 'wait' ? 'The store did not take the link' : 'Not joined yet')
+      : mode === 'relay'
+        ? (state === 'on' ? 'Through your team\'s relay' : state === 'wait' ? 'Waiting to be allowed' : 'Not joined yet')
+        : (state === 'on' ? (project ? `Connected to “${project}”` : 'Connected to grndwrk') : state === 'wait' ? 'Allow this site in the map' : 'grndwrk is not answering')
+    return waiting ? `${head} · ${waiting} waiting` : head
+  }
+  /** As a screen reader reads the status line, a button: "Connected to Vet Clinic. 2 comments waiting. Opens settings." */
+  const statusAria = (ctx) => {
+    const head = statusText({ ...ctx, waiting: 0 }).replace(/[“”]/g, '')
+    const w = ctx.waiting ? ` ${ctx.waiting} ${ctx.waiting === 1 ? 'comment' : 'comments'} waiting.` : ''
+    return `${head}.${w} Opens settings.`
+  }
+  /**
+   * The fix-it row, only when something needs doing: its line and its one
+   * button (`act` names what it does), or null.
+   */
+  const fixRow = ({ mode, state, waiting, joined }) => {
+    if (state === 'on') return null
+    if (mode === 'store') return joined
+      ? { text: 'Log in to the store again, or it is not answering. Comments wait here.', label: 'Paste a new store link', act: 'join' }
+      : { text: 'Paste the store link you got from your team\'s store.', label: 'Join with a store link', act: 'join' }
+    if (mode === 'relay') return joined
+      ? { text: 'Whoever invited you allows this browser in the map, with the digits.', label: 'Show the digits to be allowed', act: 'join' }
+      : { text: 'Join with the invite you were sent.', label: 'Join with an invite', act: 'join' }
+    if (state === 'wait') return { text: 'Send a comment, then allow it in the map once.', label: 'Open the map', act: 'map' }
+    return { text: 'Start grndwrk on your Mac. Comments wait here.', ...(waiting ? { label: `Save ${waiting} ${waiting === 1 ? 'comment' : 'comments'} as a file`, act: 'save' } : {}) }
+  }
+  /** The meeting bar's words: "Recording · Weekly check-in · 0:12", or that the recording stopped. */
+  const meetingLine = (m, ms) => (m.lost ? `The recording stopped · ${m.title}` : `Recording · ${m.title} · ${clock(ms)}`)
+  const meetingAria = (m, ms) => (m.lost ? `The recording stopped, ${m.title}` : `Recording, ${m.title}, ${spoken(ms)}`)
+  /** Why the map could not start it, as the start card says it, and what to do (`acts`). */
+  const FAILURES = {
+    'no-tab': { text: 'The map is not open in a browser tab. It does the recording.', acts: ['map'] },
+    'mic-ask': { text: 'The map\'s tab has not been allowed the microphone yet.', acts: ['map'] },
+    'mic-denied': { text: 'The microphone is blocked for the map. Allow it in the browser\'s site settings, then start again.', acts: ['map'] },
+    timeout: { text: 'The map did not answer.', acts: ['map', 'retry'] },
+    failed: { text: 'The map could not start recording.', acts: ['map', 'retry'] },
+  }
+  const failure = (result, problem) => {
+    const f = FAILURES[result]
+    if (!f) return null
+    if (result === 'mic-denied' && problem) return { ...f, text: problem }
+    return result === 'failed' && problem ? { ...f, text: `${f.text} ${problem}` } : f
+  }
+  /** The line to say to the others: the map's own (ui/src/state.ts, recSayLine), word for word. */
+  const SAY = 'Tell the others: "This is recorded and transcribed on my Mac, nothing goes online."'
+  /** The shortcuts, as Settings lists them. */
+  const shortcuts = (alt) => [[`${alt}+C`, 'Comment'], [`${alt}+Shift+C`, 'Comments on this page'], [`${alt}+G`, 'This menu'], [`${alt}+M`, 'Mark the meeting, or start one']]
+  globalThis.__grndwrkMenu = { clock, spoken, statusText, statusAria, fixRow, meetingLine, meetingAria, failure, SAY, shortcuts }
+})()
+
 ;(() => {
   if (typeof window === 'undefined' || window.__grndwrkFeedback) return
   // On the team's staging site, loaded from the team's relay (overlay/relay.js
@@ -207,10 +281,15 @@
   root.innerHTML = `
     <style>
       * { box-sizing: border-box; }
-      .pill { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: flex; align-items: center; gap: 6px;
-        padding: 8px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: #2c2c2c; color: #e8e6e3;
+      .pill { position: fixed; right: 16px; bottom: 16px; pointer-events: auto; display: flex; align-items: stretch;
+        padding: 0; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: #2c2c2c; color: #e8e6e3;
         font: inherit; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
-      .pill:hover { background: #383838; }
+      .pill > button { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 0; }
+      .pill > button:first-child { border-radius: 999px 0 0 999px; }
+      .pill > button.last { border-radius: 0 999px 999px 0; }
+      .pill > button.last:first-child { border-radius: 999px; }
+      .pill > button:hover { background: rgba(255,255,255,.08); }
+      .pill > button + button { border-left: 1px solid rgba(255,255,255,.18); }
       .pill.on { background: #0d99ff; border-color: #0d99ff; color: #fff; }
       .pill svg { width: 16px; height: 16px; }
       .pill.dragging { cursor: grabbing; opacity: .9; }
@@ -259,9 +338,13 @@
       .card .on-what { font-size: 12px; color: #e8e6e3; margin-bottom: 8px; line-height: 1.35; }
       .rec-dot { display: none; width: 8px; height: 8px; border-radius: 4px; background: #f43f5e; animation: gwpulse 1.4s ease-in-out infinite; }
       @keyframes gwpulse { 50% { opacity: .35; } }
-      .pill-test { display: none; align-items: center; gap: 5px; margin: -8px -12px -8px 2px; padding: 8px 12px 8px 9px; border-left: 1px solid rgba(255,255,255,.18); border-radius: 0 999px 999px 0; }
-      .pill-test:hover { background: rgba(255,255,255,.08); }
-      .pill.on .pill-test { border-left-color: rgba(255,255,255,.4); }
+      .pill > button.pill-test, .pill > button.pill-rec { display: none; gap: 5px; padding: 8px 12px 8px 9px; }
+      .pill.on > button + button { border-left-color: rgba(255,255,255,.4); }
+      .pill-rec .rec-dot, .bar-rec .rec-dot { display: inline-block; }
+      .rec-time { font-variant-numeric: tabular-nums; }
+      .bar button.bar-rec, .bar button.bar-mark { display: none; }
+      /* Focus shows everywhere on the button and its menu. */
+      button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid #4cb0ff; outline-offset: -2px; }
       .bar button.bar-test { display: none; }
       .panel { position: fixed; width: 340px; max-height: min(70vh, 560px); overflow: auto; pointer-events: auto; padding: 12px; border-radius: 10px; background: #2c2c2c;
         border: 1px solid rgba(255,255,255,.12); box-shadow: 0 8px 24px rgba(0,0,0,.35); display: none; }
@@ -330,19 +413,67 @@
       .t-count { float: right; text-transform: none; letter-spacing: 0; font-weight: 400; }
       .gmenu { position: fixed; width: 260px; pointer-events: auto; padding: 6px; border-radius: 10px; background: #2c2c2c;
         border: 1px solid rgba(255,255,255,.12); box-shadow: 0 8px 24px rgba(0,0,0,.35); display: none; font-size: 12.5px; }
-      .gmenu .g-status { display: flex; align-items: center; gap: 7px; padding: 6px 8px 2px; color: #e8e6e3; font-weight: 600; }
+      .gmenu button { font: inherit; }
+      .gmenu .g-row { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; padding: 7px 8px; border: 0; border-radius: 6px;
+        background: transparent; color: rgba(232,230,227,.85); cursor: pointer; }
+      .gmenu .g-row:hover, .gmenu .g-row:focus-visible { background: rgba(255,255,255,.08); color: #e8e6e3; }
+      .gmenu .g-row:disabled { color: rgba(232,230,227,.55); cursor: default; background: transparent; }
+      .gmenu .g-row.danger { color: #ff8a80; }
+      .gmenu .g-row svg { width: 14px; height: 14px; flex: none; }
+      .gmenu .g-row .grow { flex: 1; min-width: 0; }
+      .gmenu .g-status { font-weight: 600; color: #e8e6e3; }
+      .gmenu .g-status .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .gmenu .g-dot { width: 7px; height: 7px; border-radius: 50%; background: #3ecf8e; flex: none; }
       .gmenu .g-dot.wait { background: #f5b14c; } .gmenu .g-dot.off { background: #888; }
-      .gmenu .g-lines { padding: 0 8px 6px 22px; color: rgba(232,230,227,.6); font-size: 12px; }
-      .gmenu .g-lines div + div { margin-top: 2px; }
       .gmenu hr { border: 0; border-top: 1px solid rgba(255,255,255,.1); margin: 4px 0; }
-      .gmenu button { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; font: inherit; padding: 6px 8px; border: 0; border-radius: 6px;
-        background: transparent; color: rgba(232,230,227,.85); cursor: pointer; }
-      .gmenu button:hover, .gmenu button:focus-visible { background: rgba(255,255,255,.08); color: #e8e6e3; outline: none; }
-      .gmenu button .tick { margin-left: auto; color: #0d99ff; }
-      .gmenu button:disabled { color: rgba(232,230,227,.45); cursor: default; background: transparent; }
-      .gmenu button.danger { color: #ff8a80; }
-      .gmenu .g-hint { padding: 4px 8px 2px; color: rgba(232,230,227,.4); font-size: 11px; }
+      .gmenu .g-fix { margin: 2px 0 4px; padding: 8px; border-radius: 8px; background: rgba(245,177,76,.1); color: #e8e6e3; font-size: 12px; }
+      .gmenu .g-fix button, .gmenu .g-primary { display: block; margin-top: 6px; padding: 5px 10px; border: 0; border-radius: 6px; background: #0d99ff; color: #fff; cursor: pointer; font-size: 12px; }
+      .gmenu .g-fix button:hover, .gmenu .g-primary:hover { background: #2aa5ff; }
+      .gmenu .g-meet { margin: 2px 0 4px; padding: 8px; border-radius: 8px; background: rgba(244,63,94,.12); font-size: 12px; color: #e8e6e3; }
+      .gmenu .g-meet-line { display: flex; align-items: center; gap: 6px; }
+      .gmenu .g-meet-line .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .gmenu .g-meet .rec-dot { display: inline-block; flex: none; }
+      .gmenu .g-rec-word { color: #ff7a8a; font-weight: 600; }
+      .gmenu .g-meet-acts { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
+      .gmenu .g-meet-acts button { padding: 4px 9px; border-radius: 6px; border: 1px solid rgba(255,255,255,.16); background: transparent; color: #e8e6e3; cursor: pointer; font-size: 12px; }
+      .gmenu .g-meet-acts button:hover { background: rgba(255,255,255,.08); }
+      .gmenu .g-meet-acts button.stop { background: #e11d48; border-color: #e11d48; color: #fff; }
+      .gmenu .g-meet-acts button.stop:hover { background: #f43f5e; }
+      .gmenu .g-tiles { display: flex; gap: 4px; margin: 4px 0; }
+      .gmenu .g-tile { flex: 1 1 0; min-width: 0; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+        padding: 6px 4px; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; background: rgba(255,255,255,.04); color: #e8e6e3; cursor: pointer;
+        font-size: 11.5px; line-height: 1.2; text-align: center; }
+      .gmenu .g-tile:hover:not(:disabled) { background: rgba(255,255,255,.09); }
+      .gmenu .g-tile:disabled { color: rgba(232,230,227,.55); cursor: default; }
+      .gmenu .g-tile svg { width: 18px; height: 18px; flex: none; }
+      .gmenu .g-tile.rec { background: #e11d48; border-color: #e11d48; color: #fff; }
+      .gmenu .g-tile.rec:hover { background: #f43f5e; }
+      .gmenu .g-head { display: flex; align-items: center; gap: 6px; padding: 2px 2px 6px; }
+      .gmenu .g-head h3 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; color: #e8e6e3; }
+      .gmenu .g-sec { margin: 8px 8px 3px; font-size: 11px; font-weight: 600; color: rgba(232,230,227,.65); text-transform: uppercase; letter-spacing: .04em; }
+      .gmenu .g-kv { display: flex; gap: 8px; padding: 2px 8px; font-size: 12px; color: #e8e6e3; }
+      .gmenu .g-kv span:first-child { color: rgba(232,230,227,.68); flex: none; }
+      .gmenu .g-kv span:last-child { flex: 1; min-width: 0; text-align: right; overflow-wrap: anywhere; }
+      .gmenu .g-note { padding: 2px 8px 4px; font-size: 11.5px; color: rgba(232,230,227,.72); }
+      .gmenu .g-radios { display: flex; gap: 2px; margin: 2px 8px 4px; padding: 2px; border-radius: 8px; background: rgba(255,255,255,.06); }
+      .gmenu .g-radios button { flex: 1; padding: 5px 4px; border: 0; border-radius: 6px; background: transparent; color: rgba(232,230,227,.85); cursor: pointer; font-size: 12px; }
+      .gmenu .g-radios button[aria-checked="true"] { background: #0d99ff; color: #fff; }
+      .gmenu .g-keys { padding: 2px 0 4px; line-height: 1.5; }
+      .gmenu .g-keys .g-kv span:first-child { flex: 1; min-width: 0; }
+      .gmenu .g-keys .g-kv span:last-child { flex: none; white-space: nowrap; color: rgba(232,230,227,.85); }
+      .gmenu .g-start label { display: block; margin: 4px 2px 3px; font-size: 12px; color: rgba(232,230,227,.78); }
+      .gmenu .g-start input { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.16); background: #1e1e1e; color: #e8e6e3; font: inherit; }
+      .gmenu .g-start p { margin: 8px 2px 0; font-size: 12px; color: #e8e6e3; }
+      .gmenu .g-start p.small { color: rgba(232,230,227,.7); font-size: 11.5px; margin-top: 4px; }
+      .gmenu .g-start .g-alert { margin: 8px 2px 0; padding: 7px 8px; border-radius: 6px; background: rgba(245,177,76,.14); color: #fde68a; font-size: 12px; }
+      .gmenu .g-start .g-alert:empty { display: none; }
+      .gmenu .g-start .g-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+      .gmenu .g-start .g-acts button { padding: 5px 10px; border-radius: 6px; border: 0; cursor: pointer; font-size: 12px; background: transparent; color: rgba(232,230,227,.85); }
+      .gmenu .g-start .g-acts button:hover { background: rgba(255,255,255,.08); }
+      .gmenu .g-start .g-acts button.go { background: #e11d48; color: #fff; }
+      .gmenu .g-start .g-acts button.go:hover { background: #f43f5e; }
+      .gmenu .g-start .g-acts button.blue { background: #0d99ff; color: #fff; }
+      .gmenu .g-link { display: block; margin: 8px 2px 0; padding: 0; border: 0; background: none; color: #7cc4ff; text-decoration: underline; cursor: pointer; font-size: 11.5px; text-align: left; }
       .gmenu .g-card { margin: 2px 0 4px; border-radius: 8px; background: rgba(255,255,255,.05); font-size: 12px; line-height: 1.4; color: rgba(232,230,227,.75); }
       .gmenu .g-card-top { display: block; padding: 8px; }
       .gmenu .g-card-text { display: block; min-width: 0; }
@@ -352,7 +483,7 @@
       .gmenu .g-purpose { color: #e8e6e3; margin-top: 2px; }
       .gmenu .g-purpose.cut { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
       .gmenu .g-purpose.none { color: rgba(232,230,227,.55); }
-      .gmenu button.g-who-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 8px; border-top: 1px solid rgba(255,255,255,.08);
+      .gmenu button.g-who-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 8px; border: 0; cursor: pointer; border-top: 1px solid rgba(255,255,255,.08);
         border-radius: 0 0 8px 8px; background: transparent; color: #e8e6e3; text-align: left; font: inherit; line-height: inherit; }
       .gmenu .g-card.open button.g-who-row { border-radius: 0; }
       .gmenu button.g-who-row:hover, .gmenu button.g-who-row:focus-visible { background: rgba(255,255,255,.08); color: #e8e6e3; }
@@ -459,7 +590,7 @@
       <div class="row"><button class="b cancel">Cancel</button><button class="b send">Send to grndwrk</button></div>
     </div>
     <div class="toast"></div>
-    <div class="gmenu" role="menu" aria-label="grndwrk"></div>
+    <div class="gmenu" role="dialog" aria-label="grndwrk"></div>
     <div class="jcard" role="dialog" aria-label="Join the team's comments">
       <div class="j-ask">
         <p>Comments from this site go to your team's grndwrk. Paste the invite you were sent, once, in this browser.</p>
@@ -483,16 +614,18 @@
       <button class="bar-here" title="Comments on this page, shown where they were made (${ALT}+Shift+C)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" /><path d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1 1 15 0Z" /></svg><span class="bar-here-label"></span></button>
       <button class="bar-save" title="Save the waiting comments as a file to send to whoever runs grndwrk" style="display:none">Save as file</button>
       <span class="grow"></span>
-      <button class="bar-more" title="More: where comments go, waiting ones, where the button sits (or right-click)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.75 12a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM12.75 12a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM18.75 12a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" /></svg></button>
+      <button class="bar-rec" type="button" title="A meeting records on this Mac. Opens the menu."><span class="rec-dot" aria-hidden="true"></span><span class="rec-time" aria-hidden="true"></span></button>
+      <button class="bar-mark" type="button" title="Mark this moment in the meeting (${ALT}+M)">Mark</button>
+      <button class="bar-more" title="More: where comments go, testing, meetings and settings (${ALT}+G, or right-click)" aria-label="More"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.75 12a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM12.75 12a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM18.75 12a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" /></svg></button>
       <button class="float" title="Float the button over the page instead"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 6H5.25A2.25 2.25 0 0 0 3 8.25v10.5A2.25 2.25 0 0 0 5.25 21h10.5A2.25 2.25 0 0 0 18 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25" /></svg>Float</button>
       <button class="fold" title="Fold into a small tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m19.5 8.25-7.5 7.5-7.5-7.5" /></svg></button>
     </div>
-    <button class="tab" title="grndwrk: open the bar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" /></svg>grndwrk</button>
-    <button class="pill" title="Comment on this page (${ALT}+C). Drag to move it; drop it on the bottom edge for a bar. Hold it down, or right-click, for more."><span class="rec-dot" title="A meeting is recording on this Mac"></span>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" /></svg>
-      <span>Comment</span>
-      <span class="pill-test" title="Fixes ready to test on this site"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.75 3.104v5.714a2.25 2.25 0 0 1-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 0 1 4.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0 1 12 15a9.065 9.065 0 0 0-6.23-.693L5 14.5m14.8.8 1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0 1 12 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5" /></svg><span class="pill-count"></span></span>
-    </button>
+    <button class="tab" title="grndwrk: open the bar"><span class="rec-dot" aria-hidden="true"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" /></svg>grndwrk</button>
+    <div class="pill" role="group" aria-label="grndwrk">
+      <button class="pill-main" type="button" title="Comment on this page (${ALT}+C). Drag to move it; drop it on the bottom edge for a bar. Hold it down, right-click or ${ALT}+G for more."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.129.166 2.27.293 3.423.379.35.026.67.21.865.501L12 21l2.755-4.133a1.14 1.14 0 0 1 .865-.501 48.172 48.172 0 0 0 3.423-.379c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" /></svg><span class="pill-label">Comment</span></button>
+      <button class="pill-test" type="button" title="Fixes ready to test on this site"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.75 3.104v5.714a2.25 2.25 0 0 1-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 0 1 4.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0 1 12 15a9.065 9.065 0 0 0-6.23-.693L5 14.5m14.8.8 1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0 1 12 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5" /></svg><span class="pill-count"></span></button>
+      <button class="pill-rec" type="button" title="A meeting records on this Mac. Opens the menu."><span class="rec-dot" aria-hidden="true"></span><span class="rec-time" aria-hidden="true"></span></button>
+    </div>
     <div class="mark"></div>
     <div class="panel">
       <div class="head"><h3>Ready to test</h3><button class="x panel-close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6l12 12" /></svg></button></div>
@@ -553,7 +686,7 @@
     <div class="hbig" role="dialog" aria-label="As it looked then"><img alt=""></div>`
   const $ = (s) => root.querySelector(s)
   const pill = $('.pill'), box = $('.box'), tip = $('.tip'), hint = $('.hint'), card = $('.card'), field = $('textarea'), toast = $('.toast')
-  const sendBtn = $('.send'), saveBtn = $('.save'), pillLabel = $('.pill span')
+  const sendBtn = $('.send'), saveBtn = $('.save'), pillLabel = $('.pill-label'), pillMain = $('.pill-main')
   // Through the relay or the store the comment goes to the team, not to one Mac's grndwrk.
   if (relay) sendBtn.textContent = store ? 'Send to your team\'s store' : 'Send to your team'
   const bar = $('.bar'), tab = $('.tab'), dockTarget = $('.dock-target'), barGo = $('.bar .go'), barLabel = $('.bar-label'), barSave = $('.bar-save')
@@ -1393,6 +1526,7 @@
       return
     }
     if (e.composedPath().includes(pillTest)) return openTests()
+    if (e.composedPath().includes(pillRec)) return openMenu('main', pillRec)
     closeCard()
     // Through the relay, a browser that has not joined yet joins first.
     if (relay && !picking && !(await relay.joined())) return openJoin()
@@ -1508,6 +1642,7 @@
     barTest.style.display = n ? 'flex' : 'none'
     barCount.textContent = `Test · ${n}`
     tab.lastChild.textContent = n ? `grndwrk · ${n} to test` : 'grndwrk'
+    pillEnds()
     if (panel.style.display === 'block') listTests()
     return tests
   }
@@ -1884,145 +2019,416 @@
   window.addEventListener('scroll', placeMark, true)
   window.addEventListener('resize', placeMark)
   /**
-   * The menu: hold the button down, right-click it, or the bar's dots. As the
-   * phone's long press: where comments go, what waits, fixes to test, the
-   * team's relay on a staging site, where the button sits, and hiding it.
+   * The menu (n_izim2g, from Fable's design, as the phones' long press): hold
+   * the button down, right-click it, the bar's dots, Shift+F10 or the Menu
+   * key on the button, or ${ALT}+G from anywhere. One status line (a click
+   * opens Settings), a fix-it row only when something needs doing, the meeting
+   * bar while one records, three tiles (Comment, Test, Meeting), This screen,
+   * Comments on this page and Open the map; Settings and Start a meeting are
+   * pages in the same box. A non-modal dialog: Esc closes it and the focus
+   * goes back to the button.
    */
   const gmenu = $('.gmenu')
-  function closeMenu() {
-    gmenu.style.display = 'none'
+  const WORDS = globalThis.__grndwrkMenu
+  const SVG = (d, w = 1.5) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}" /></svg>`
+  const ICON = {
+    mic: SVG('M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z'),
+    stop: SVG('M5.25 7.5A2.25 2.25 0 0 1 7.5 5.25h9a2.25 2.25 0 0 1 2.25 2.25v9a2.25 2.25 0 0 1-2.25 2.25h-9a2.25 2.25 0 0 1-2.25-2.25v-9Z'),
+    cog: SVG('M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 0 1 0 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z'),
+    back: SVG('M15.75 19.5 8.25 12l7.5-7.5', 2),
+    pin: SVG('M15 10.5a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1 1 15 0Z'),
+    map: SVG('M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25'),
   }
-  async function openMenu() {
-    closeCard()
-    setPicking(false)
-    if (relay) await loadTests()
+  const iconOf = (el) => el?.querySelector('svg')?.outerHTML.replace('<svg ', '<svg aria-hidden="true" ') || ''
+  /** An element with a class and text; text only, never markup from elsewhere. */
+  const make = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text !== undefined ? { textContent: text } : {})
+  const btn = (cls, label, act, icon) => {
+    const b = make('button', cls)
+    b.type = 'button'
+    if (icon) b.insertAdjacentHTML('beforeend', icon)
+    if (label !== undefined) b.append(make('span', cls.includes('g-row') ? 'grow' : '', label))
+    if (act) b.addEventListener('click', act)
+    return b
+  }
+  /** Which page is open: main, settings or start; and the meeting bar's Stop asking first. */
+  let menuPage = 'main', confirmStop = false, menuOpenedBy = null
+  function closeMenu(focusBack = false) {
+    if (gmenu.style.display !== 'block') return
+    gmenu.style.display = 'none'
+    menuPage = 'main'
+    confirmStop = false
+    if (focusBack) (menuOpenedBy?.isConnected && menuOpenedBy.offsetParent !== null ? menuOpenedBy : buttonNow())?.focus()
+  }
+  /** The button as it sits now: the pill's Comment, the bar's dots, or the tab. */
+  const buttonNow = () => (seat.mode === 'bar' ? $('.bar-more') : seat.mode === 'tab' ? tab : pillMain)
+  /** What the menu shows now: how comments travel, what waits, the meeting. */
+  async function menuContext() {
     const waiting = outbox.read().length
-    const lines = []
-    let state = 'off', head = ''
     if (store) {
-      const had = await relay.hasLink()
-      const allowed = had && (await relay.allowed())
-      state = allowed ? 'on' : had ? 'wait' : 'off'
-      head = allowed ? 'Comments go to your team\'s store' : had ? 'The store did not take the link' : 'Not joined yet'
-      lines.push(allowed ? 'Straight to your team\'s store, where grndwrk files them.' : had ? 'Log in to the store again, or it is not answering. Comments wait here until then.' : 'Paste the store link you got from your team\'s store.')
-    } else if (relay) {
+      const joined = await relay.hasLink()
+      const allowed = joined && (await relay.allowed())
+      return { mode: 'store', state: allowed ? 'on' : joined ? 'wait' : 'off', joined, waiting }
+    }
+    if (relay) {
       const joined = await relay.joined()
       const allowed = joined && (await relay.allowed())
-      state = allowed ? 'on' : joined ? 'wait' : 'off'
-      head = allowed ? 'Comments go to your team' : joined ? 'Waiting to be allowed' : 'Not joined yet'
-      lines.push(allowed ? 'Through your team\'s relay.' : joined ? `Whoever invited you allows this browser in grndwrk's map. It shows ${await relay.digits()}.` : 'Join with the invite you were sent.')
-    } else {
-      await loadTests()
-      state = reach === 'on' ? 'on' : reach === 'ask' ? 'wait' : 'off'
-      head = reach === 'on' ? 'Connected to grndwrk' : reach === 'ask' ? 'Allow this site in grndwrk' : 'grndwrk is not answering'
-      lines.push(reach === 'on' ? `Comments from ${location.host} go to the map.` : reach === 'ask' ? 'Send a comment, then allow it in the map once.' : 'Start grndwrk on your Mac. Comments wait here until then.')
+      return { mode: 'relay', state: allowed ? 'on' : joined ? 'wait' : 'off', joined, waiting }
     }
-    // The screen this page is in the map: what it is for and who it is for. Not through the relay yet.
-    // Asked for now, never waited on: the card says Loading... and fills in when it comes.
+    return { mode: 'local', state: reach === 'on' ? 'on' : reach === 'ask' ? 'wait' : 'off', project: meetInfo.project || '', waiting }
+  }
+  /** The map's address, to open it: from grndwrk for a page on this Mac, or where the button came from when that is the map. */
+  const mapUrl = () => meetInfo.mapUrl || (!relay && base !== location.origin ? base : '')
+  function openMap() {
+    const to = mapUrl()
+    if (!to) return flash('Open grndwrk\'s map on your Mac')
+    window.open(`${to}/`, '_blank', 'noopener')
+  }
+  async function openMenu(page = 'main', opener = null) {
+    closeCard()
+    setPicking(false)
+    if (opener) menuOpenedBy = opener
+    else if (gmenu.style.display !== 'block') menuOpenedBy = root.activeElement && root.activeElement !== document.body ? root.activeElement : null
+    menuPage = page
+    await Promise.all([loadTests(), checkMeeting(true)])
+    const ctx = await menuContext()
+    if (page === 'settings') return showPage(await settingsPage(ctx), '.g-radios [aria-checked="true"], button')
+    if (page === 'start') {
+      showPage(startPage(), 'input')
+      // The screen's title from the map, once it comes, unless something was typed meanwhile.
+      if (reach === 'on') {
+        loadScreen().then((sc) => {
+          const input = gmenu.querySelector('#g-start-title')
+          if (!sc?.title || !input || input.dataset.typed || menuPage !== 'start') return
+          input.value = String(sc.title).slice(0, 80)
+          if (root.activeElement === input) input.select()
+        })
+      }
+      return
+    }
+
+    // The screen this page is in the map: not through the relay yet. Asked for now, never waited on.
     const screenAsk = !relay && reach === 'on' ? loadScreen() : null
     let here
     if (screenAsk) screenAsk.then((sc) => (here = sc))
-    if (waiting) lines.push(`${waiting} ${waiting === 1 ? 'comment waits' : 'comments wait'} to be sent.`)
-    if (tests.length) lines.push(`${tests.length} ${tests.length === 1 ? 'fix is' : 'fixes are'} ready to test.`)
-
-    const items = []
-    const item = (label, act, opts = {}) => {
-      const b = document.createElement('button')
-      b.setAttribute('role', opts.tick !== undefined ? 'menuitemradio' : 'menuitem')
-      if (opts.danger) b.className = 'danger'
-      b.textContent = label
-      if (opts.disabled) {
-        b.disabled = true
-        b.setAttribute('aria-disabled', 'true')
-      }
-      if (opts.tick) {
-        const t = document.createElement('span')
-        t.className = 'tick'
-        t.textContent = '✓'
-        b.appendChild(t)
-      }
-      b.addEventListener('click', () => {
-        closeMenu()
-        act()
-      })
-      items.push(b)
+    const parts = []
+    // 1. The status line, a button that opens Settings.
+    const status = btn('g-row g-status', undefined, () => openMenu('settings'))
+    const dot = make('span', `g-dot ${ctx.state === 'on' ? '' : ctx.state === 'wait' ? 'wait' : 'off'}`)
+    status.append(dot, make('span', 'grow', WORDS.statusText(ctx)))
+    status.insertAdjacentHTML('beforeend', ICON.cog)
+    status.setAttribute('aria-label', WORDS.statusAria(ctx))
+    status.title = 'Settings'
+    parts.push(status)
+    // 2. The fix-it row, only when something needs doing.
+    const fix = WORDS.fixRow(ctx)
+    if (fix) {
+      const box = make('div', 'g-fix')
+      box.append(make('div', '', fix.text))
+      if (fix.label) box.append(btn('', fix.label, () => (closeMenu(), fix.act === 'save' ? saveFile() : fix.act === 'map' ? openMap() : openJoin())))
+      parts.push(box)
     }
-    const rule = () => items.push(document.createElement('hr'))
-    if (tests.length) item(tests.length === 1 ? 'Test 1 fix' : `Test ${tests.length} fixes`, openTests)
-    if (meeting) item('Mark this moment in the meeting', markMeeting)
-    // The comments made on this page, shown where they were made (n_ycyesy).
+    // 3. The meeting bar, only while one records.
+    if (meeting && !relay) parts.push(meetingBar())
+    // 4. The tiles: Comment, Test, and Meeting (not through the relay or a store).
+    const tiles = make('div', 'g-tiles')
+    tiles.setAttribute('role', 'group')
+    tiles.setAttribute('aria-label', 'Actions')
+    tiles.append(btn('g-tile', 'Comment', () => (closeMenu(), startComment()), iconOf(pillMain)))
+    const testTile = btn('g-tile', tests.length ? (tests.length === 1 ? 'Test 1 fix' : `Test ${tests.length} fixes`) : 'Nothing to test', () => (closeMenu(), openTests()), iconOf($('.pill-test')))
+    if (!tests.length) testTile.disabled = true
+    tiles.append(testTile)
+    if (!relay && meetInfo.canStart !== false) {
+      if (meeting && !meeting.lost) {
+        if (meetInfo.canStart) tiles.append(btn('g-tile rec', 'Stop the meeting', () => askStop(), ICON.stop))
+      } else if (reach !== 'on' || meetInfo.canStart) {
+        const t = btn('g-tile', 'Start a meeting', () => openMenu('start'), ICON.mic)
+        if (reach !== 'on') {
+          t.disabled = true
+          t.title = 'Start grndwrk on your Mac first'
+        }
+        tiles.append(t)
+      }
+    }
+    parts.push(tiles)
+    // 5. This screen: closed every time the menu opens; still loading when the answer has not come.
+    const card = screenAsk && here !== null ? screenCard(here) : null
+    if (card) parts.push(card.el)
+    // 6. The comments made on this page, shown where they were made (n_ycyesy).
     if (relay || reach === 'on') {
       await loadComments()
       const n = known.filter((c) => c.path === location.pathname && c.state !== 'fixed').length
       const other = known.filter((c) => c.path !== location.pathname && c.state !== 'fixed').length
-      if (n) item(`Comments on this page · ${n}`, () => startHere())
-      else item(other ? `No comments on this page · ${other} on other pages` : 'No comments on this page', () => startHere(null, true), { disabled: !other })
+      const row = n
+        ? btn('g-row', `Comments on this page · ${n}`, () => (closeMenu(), startHere()), ICON.pin)
+        : btn('g-row', other ? `No comments on this page · ${other} on other pages` : 'No comments on this page', () => (closeMenu(), startHere(null, true)), ICON.pin)
+      if (!n && !other) row.disabled = true
+      row.title = `Comments on this page, shown where they were made (${ALT}+Shift+C)`
+      parts.push(row)
     }
-    item('Comment on this page', () => setPicking(true))
-    if (waiting) item(`Save ${waiting} waiting ${waiting === 1 ? 'comment' : 'comments'} as a file`, saveFile)
-    if (store) {
-      const had = await relay.hasLink()
-      if (!had) item('Join with a store link', openJoin)
-      else if (state !== 'on') item('Paste a new store link', openJoin)
-      if (had) {
-        item('Leave the team\'s store', async () => {
-          await relay.leave()
-          loadTests()
-          flash('This browser left. A store link brings it back.')
-        })
-      }
-    } else if (relay) {
-      const joined = await relay.joined()
-      if (!joined) item('Join with an invite', openJoin)
-      else if (state !== 'on') item('Show the digits to be allowed', openJoin)
-      if (joined) {
-        item('Leave the team\'s comments', async () => {
-          await relay.leave()
-          loadTests()
-          flash('This browser left. An invite brings it back.')
-        })
-      }
-    }
-    rule()
-    item('Float over the page', () => ((seat = { mode: 'float', x: seat.x ?? null, y: seat.y ?? null }), applyPlace()), { tick: seat.mode === 'float' })
-    item('Bar at the bottom', () => ((seat = { ...seat, mode: 'bar' }), applyPlace()), { tick: seat.mode === 'bar' })
-    item('Small tab in the corner', () => ((seat = { ...seat, mode: 'tab' }), applyPlace()), { tick: seat.mode === 'tab' })
-    rule()
-    item('Hide in this tab', hideButton, { danger: true })
-
-    const status = document.createElement('div')
-    status.className = 'g-status'
-    const dot = document.createElement('span')
-    dot.className = `g-dot ${state === 'on' ? '' : state === 'wait' ? 'wait' : 'off'}`
-    status.append(dot, document.createTextNode(head))
-    const lineBox = document.createElement('div')
-    lineBox.className = 'g-lines'
-    for (const l of lines) {
-      const d = document.createElement('div')
-      d.textContent = l
-      lineBox.appendChild(d)
-    }
-    const hint = document.createElement('div')
-    hint.className = 'g-hint'
-    hint.textContent = `${ALT}+C comments, and brings a hidden button back.`
-    // This screen: closed every time the menu opens; still loading when the answer has not come.
-    const card = screenAsk && here !== null ? screenCard(here) : null
-    gmenu.replaceChildren(status, lineBox, ...(card ? [card.el] : []), document.createElement('hr'), ...items, hint)
-
-    // Next to wherever the button is.
-    gmenu.style.display = 'block'
-    placeMenu()
-    gmenu.querySelector('button:not(:disabled)')?.focus()
-    if (card && here === undefined) {
+    // 7. Open the map: on this Mac only.
+    if (!relay && reach === 'on' && mapUrl()) parts.push(btn('g-row', 'Open the map', () => (closeMenu(), openMap()), ICON.map))
+    showPage(parts, '.g-tile:not(:disabled)')
+    if (card) {
       screenAsk.then((sc) => {
         if (gmenu.style.display !== 'block' || !card.el.isConnected) return
         const had = card.el.contains(root.activeElement)
         if (!sc) card.el.remove()
         else card.fill(sc)
         placeMenu()
-        if (had || root.activeElement === null || !gmenu.contains(root.activeElement)) gmenu.querySelector('button:not(:disabled)')?.focus()
+        if (had) gmenu.querySelector('.g-tile:not(:disabled)')?.focus()
       })
     }
+  }
+  /** Put a page in the box, next to the button, with the focus on `first`. */
+  function showPage(parts, first) {
+    gmenu.replaceChildren(...parts)
+    gmenu.style.display = 'block'
+    placeMenu()
+    const f = gmenu.querySelector(first) || gmenu.querySelector('button:not(:disabled), input')
+    f?.focus()
+    if (f?.tagName === 'INPUT') f.select()
+  }
+  /** A page's heading with a Back arrow. */
+  function pageHead(title) {
+    const head = make('div', 'g-head')
+    const back = btn('x', undefined, () => openMenu('main'), ICON.back)
+    back.setAttribute('aria-label', 'Back')
+    back.title = 'Back (←)'
+    head.append(back, make('h3', '', title))
+    return head
+  }
+  /** Settings: the connection, your team (on a staging site), and the button itself. */
+  async function settingsPage(ctx) {
+    const parts = [pageHead('Settings')]
+    parts.push(make('div', 'g-sec', 'Connection'))
+    const kv = (k, v) => {
+      const row = make('div', 'g-kv')
+      row.append(make('span', '', k), make('span', '', v))
+      return row
+    }
+    if (ctx.mode === 'local') {
+      if (ctx.project) parts.push(kv('Project', ctx.project))
+      parts.push(kv('State', ctx.state === 'on' ? 'Connected' : ctx.state === 'wait' ? 'Not allowed yet' : 'Not answering'))
+      parts.push(kv('This site', location.host))
+      if (mapUrl()) parts.push(btn('g-row', 'Open the map', () => (closeMenu(), openMap()), ICON.map))
+    } else {
+      const way = ctx.mode === 'store' ? 'Store' : 'Relay'
+      parts.push(kv('This site', location.host))
+      parts.push(make('div', 'g-sec', 'Your team'))
+      let teamHost = ''
+      try { teamHost = new URL(remote.url).host } catch {}
+      parts.push(kv(way, ctx.state === 'on' ? 'Joined' : ctx.joined ? (ctx.mode === 'store' ? 'Link not taken' : 'Waiting to be allowed') : 'Not joined yet'))
+      if (teamHost) parts.push(kv('At', teamHost))
+      if (!ctx.joined) parts.push(btn('g-row', ctx.mode === 'store' ? 'Join with a store link' : 'Join with an invite', () => (closeMenu(), openJoin())))
+      else if (ctx.mode === 'relay' && ctx.state !== 'on') parts.push(btn('g-row', 'Show the digits', () => (closeMenu(), openJoin())))
+      else if (ctx.mode === 'store' && ctx.state !== 'on') parts.push(btn('g-row', 'Paste a new store link', () => (closeMenu(), openJoin())))
+      if (ctx.joined) {
+        parts.push(btn('g-row danger', ctx.mode === 'store' ? 'Leave your team\'s store' : 'Leave the relay', async () => {
+          closeMenu(true)
+          await relay.leave()
+          loadTests()
+          flash(ctx.mode === 'store' ? 'This browser left. A store link brings it back.' : 'This browser left. An invite brings it back.')
+        }))
+      }
+    }
+    if (ctx.waiting) parts.push(btn('g-row', `Save ${ctx.waiting} waiting ${ctx.waiting === 1 ? 'comment' : 'comments'} as a file`, () => (closeMenu(), saveFile())))
+    // The button: where it sits (a radio group: arrows choose), the shortcuts, and hiding it.
+    parts.push(make('div', 'g-sec', 'The button'))
+    const radios = make('div', 'g-radios')
+    radios.setAttribute('role', 'radiogroup')
+    radios.setAttribute('aria-label', 'Where the button sits')
+    const choices = [['float', 'Float'], ['bar', 'Bar'], ['tab', 'Small tab']]
+    for (const [mode, label] of choices) {
+      const r = btn('', label, () => {
+        seat = mode === 'float' ? { mode: 'float', x: seat.x ?? null, y: seat.y ?? null } : { ...seat, mode }
+        applyPlace()
+        for (const o of radios.children) {
+          o.setAttribute('aria-checked', o === r ? 'true' : 'false')
+          o.tabIndex = o === r ? 0 : -1
+        }
+        placeMenu()
+        r.focus()
+      })
+      r.setAttribute('role', 'radio')
+      r.setAttribute('aria-checked', seat.mode === mode ? 'true' : 'false')
+      r.tabIndex = seat.mode === mode ? 0 : -1
+      radios.append(r)
+    }
+    radios.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
+      e.preventDefault()
+      e.stopPropagation()
+      const all = [...radios.children]
+      const at = all.indexOf(root.activeElement)
+      all[(at + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1) + all.length) % all.length].click()
+    })
+    parts.push(radios)
+    const keys = make('div', 'g-keys')
+    keys.setAttribute('aria-label', 'Shortcuts')
+    for (const [key, what] of WORDS.shortcuts(ALT)) {
+      const row = make('div', 'g-kv')
+      row.append(make('span', '', what), make('span', '', key))
+      keys.append(row)
+    }
+    parts.push(keys)
+    parts.push(btn('g-row danger', 'Hide in this tab', () => (closeMenu(), hideButton())))
+    parts.push(make('div', 'g-note', `${ALT}+C brings it back.`))
+    return parts
+  }
+  /** The meeting bar: recording, its title and clock, Mark and Stop (Stop asks first, in place). */
+  function meetingBar() {
+    const m = meeting
+    const box = make('div', 'g-meet')
+    box.setAttribute('role', 'status')
+    const line = make('div', 'g-meet-line')
+    const words = make('span', 'grow')
+    // The clock is not read out every second: the line is labelled when it is focused.
+    words.tabIndex = 0
+    const fill = () => {
+      const ms = meetElapsed()
+      words.textContent = ''
+      if (m.lost) words.append(make('span', 'g-rec-word', 'The recording stopped'), document.createTextNode(` · ${m.title}`))
+      else words.append(make('span', 'g-rec-word', 'Recording'), document.createTextNode(` · ${m.title} · ${WORDS.clock(ms)}`))
+      words.setAttribute('aria-label', WORDS.meetingAria(m, ms))
+    }
+    fill()
+    if (!m.lost) {
+      const dotEl = make('span', 'rec-dot')
+      dotEl.setAttribute('aria-hidden', 'true')
+      line.append(dotEl)
+    }
+    line.append(words)
+    box.append(line)
+    const acts = make('div', 'g-meet-acts')
+    if (m.lost) {
+      acts.append(btn('', 'Open the map', () => (closeMenu(), openMap())))
+      // What reached grndwrk before the tab went away is transcribed.
+      if (meetInfo.canStart) acts.append(btn('', 'Transcribe what was kept', () => stopFromButton()))
+    }
+    else if (confirmStop) {
+      acts.append(make('span', '', 'Stop and transcribe?'), btn('stop', 'Stop', () => stopFromButton()), btn('', 'Keep recording', () => askStop(false)))
+    } else {
+      const mk = btn('', 'Mark this moment', () => {
+        markMeeting()
+        const note = acts.querySelector('.g-marked') || make('span', 'g-marked')
+        note.textContent = `Marked at ${WORDS.clock(meetElapsed())}`
+        acts.append(note)
+      })
+      mk.title = `Mark this moment (${ALT}+M)`
+      acts.append(mk)
+      if (meetInfo.canStart) acts.append(btn('stop', 'Stop', () => askStop()))
+    }
+    box.append(acts)
+    const t = setInterval(() => (box.isConnected ? fill() : clearInterval(t)), 1000)
+    return box
+  }
+  /** Stop asks first, in the meeting bar. */
+  function askStop(on = true) {
+    confirmStop = on
+    const bar = gmenu.querySelector('.g-meet')
+    if (!bar) return openMenu('main').then(() => gmenu.querySelector('.g-meet-acts .stop')?.focus())
+    bar.replaceWith(meetingBar())
+    placeMenu()
+    gmenu.querySelector(on ? '.g-meet-acts .stop' : '.g-meet-acts button')?.focus()
+  }
+  async function stopFromButton() {
+    confirmStop = false
+    const acts = gmenu.querySelector('.g-meet-acts')
+    if (acts) acts.replaceChildren(make('span', '', 'Stopping…'))
+    try {
+      await fetch(`${base}/__grndwrk/meeting/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    } catch {}
+    await checkMeeting(true)
+    closeMenu(true)
+    flash('Stopped. The transcript comes to the Inbox.')
+  }
+  /**
+   * Start a meeting: the title (the screen's in the map, else the page's), the
+   * line to tell the others, and Start recording. The map's tab records; what
+   * keeps it from starting is said here with one thing to do.
+   */
+  function startPage(problem) {
+    const parts = [pageHead('Start a meeting')]
+    const wrap = make('div', 'g-start')
+    const label = make('label', '', 'What it is about')
+    const input = make('input')
+    input.id = 'g-start-title'
+    label.htmlFor = 'g-start-title'
+    input.maxLength = 80
+    input.value = (document.title || '').trim().slice(0, 80) || 'A meeting'
+    input.addEventListener('input', () => (input.dataset.typed = '1'))
+    const alert = make('div', 'g-alert')
+    alert.setAttribute('role', 'alert')
+    const acts = make('div', 'g-acts')
+    const say = make('p', '', WORDS.SAY)
+    const how = make('p', 'small', 'Records this Mac\'s microphone, in the map\'s tab.')
+    const go = btn('go', 'Start recording', () => startFromButton())
+    go.title = 'Start recording (Enter)'
+    const cancel = btn('', 'Cancel', () => openMenu('main'))
+    cancel.title = 'Cancel (Esc)'
+    const toMap = btn('g-link', 'Record a call or get live help: start it in the map', () => openStartInMap(input.value))
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') (e.preventDefault(), go.click())
+      else e.stopPropagation()
+      if (e.key === 'Escape') (e.preventDefault(), openMenu('main'))
+    })
+    wrap.append(label, input, say, how, alert, acts, toMap)
+    parts.push(wrap)
+    const showFailure = (result, why) => {
+      const f = WORDS.failure(result, why)
+      alert.textContent = f ? f.text : ''
+      acts.replaceChildren(cancel)
+      if (!f) return acts.append(go)
+      if (f.acts.includes('retry')) acts.append(btn('', 'Try again', () => startFromButton()))
+      const open = btn('blue', 'Open the map', () => openStartInMap(input.value))
+      acts.append(open)
+      if (gmenu.style.display === 'block') placeMenu()
+    }
+    wrap.showFailure = showFailure
+    wrap.busy = (on) => {
+      go.disabled = on
+      go.firstChild.textContent = on ? 'Starting…' : 'Start recording'
+    }
+    // Known before asking: no map tab, or its microphone not allowed yet.
+    const before = problem || (meetInfo.map && !meetInfo.map.tab ? 'no-tab' : meetInfo.map?.mic === 'denied' ? 'mic-denied' : meetInfo.map?.mic === 'prompt' ? 'mic-ask' : '')
+    showFailure(before)
+    return parts
+  }
+  async function startFromButton() {
+    const wrap = gmenu.querySelector('.g-start')
+    const title = wrap?.querySelector('input')?.value.trim() || 'A meeting'
+    wrap?.busy(true)
+    let r = { result: 'timeout' }
+    try {
+      const res = await fetch(`${base}/__grndwrk/meeting/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, path: location.pathname }) })
+      r = res.ok ? await res.json() : { result: res.status === 403 ? 'failed' : 'timeout' }
+    } catch {}
+    if (r.result === 'started' || r.result === 'recording') {
+      await checkMeeting(true)
+      closeMenu(true)
+      flash(r.result === 'started' ? 'Recording. The map\'s tab records; stop it here or in the map.' : 'A meeting already records.')
+      return
+    }
+    if (!gmenu.contains(wrap)) return
+    wrap.busy(false)
+    wrap.showFailure(r.result, r.problem)
+    wrap.querySelector('.g-acts .blue, .g-acts button:last-child')?.focus()
+  }
+  /** The map's Start meeting with this title, one click from recording: in the map's tab, or a new one. */
+  async function openStartInMap(title) {
+    let opened = ''
+    try {
+      const res = await fetch(`${base}/__grndwrk/meeting/open`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: title.trim() || 'A meeting' }) })
+      opened = res.ok ? (await res.json()).opened : ''
+    } catch {}
+    closeMenu(true)
+    flash(opened === 'browser' ? 'Start meeting is ready in the map\'s tab. Go there and press Start recording.' : opened ? 'The map opens with Start meeting ready. Press Start recording there.' : 'grndwrk did not answer.')
+  }
+  /** Comment: the same as a click on the button. Through the relay, a browser that has not joined yet joins first. */
+  async function startComment() {
+    closeCard()
+    if (relay && !picking && !(await relay.joined())) return openJoin()
+    setPicking(true)
   }
   /** Next to wherever the button is, kept on screen; again when the card opens or closes. */
   function placeMenu() {
@@ -2136,48 +2542,117 @@
     applyPlace()
   }
   applyPlace()
-  for (const el of [pill, bar, tab]) el.addEventListener('contextmenu', (e) => (e.preventDefault(), openMenu()))
-  $('.bar-more').addEventListener('click', () => (gmenu.style.display === 'block' ? closeMenu() : openMenu()))
+  for (const el of [pill, bar, tab]) el.addEventListener('contextmenu', (e) => (e.preventDefault(), openMenu('main', buttonNow())))
+  $('.bar-more').addEventListener('click', () => (gmenu.style.display === 'block' ? closeMenu() : openMenu('main', $('.bar-more'))))
+  // Shift+F10 on the focused button, where a browser sends no contextmenu for it.
+  for (const el of [pillMain, bar, tab]) {
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'F10' && e.shiftKey) (e.preventDefault(), openMenu('main', buttonNow()))
+    })
+  }
+  /** What can take the focus in the menu, in order. */
+  const focusables = () => [...gmenu.querySelectorAll('button:not(:disabled), input, [tabindex="0"]')].filter((el) => el.offsetParent !== null && !(el.getAttribute('role') === 'radio' && el.tabIndex < 0))
   gmenu.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') return (e.stopPropagation(), closeMenu())
+    const at = root.activeElement
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      e.preventDefault()
+      // In Settings or Start a meeting, back to the menu; in the menu, closed, and the focus back on the button.
+      return menuPage === 'main' ? closeMenu(true) : openMenu('main')
+    }
+    if (at?.tagName === 'INPUT') return
+    if (e.key === 'ArrowLeft' && menuPage !== 'main' && !at?.closest('.g-radios')) return (e.preventDefault(), openMenu('main'))
+    if (at?.classList.contains('g-tile') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault()
+      const tiles = [...gmenu.querySelectorAll('.g-tile:not(:disabled)')]
+      const i = tiles.indexOf(at)
+      return tiles[(i + (e.key === 'ArrowRight' ? 1 : -1) + tiles.length) % tiles.length]?.focus()
+    }
+    if (e.key === 'ArrowRight' && at?.classList.contains('g-status')) return (e.preventDefault(), openMenu('settings'))
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     e.preventDefault()
-    const all = [...gmenu.querySelectorAll('button:not(:disabled)')]
-    const at = all.indexOf(root.activeElement)
-    all[(at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus()
+    const all = focusables()
+    const i = all.indexOf(at)
+    all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus()
   })
   // A click anywhere else closes it.
-  window.addEventListener('pointerdown', (e) => gmenu.style.display === 'block' && !e.composedPath().includes(gmenu) && !e.composedPath().includes($('.bar-more')) && closeMenu(), true)
+  window.addEventListener('pointerdown', (e) => gmenu.style.display === 'block' && !e.composedPath().includes(gmenu) && !e.composedPath().includes($('.bar-more')) && !e.composedPath().includes(pill) && closeMenu(), true)
+  // Alt+G opens the menu from anywhere; Alt+M marks the meeting, or opens Start a meeting. By the key's place, so Option on a Mac works too.
+  window.addEventListener('keydown', (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const g = e.code === 'KeyG' || e.key === 'g' || e.key === 'G'
+    const m = e.code === 'KeyM' || e.key === 'm' || e.key === 'M'
+    if (!g && !m) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (isHidden()) showButton()
+    if (g) return gmenu.style.display === 'block' ? closeMenu(true) : openMenu('main', buttonNow())
+    if (meeting && !meeting.lost && !relay) return markMeeting()
+    if (!relay && meetInfo.canStart) return openMenu('start', buttonNow())
+    flash(relay ? 'Meetings start in the map, on the Mac that records.' : 'Start a meeting in the map.')
+  }, true)
 
-  // A test started on another page continues here, once its page has loaded.
-  // Opened from the map's Test in the product: #grndwrk-test=<id>. The address carries no
-  // authority: only a test this site's own list offers is started.
-  // A meeting recording on this Mac (n_izim2g): a red dot on the button, and the pages opened and what was
+  // A meeting recording on this Mac (n_izim2g): a red dot and the clock on the button, and the pages opened and what was
   // clicked are logged with their time, so what is said is tied to what was on screen. Never a field's value.
   // Only on the product's own pages (the server answers nothing elsewhere), never through the relay or a store.
+  // A page opened on this Mac (`canStart`) may also start and stop one; the map's tab records it.
   let meeting = null
+  /** From grndwrk: whether this page may start one, whether a map tab is there and its microphone, the project's name, the map's address. */
+  let meetInfo = {}
+  /** The Mac's clock minus this one's, so the meeting's clock is right on another device too. */
+  let skew = 0
   let lastClick = ''
+  const meetElapsed = () => (meeting ? Date.now() + skew - meeting.started : 0)
   const sendMeeting = (events) => {
     if (!meeting || relay) return
     fetch(`${base}/__grndwrk/meeting-log`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events }) }).catch(() => {})
   }
   const logPage = () => sendMeeting([{ at: Date.now(), kind: 'page', path: location.pathname, title: document.title.slice(0, 120) }])
-  async function checkMeeting() {
-    if (relay || document.visibilityState !== 'visible') return
+  const pillRec = $('.pill-rec'), barRec = $('.bar-rec'), barMark = $('.bar-mark')
+  /** The pill's ends are round, whichever parts show. */
+  function pillEnds() {
+    const shown = [...pill.children].filter((b) => b.style.display !== 'none' && getComputedStyle(b).display !== 'none')
+    for (const b of pill.children) b.classList.toggle('last', b === shown[shown.length - 1])
+  }
+  function showMeeting() {
+    const on = !!meeting && !relay
+    const t = on ? WORDS.clock(meetElapsed()) : ''
+    const words = on ? (meeting.lost ? `The recording stopped, ${meeting.title}. Opens the menu.` : `Recording, ${meeting.title}. Opens the menu.`) : ''
+    pillRec.style.display = on ? 'flex' : 'none'
+    barRec.style.display = on ? 'flex' : 'none'
+    barMark.style.display = on && !meeting.lost ? 'flex' : 'none'
+    for (const el of [pillRec, barRec]) {
+      el.querySelector('.rec-time').textContent = on ? (meeting.lost ? 'Stopped' : t) : ''
+      el.querySelector('.rec-dot').style.display = on && !meeting.lost ? 'inline-block' : 'none'
+      el.setAttribute('aria-label', words)
+    }
+    tab.querySelector('.rec-dot').style.display = on && !meeting.lost ? 'inline-block' : 'none'
+    tab.setAttribute('aria-label', on ? `grndwrk, ${meeting.lost ? 'the recording stopped' : 'recording'}` : 'grndwrk')
+    pillEnds()
+  }
+  async function checkMeeting(force) {
+    if (relay || (!force && document.visibilityState !== 'visible')) return
     let now = null
     try {
       const res = await fetch(`${base}/__grndwrk/meeting`, { cache: 'no-store' })
-      now = res.ok ? (await res.json()).meeting : null
+      const body = res.ok ? await res.json() : {}
+      now = body.meeting || null
+      meetInfo = { canStart: !!body.canStart, ...(body.map ? { map: body.map } : {}), ...(typeof body.project === 'string' ? { project: body.project } : {}), ...(typeof body.mapUrl === 'string' && /^http:\/\/localhost:\d+$/.test(body.mapUrl) ? { mapUrl: body.mapUrl } : {}) }
+      if (typeof body.now === 'number') skew = body.now - Date.now()
     } catch {}
     const started = !meeting && now
     meeting = now
-    for (const d of root.querySelectorAll('.rec-dot')) d.style.display = meeting ? 'inline-block' : 'none'
+    showMeeting()
     if (started) logPage()
   }
   function markMeeting() {
+    if (!meeting) return
     sendMeeting([{ at: Date.now(), kind: 'mark', path: location.pathname, text: lastClick }])
-    flash('Marked in the meeting')
+    flash(`Marked at ${WORDS.clock(meetElapsed())}`)
   }
+  pillRec.addEventListener('pointerdown', (e) => e.stopPropagation())
+  barRec.addEventListener('click', () => openMenu('main', barRec))
+  barMark.addEventListener('click', markMeeting)
   document.addEventListener('click', (e) => {
     if (!meeting || e.composedPath().some((n) => n === host)) return
     const el = e.target instanceof Element ? e.target.closest('button, a, [role=button], [role=tab], [role=menuitem], label, summary, input[type=submit], input[type=button]') : null
@@ -2199,7 +2674,9 @@
   }
   checkMeeting()
   setInterval(checkMeeting, 5000)
-  document.addEventListener('visibilitychange', checkMeeting)
+  // The clock on the button, each second while one records.
+  setInterval(() => meeting && !meeting.lost && showMeeting(), 1000)
+  document.addEventListener('visibilitychange', () => checkMeeting())
 
   // Comments here (n_ycyesy): the comments made on this site, shown where on the
   // page they were made, only when that place still looks as it did; when it
@@ -2782,6 +3259,9 @@
     pins[at < 0 ? (next ? 0 : pins.length - 1) : (at + (next ? 1 : -1) + pins.length) % pins.length].focus()
   }, true)
 
+  // A test started on another page continues here, once its page has loaded.
+  // Opened from the map's Test in the product: #grndwrk-test=<id>. The address carries no
+  // authority: only a test this site's own list offers is started.
   const testAsked = /^#grndwrk-test=([A-Za-z0-9_-]{1,64})$/.exec(location.hash)
   if (testAsked) {
     try { history.replaceState(history.state, '', location.pathname + location.search) } catch {}

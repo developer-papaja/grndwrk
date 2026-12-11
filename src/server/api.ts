@@ -28,6 +28,7 @@ import { docOnDisk, listDocs, readDoc } from './docs.js'
 import { PERSONA_CHOICES, PERSONA_LISTS, PERSONA_SECTIONS, type NodeInput, type PersonaInSegment } from '../shared/types.js'
 import { WAITING_OWNER } from '../shared/waiting.js'
 import { broadcast, noteTab, subscribe, type NodeSync } from './events.js'
+import { answerCommand, noteMic, waitForCommand } from './meeting-remote.js'
 import { readDiscuss, readWaiting, setAnswerBy, setDiscuss, setPersonalInfo, setWaiting } from '../store/waiting.js'
 import type { Pairings } from './pairing.js'
 import type { Sites } from './sites.js'
@@ -198,8 +199,27 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     if (url.pathname === '/api/tab' && method === 'POST') {
       if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Only from the map' })
       noteTab(url.searchParams.get('gone') === '1')
+      // Its microphone permission, so the product's button knows before it asks to start a meeting (n_izim2g).
+      if (url.searchParams.get('gone') !== '1') noteMic(((await readBody(req).catch(() => ({}))) as { mic?: unknown }).mic)
       res.writeHead(204).end()
       return true
+    }
+    // A map tab waiting for the product's button to start or stop a meeting (n_izim2g): held until asked, or 25 s.
+    // POST with JSON, so another site cannot hold one without asking first.
+    if (url.pathname === '/api/tab/wait' && method === 'POST') {
+      if (!mapOnly(req)) return send(res, 403, { error: 'Only from the map' })
+      const b = (await readBody(req)) as { mic?: unknown; recording?: unknown }
+      noteMic(b.mic)
+      noteTab()
+      waitForCommand(res, typeof b.recording === 'string' ? b.recording : '')
+      return true
+    }
+    const remoteMatch = url.pathname.match(/^\/api\/meetings\/remote\/(rq_[a-f0-9]{16})$/)
+    if (remoteMatch && method === 'POST') {
+      if (!mapOnly(req)) return send(res, 403, { error: 'Only from the map' })
+      const b = (await readBody(req)) as { result?: unknown; id?: unknown; problem?: unknown }
+      if (!answerCommand(remoteMatch[1], b)) throw new NotFound(remoteMatch[1])
+      return send(res, 200, { ok: true })
     }
     if (url.pathname === '/api/events' && method === 'GET') {
       subscribe(res)

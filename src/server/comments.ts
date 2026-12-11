@@ -196,6 +196,27 @@ export async function openOnMac(id: string, uiUrl: string, to: 'write' | 'reply'
   return 'new tab'
 }
 
+/**
+ * The map's Start meeting with a title, one click from recording (n_izim2g):
+ * asked from the product's button when the map's tab could not start it
+ * (no tab, or its microphone not allowed yet). In a map tab in view at once;
+ * kept ten minutes for one in the background, which opens it when looked at;
+ * else in a new tab, which is handed it when it connects.
+ */
+export async function openStartInMap(title: string, uiUrl: string): Promise<'browser' | 'new tab'> {
+  const event: ServerEvent = { type: 'meeting:ask', title }
+  if (clientCount() > 0) {
+    broadcast(event)
+    return 'browser'
+  }
+  holdForTab(event)
+  if (tabAround()) return 'browser'
+  if (Date.now() - lastTab < 5000) return 'new tab'
+  lastTab = Date.now()
+  await openTarget(`${uiUrl}/`).catch(() => {})
+  return 'new tab'
+}
+
 function json(res: ServerResponse, status: number, body: unknown): true {
   res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
   return true
