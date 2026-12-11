@@ -164,9 +164,11 @@ Alpine.data('inboxAnswer', () => ({
   },
 }))
 
-/** A question as the Inbox knows it, for Waiting for… in a thread (`wi`). */
-Alpine.data('waitingItem', (kind: Kind) => ({
+/** A question as the Inbox knows it, for Waiting for… in a thread or on a blocking gap (`wi`). */
+Alpine.data('waitingItem', (kind: Kind | 'gap') => ({
   get wi() {
+    // The open blocking gap: one mark at most, on the gap itself.
+    if (kind === 'gap') return state.gapItem(state.selectedGap ?? { id: '', title: '' })
     const q = (this as unknown as { q: Parameters<typeof state.threadItem>[3] }).q
     if (kind === 'screen') return state.threadItem('screen', state.screen?.id ?? '', state.screen?.body ?? '', q)
     if (kind === 'persona') return state.threadItem('persona', state.persona?.id ?? '', state.persona?.body ?? '', q)

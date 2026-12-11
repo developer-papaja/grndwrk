@@ -30,6 +30,7 @@ import { createSegment as saveNewSegment, deleteSegment as dropSegment, listSegm
 import { createFeature as saveNewFeature, deleteFeature as dropFeature, listFeatures, updateFeature as saveFeature, type FeatureEdit } from '../../src/store/features'
 import { changeOwnEntry, removeOwnEntry } from '../../src/store/threads'
 import { readDiscuss, readWaiting, setAnswerBy, setDiscuss, setPersonalInfo, setWaiting } from '../../src/store/waiting'
+import { WAITING_OWNER } from '../../src/shared/waiting'
 import { today } from '../../src/store/frontmatter'
 import { createView as saveNewView, deleteView as dropView, listViews, updateView as saveView } from '../../src/store/views'
 import type { ViewSettings } from '../../src/shared/views'
@@ -852,7 +853,13 @@ export interface WaitingState { personal_info: 'yes' | 'no' | null; people: stri
 export const fetchWaiting = () => look(() => readWaiting(ROOT, LOCAL_NAMES)) as Promise<WaitingState>
 export const saveWaiting = (input: { on: string; question: string; for?: string | null; clear?: boolean }) =>
   change(async () => {
-    if (!/^(?:n|p|pe)_[A-Za-z0-9_]{1,60}$/.test(input.on)) throw new Error('A question waits on a thought, a screen or a persona')
+    if (!WAITING_OWNER.test(input.on)) throw new Error('A question waits on a thought, a screen, a persona or a gap')
+    // As on the Mac (src/server/api.ts): a gap waits only while it blocks.
+    if (input.on.startsWith('gap_')) {
+      const gap = (await readReadiness(ROOT)).gaps.find((g) => g.id === input.on)
+      if (!gap) throw new Error(`No gap ${input.on}`)
+      if (!input.clear && gap.severity !== 'blocking') throw new Error('Only a blocking gap can wait for someone')
+    }
     return (await setWaiting(ROOT, input, LOCAL_NAMES)) as WaitingState
   })
 export const saveAnswerBy = (owner: string, run: string, by: string | null) =>

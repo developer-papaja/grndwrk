@@ -8,7 +8,7 @@ altitude: 2
 links: [n_izim2g]
 status: open
 created: 2026-12-10
-summary: "Built: tick Also record a call, share the Meet tab with its sound; both sides are transcribed by your Whisper as You and The call. Try it with a real call."
+summary: "Built: both sides of a call as You and The call; you tested a real call. Your answer after an echo is now kept."
 built: 2026-12-11
 ---
 You want a Google Meet call next week to land in the map like a meeting in the room: everything transcribed from the start, both what you say and what the person on the other end says, without a hassle.

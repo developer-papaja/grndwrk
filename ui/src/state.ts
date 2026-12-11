@@ -37,7 +37,7 @@ import { searchThoughts } from '../../src/shared/overview'
 import { releaseLabel, releasesOf, type Release } from '../../src/shared/releases'
 import { sameSettings, type SavedView, type ViewSettings } from '../../src/shared/views'
 import { splitQuestions } from '../../src/shared/thread'
-import { cleanName, questionLine, waitingKey } from '../../src/shared/waiting'
+import { cleanName, questionLine, WAITING_OWNER, waitingKey } from '../../src/shared/waiting'
 import { answerWords, endLine, passMark, recordedFor, setWords, withoutName, type SetWords, type TogetherMark, type TogetherSet } from './together'
 import { addLabel, addsLine, around, countLine, doneLines, FEATURE_HELP, groupSections, isAboutQuestion, KIND_ICON, KIND_TAG, lookReason, needsLook, OUTCOME_HELP, outcomeOf, runClock, seconds, type Outcome, type Section } from './meeting-inbox'
 import { marked } from 'marked'
@@ -56,8 +56,8 @@ export type View = 'focus' | 'map' | 'sitemap' | 'personas' | 'readiness' | 'doc
 export interface InboxItem {
   /** Unique across kinds: node:<id> or screen:<id>. */
   key: string
-  /** A question on a thought, a guess from /survey to confirm, or a question on a screen, a persona or a feature. */
-  kind: 'question' | 'guess' | 'screen' | 'persona' | 'feature'
+  /** A question on a thought, a guess from /survey to confirm, or a question on a screen, a persona or a feature. A blocking gap (`gap`) is never in the Inbox; it takes this shape only to be marked as waiting (`gapItem`). */
+  kind: 'question' | 'guess' | 'screen' | 'persona' | 'feature' | 'gap'
   id: string
   /** The question, without its options and pictures. */
   question: string
@@ -765,7 +765,7 @@ export const state = Alpine.reactive({
     }
     if (key === 'new') return [{ key: 'new', label: 'Only new comments', hint: 'Through the relay, and nobody has looked at them yet', count: this.newComments.length, on: this.newOnly }]
     if (key === 'who') return this.whoOptions.map((o) => ({ key: o.name, label: o.name, count: o.count, on: this.whoFilter === o.name }))
-    if (key === 'waiting') return this.waitingFilters.map((o) => ({ ...o, on: this.waitingFilter === o.key }))
+    if (key === 'waiting') return this.waitingFilters.map((o) => ({ key: o.key, label: o.label, count: o.count + o.gaps, on: this.waitingFilter === o.key }))
     const base = this.nodesMatching(key)
     if (key === 'type') return NODE_TYPES.map((t) => ({ key: t, label: t.charAt(0).toUpperCase() + t.slice(1), count: base.filter((n) => n.type === t).length, on: this.typeFilter === t })).filter((o) => o.count || o.on)
     if (key === 'topic') return this.topicChoices.map((t) => ({ key: t.key, label: t.name, count: base.filter((n) => topicKey(n.topic) === t.key).length, on: this.topicFilter === t.key }))
@@ -3349,9 +3349,13 @@ export const state = Alpine.reactive({
   get visibleGaps(): Gap[] {
     return cached('visibleGaps', () => {
       const hidden = this.hiddenScreens
-      const gaps = (this.readiness?.gaps ?? []).filter((g) => !(g.screen && hidden.has(g.screen)))
+      let gaps = (this.readiness?.gaps ?? []).filter((g) => !(g.screen && hidden.has(g.screen)))
       // Gaps are what is open by nature: shown with everything not finished, or with all.
-      if ((this.progressFilter !== '' && this.progressFilter !== 'all') || this.narrowed) return []
+      if (this.progressFilter !== '' && this.progressFilter !== 'all') return []
+      // Waiting for an answer from someone: the blocking gaps that wait for them stay, as the thoughts do. Other filters say nothing of gaps.
+      const others = this.newOnly || !!this.whoFilter || !!this.typeFilter || !!this.topicFilter || !!this.levelFilter
+      if (others) return []
+      if (this.waitingFilter) gaps = gaps.filter((g) => this.waitingGapIds.has(g.id))
       if (this.scoped) return gaps.filter((g) => this.gapInScope(g))
       if (this.onAll) return gaps
       const first = this.pageNames[0]
@@ -4989,7 +4993,18 @@ export const state = Alpine.reactive({
   },
   /** The question as Claude wrote it, which names it in its waiting file. */
   rawQuestion(item: InboxItem): string {
+    // A gap has one mark at most. Its question is the title it had when marked,
+    // so the mark holds when /readiness rewords the title (it keeps the id).
+    if (item.kind === 'gap') return this.waiting.items.find((w) => w.on === item.id)?.question ?? item.question
     return splitQuestions(item.text)[item.index]?.question ?? item.question
+  },
+  /** A blocking gap as the Inbox's questions look, so Waiting for… works on it as on a question. */
+  gapItem(gap: Pick<Gap, 'id' | 'title'>): InboxItem {
+    return { key: `gap:${gap.id}`, kind: 'gap', id: gap.id, question: gap.title, options: [], text: '', entry: 0, index: 0, of: 1, about: gap.title, where: '', date: '', asked: 0 }
+  },
+  /** "Waiting for Person 1" on a blocking gap that waits, or ''. */
+  gapWaitingLabel(gap: Gap): string {
+    return gap.severity === 'blocking' && !gap.answered_by ? this.waitingLabel(this.gapItem(gap)) : ''
   },
   /** An open question in a panel's thread, as the Inbox holds it, so it can be marked as waiting there too. */
   threadItem(kind: 'question' | 'screen' | 'persona', id: string, body: string, q: Question): InboxItem {
@@ -4999,6 +5014,12 @@ export const state = Alpine.reactive({
       question: this.entryWords(q.question), options: q.options, text: splitBody(body).entries[q.entry]?.text ?? '', date: q.date,
       entry: q.entry, index: q.index, of: 1, asked: 0,
     }
+  },
+  /** A gap answered or accepted: it waits for no one any more. */
+  answeredGapWaiting(gap: Gap) {
+    const item = this.gapItem(gap)
+    if (!this.waitingOf(item)) return
+    void saveWaiting({ on: gap.id, question: this.rawQuestion(item), clear: true }).then((x) => (this.waiting = x), () => {})
   },
   /** Answered from a panel: the question waits for no one any more. */
   answeredWaiting(kind: 'question' | 'screen' | 'persona', id: string, before: string, q: Question) {
@@ -5548,16 +5569,35 @@ export const state = Alpine.reactive({
     this.inboxSeen = { ...this.inboxSeen, [this.projectLabel]: Date.now() }
     store('grndwrk.inboxSeen', this.inboxSeen)
   },
-  /** The filters worth offering: each person someone waits for, and the general one, with how many questions. */
-  get waitingFilters(): { key: string; label: string; count: number }[] {
-    const waiting = this.inbox.map((i) => this.waitingOf(i)).filter((w) => !!w)
-    const out = this.waiting.people
-      .map((p) => ({ key: `@${p}`, label: `Questions for ${p}`, count: waiting.filter((w) => this.matchesWaiting(w, `@${p}`)).length }))
-      .filter((f) => f.count)
-    const general = waiting.filter((w) => !w.for && !w.reask).length
-    const all = general ? [...out, { key: 'general', label: 'Waiting for an answer', count: general }] : out
+  /**
+   * The filters worth offering: each person someone waits for, and the general
+   * one, with how many questions (`count`) and, apart, how many blocking gaps
+   * wait too (`gaps`): gaps are answered on the map, never gone through
+   * together, so Go through and the microphone count questions only. `shown`
+   * is the pill's count ("2 questions · 1 gap" when gaps wait too).
+   */
+  get waitingFilters(): { key: string; label: string; count: number; gaps: number; shown: string }[] {
+    const asked = this.inbox.map((i) => this.waitingOf(i)).filter((w) => !!w)
+    // A mark on a gap that closed or no longer blocks is left out.
+    const gaps = this.waitingGapOwners.map((g) => this.waitingOf(this.gapItem(g))).filter((w) => !!w)
+    const shown = (count: number, gaps: number) => {
+      const g = `${gaps} ${gaps === 1 ? 'gap' : 'gaps'}`
+      return !gaps ? String(count) : !count ? g : `${count} ${count === 1 ? 'question' : 'questions'} · ${g}`
+    }
+    const entry = (key: string, label: string, match: (w: { for?: string; reask?: boolean }) => boolean) => {
+      const count = asked.filter(match).length
+      const g = gaps.filter(match).length
+      return { key, label, count, gaps: g, shown: shown(count, g) }
+    }
+    const out = this.waiting.people.map((p) => entry(`@${p}`, `Questions for ${p}`, (w) => this.matchesWaiting(w, `@${p}`))).filter((f) => f.count || f.gaps)
+    const general = entry('general', 'Waiting for an answer', (w) => !w.for && !w.reask)
+    const all = general.count || general.gaps ? [...out, general] : out
     const talk = this.discussCount
-    return talk ? [{ key: 'discuss', label: 'For a discussion', count: talk }, ...all] : all
+    return talk ? [{ key: 'discuss', label: 'For a discussion', count: talk, gaps: 0, shown: String(talk) }, ...all] : all
+  },
+  /** Whether a gap can be marked as waiting: open, blocking, and an id the waiting files take (`gap_` and a short slug). */
+  gapCanWait(g: Gap | null): boolean {
+    return !!g && g.severity === 'blocking' && !g.answered_by && WAITING_OWNER.test(g.id) && g.id.startsWith('gap_')
   },
   /** Thoughts with an open question the filter asks for, for the map. */
   get waitingNodeIds(): Set<string> {
@@ -5566,10 +5606,25 @@ export const state = Alpine.reactive({
       return new Set(Object.values(this.nodes).filter((n) => questions(n.body).some((q) => q.open && keys.has(waitingKey(n.id, q.question)))).map((n) => n.id))
     })
   },
+  /** Open blocking gaps: the only gaps that can wait for someone. */
+  get waitingGapOwners(): Gap[] {
+    return this.openGaps.filter((g) => g.severity === 'blocking')
+  },
+  /** The blocking gaps the filter asks for, for the Inbox. */
+  get waitingGapsShown(): Gap[] {
+    const ids = this.waitingGapIds
+    return this.waitingGapOwners.filter((g) => ids.has(g.id))
+  },
+  /** Blocking gaps the filter asks for, for the map. */
+  get waitingGapIds(): Set<string> {
+    // For a discussion marks questions only: no gap is in that set.
+    return cached('waitingGapIds', () => new Set(this.waitingFilter === 'discuss' ? [] : this.waitingGapOwners.filter((g) => !!this.waitingOf(this.gapItem(g)) && this.matchesWaiting(this.waitingOf(this.gapItem(g)))).map((g) => g.id)))
+  },
   setWaitingFilter(f: string) {
     this.waitingFilter = f
     this.meetingFilter = ''
     if (f && this.selected && !this.waitingNodeIds.has(this.selected.id)) this.select(null)
+    if (f && this.selectedGapId && !this.waitingGapIds.has(this.selectedGapId)) this.select(null)
   },
   /** Mark a question: waiting for a name, for an answer from anyone (null), or not waiting (clear). */
   async setWaitingFor(item: InboxItem, name: string | null, clear = false) {
@@ -5641,6 +5696,7 @@ export const state = Alpine.reactive({
       })
       this.upsert(node)
       this.readiness = await markGapAnswered(gap.id, node.id, true)
+      this.answeredGapWaiting(gap)
       this.gapAnswer = ''
       this.flash('Accepted for now. /readiness will not raise it again.')
     } catch (err) {
@@ -6508,7 +6564,10 @@ export const state = Alpine.reactive({
       const node = await createNode({ title, topic: gap.topic ?? '', page: gap.page ?? '', altitude: gap.altitude ?? 3, links, body, answers: gap.id, ...(gap.screen ? { screen: gap.screen } : {}) })
       this.upsert(node)
       this.markFresh(node.id)
-      if (closes) this.readiness = await markGapAnswered(gap.id, node.id)
+      if (closes) {
+        this.readiness = await markGapAnswered(gap.id, node.id)
+        this.answeredGapWaiting(gap)
+      }
       this.gapAnswer = ''
       this.flash(closes ? 'Marked as answered. /readiness decides if it closes.' : 'Added as a thought. The gap stays open.')
     } catch (err) {
