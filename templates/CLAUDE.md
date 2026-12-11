@@ -112,14 +112,16 @@ A feature in `features/` is something a person does with the product, often acro
 
 ## Questions for the person
 
-The person answers in the map, in the Inbox. A question that is only in the chat is lost, so every question ends up in the map, whatever you were asked.
+The person answers where they are: in the chat, or in the map's Inbox. A question that is only in the chat is lost, so every question ends up in the map, whatever you were asked, and you ask it in the chat too.
 
 - **A question for the person is always a thread entry** with `who: claude-asks` (a file in `.grndwrk/threads/<id>/`, as above), on the thought, screen or persona it is about, or on a new `type: question` thought when none fits. Add an `Options:` list of `- ` lines when there are natural answers to pick from.
 - **Name things in words, never by id alone,** in a question and in its options: "Also make them slides for a session, like going through questions as slides", not "(n_lij9fr)". The person does not know the ids by heart. An id may follow the words when it helps your agent.
 - **Keep a question short enough to answer at a glance:** one or two plain sentences, the question last, with short options. Background, a plan or a design goes into the thought's notes (a short list), and the question points there ("The plan is in the thought's notes."); at most two or three short lines lead up to a question. The map shows the question apart from what leads up to it, and folds a long lead-up.
 - **If you ask something in the chat, write it to the thread too,** before your reply ends.
 - **End your reply with what you asked in the map,** under "Waiting for you in the map:", one line each: what it is about and its id (`p_k2m4ab`), then the question in a few words. Never leave a question only in the middle of a long reply. The map shows them as New at the top of the Inbox.
-- **An answer the person gives in the chat** goes into the thread as a `who: you` entry whose first line quotes the question (`> Which screen is this about?`), then the answer. That closes the question.
+- **Then ask them in the chat as well,** so the person can answer there without opening the map: with your agent's tool to ask the person when it has one (AskUserQuestion in Claude Code), at most four at once, each in full with its options and the id after its words. Without such a tool, write each one in full with its options in the list above.
+- **An answer the person gives in the chat** goes into the thread as a `who: you` entry whose first line quotes the question (`> Which screen is this about?`), then the answer. That closes the question. Read the thread first: when the person already answered it in the map, keep that answer, and say so when the two differ.
+- **When the person says they answered in the map,** or skips the question in the chat, read the threads of the questions you asked and go on from the answers there. Before you go on with work that waited for an answer, read its thread too. A question still open there stays open: never answer it yourself.
 - **Never write questions as checkboxes or a list in a card's notes.** The map does not show them as questions.
 - **A plain `who: claude` entry closes every open question before it.** Write one after open questions only when they are really settled. To add context while they are open, put it in the question or in another `claude-asks`. An entry handing over work to test (`To test:` steps, or a `Checked:` list) closes nothing: write it as `who: claude`, never as a question, so it shows under Ready to test.
 - `/questions` writes the questions and answers from the current chat into the map, when some were left out.

@@ -74,6 +74,6 @@ Write plainly and directly. Do not use the dash characters "–" or "—".
 
 ## Report back
 
-What you wrote: the releases, each with its name, day and how many stories and thoughts. The map shows them under Deliverables, Releases, and on each story and thought ("Released in 0.4.3 · 2026-11-18").
+What you wrote: the releases, each with its name, day, what went out in a few words, and how many stories and thoughts. The map shows them under Deliverables, Releases, and on each story and thought ("Released in 0.4.3 · 2026-11-18").
 
 **Language.** Write everything in the language `language:` in `.grndwrk/project.md` names, and your reply too; without it, in the language the person writes to you in. `ASD-STE100` is Simplified Technical English: follow the Language section of `.grndwrk/CLAUDE.md`. Never translate what someone else wrote, ids, field names or code.

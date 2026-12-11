@@ -192,7 +192,7 @@ export function rootRules(rulesFile: string): string {
     '',
     SELF_TEST_LINE,
     '- Before you change how something works or looks, run `npx grndwrk why <file>`. When your change goes against something settled in the map, stop and tell the person what was decided, when and why, with its id, and change it only once they confirm.',
-    '- Put every question you ask the person into the map, as a question in a thread, never only in the chat, and end your reply with a short list of them, each with its id.',
+    '- Put every question you ask the person into the map, as a question in a thread, and ask it in the chat too (with your question tool when you have one), so they can answer in either. End your reply with a short list of them, each with its id. When they say they answered in the map, read those threads.',
     '- Tick the stories you build against, and cite their ids in commit messages.',
     '- Before you start on a screen or a feature, say the first item in `.grndwrk/readiness/focus/` that is not set aside.',
     '- Write in the language `language:` in `.grndwrk/project.md` names (`ASD-STE100` is Simplified Technical English; the rules say how), in the map and in your replies about this work. Without it, write in the language the person writes in.',
