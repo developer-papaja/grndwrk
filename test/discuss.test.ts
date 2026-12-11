@@ -1,6 +1,6 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { readDiscuss, setAnswerBy, setDiscuss, setPersonalInfo } from '../src/store/waiting.js'
 import { readEntryFiles, withEntries } from '../src/store/threads.js'
@@ -50,7 +50,7 @@ describe('questions for a discussion', () => {
 describe('who typed an answer, when a group answers together', () => {
   let local: string
   beforeEach(() => {
-    local = join(gw, '..', `${gw.split('/').pop()}-state.json`)
+    local = join(gw, '..', `${basename(gw)}-state.json`)
     process.env.GRNDWRK_WAITING_FILE = local
   })
   afterEach(async () => {
