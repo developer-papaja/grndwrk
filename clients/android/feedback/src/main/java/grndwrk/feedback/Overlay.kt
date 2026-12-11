@@ -840,21 +840,22 @@ internal object Overlay {
   /** Transcribe with: This phone, or My Mac's Whisper. Kept on the phone. */
   fun pickWay() {
     val a = activity ?: return
-    val sheet = Choices(a, "Transcribe with", "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted.")
-    sheet.add((if (Meetings.way == Meetings.Way.PHONE) "✓ " else "") + "This phone") {
+    val sheet = Choices(a, "Transcribe with", MenuWords.transcriptionFooter(Meetings.way == Meetings.Way.PHONE))
+    sheet.add((if (Meetings.way == Meetings.Way.PHONE) "✓ " else "") + "This phone", detail = MenuWords.transcriberLine(true)) {
       Meetings.way = Meetings.Way.PHONE
       if (!Transcriber.possible(Env.app)) flash("This phone cannot transcribe a recording (that needs Android 13 or later), so your Mac's Whisper will.")
     }
-    sheet.add((if (Meetings.way == Meetings.Way.MAC) "✓ " else "") + "My Mac's Whisper") { Meetings.way = Meetings.Way.MAC }
+    sheet.add((if (Meetings.way == Meetings.Way.MAC) "✓ " else "") + "My Mac's Whisper", detail = MenuWords.transcriberLine(false)) { Meetings.way = Meetings.Way.MAC }
     sheet.show()
   }
 
   /** The language to transcribe in on the phone: the phone's own, or one the recognizer offers. */
-  fun pickMeetingLanguage(then: (() -> Unit)? = null) {
+  fun pickMeetingLanguage(title: String = "Transcribe in", then: (() -> Unit)? = null) {
     val a = activity ?: return
     Transcriber.languages(a) { list ->
       val now = if (Meetings.detect) null else Meetings.language.toLanguageTag()
-      val sheet = Choices(a, "Transcribe in", "What the meeting is transcribed in, on this phone.")
+      // From Settings, under Transcription, the row and the sheet say Language; on its own, Transcribe in.
+      val sheet = Choices(a, title,"What the meeting is transcribed in, on this phone.")
       sheet.add((if (now == null) "✓ " else "") + "Detect by itself") {
         Meetings.detect = true
         then?.invoke()

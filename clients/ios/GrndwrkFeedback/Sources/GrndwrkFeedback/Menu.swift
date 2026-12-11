@@ -65,13 +65,80 @@ enum MenuText {
     return (["Recording"] + (title.isEmpty ? [] : [title]) + [elapsed(seconds)]).joined(separator: " \u{00B7} ")
   }
 
-  /// What VoiceOver reads for the screen card, as TalkBack does: "This screen, Appointments. See the day. For Vet."
-  static func cardSpoken(title: String, purpose: String?, personas: [String]) -> String {
-    var parts = ["This screen, \(title)."]
-    if let purpose, !purpose.isEmpty { parts.append(purpose) }
-    if let names = forLine(personas) { parts.append(names + ".") }
-    return parts.joined(separator: " ")
+  /// What VoiceOver reads for the screen card's text, as TalkBack does: "This screen, Appointments. See the day."
+  /// Who it is for is the row under it, read on its own.
+  static func cardSpoken(title: String, purpose: String?) -> String {
+    "This screen, \(stop(title)) \(stop(purposeOf(purpose)))"
   }
+
+  /// The purpose, or what the card says without one.
+  static func purposeOf(_ purpose: String?) -> String {
+    let p = (purpose ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return p.isEmpty ? noPurpose : p
+  }
+  static let noPurpose = "No purpose written yet."
+  private static func stop(_ t: String) -> String {
+    let t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+    return t.hasSuffix(".") || t.hasSuffix("!") || t.hasSuffix("?") ? t : t + "."
+  }
+
+  /// The row that opens who the screen is for, and why: "Who it is for", with the names as its value.
+  static let whoTitle = "Who it is for"
+  static func whoValue(_ names: [String]) -> String? {
+    let names = names.filter { !$0.isEmpty }
+    return names.isEmpty ? nil : names.joined(separator: ", ")
+  }
+  static func whoSpoken(_ names: [String]) -> String {
+    ([whoTitle] + names.filter { !$0.isEmpty }).joined(separator: ", ")
+  }
+  /// Above a persona's jobs, in the opened card.
+  static let jobsCaption = "What they come here to do"
+
+  // Settings: four sections with headings.
+  static let headings = ["Connection", "Your team", "Transcription", "The button"]
+
+  /// How this phone reaches grndwrk on the Mac, for the Connection section's status row.
+  enum Mac: Equatable { case connected, notPaired, offline, looking }
+  /// The status row's title: the project's name, or "Your Mac" before grndwrk answered.
+  static func macTitle(_ project: String) -> String { project.isEmpty ? "Your Mac" : project }
+  static func macState(_ mac: Mac) -> String {
+    switch mac {
+    case .connected: return "Connected"
+    case .notPaired: return "Not paired"
+    case .offline: return "Not connected"
+    case .looking: return "Looking..."
+    }
+  }
+  static func connectionFooter(_ mac: Mac, team: Bool) -> String? {
+    switch mac {
+    case .notPaired: return "Pairing shows four digits here and in the map on the Mac."
+    case .offline: return team ? "Comments go through your team for now." : "Start grndwrk with --lan on the Mac, on the same Wi-Fi. Comments wait on this phone."
+    case .connected, .looking: return nil
+    }
+  }
+  /// A status row as one element: "Vet Clinic, Connected, localhost:7940".
+  static func statusSpoken(_ title: String, _ state: String, _ detail: String?) -> String {
+    ([title, state] + (detail.flatMap { $0.isEmpty ? nil : [$0] } ?? [])).joined(separator: ", ")
+  }
+
+  static let teamNone = "For sending comments when you are away from the Mac."
+  static func relayState(waiting: Bool) -> String { waiting ? "Waiting to be allowed" : "Joined" }
+  static func storeState(refused: Bool) -> String { refused ? "Refused" : "Joined" }
+  static let relayWaiting = "Tell the digits to whoever invited you. They allow this phone in the map."
+  static let storeRefused = "The store no longer takes this phone's link. Ask your team for a new one."
+  /// "Your digits, 4, 8, 2, 1": read one by one.
+  static func digitsSpoken(_ digits: String) -> String { "Your digits, " + digits.map(String.init).joined(separator: ", ") }
+
+  static func transcriptionFooter(phone: Bool) -> String {
+    phone ? "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted."
+      : "The sound goes to your Mac's Whisper when the phone is near it, and is deleted from the phone once the Mac has it."
+  }
+  /// Under each choice of Transcribe with.
+  static func transcriberLine(phone: Bool) -> String {
+    phone ? "You read it before it is sent." : "The sound goes to Whisper on your Mac."
+  }
+
+  static let hideFooter = "It comes back when the app is opened again."
 
   static let macRecords = "Your Mac is recording this meeting"
 
@@ -79,12 +146,6 @@ enum MenuText {
   static func toRead(_ title: String) -> String {
     let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
     return title.isEmpty ? "A meeting is ready to read" : "\u{201C}\(title)\u{201D} is ready to read"
-  }
-
-  /// "For Clinic coordinator, Vet", or nothing without personas.
-  static func forLine(_ names: [String]) -> String? {
-    let names = names.filter { !$0.isEmpty }
-    return names.isEmpty ? nil : "For " + names.joined(separator: ", ")
   }
 
   static func picture(_ at: Date?) -> String {
@@ -297,11 +358,17 @@ final class MenuController: UIViewController {
   private let meetingTile = MenuTile(id: "grndwrk-menu-meeting")
   // Screen card
   private var cardGroup: UIView!
-  private let cardTop = MenuControl()
+  /// The caption, title and purpose: plain text, read as one element, never a button.
+  private let cardTop = UIView()
   private let cardTitle = menuLabel(15, .semibold)
-  private let cardPurpose = menuLabel(13, color: .secondaryLabel, lines: 2)
-  private let cardFor = menuLabel(13, color: .secondaryLabel, lines: 1)
-  private let cardChevron = chevron()
+  private let cardPurpose = menuLabel(15, lines: 4)
+  /// "Who it is for", the names as its value: the only thing that opens.
+  private let whoRow = MenuControl()
+  private let whoLine = UIView()
+  private let whoValue = menuLabel(15, color: .secondaryLabel, lines: 1)
+  /// The row's title and the names: side by side, or the names under it at the largest text sizes.
+  private let whoTexts = UIStackView()
+  private let cardChevron = UIImageView(image: UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(font: menuFont(13, .semibold))))
   private let cardMore = UIStackView()
   private let pictureText = menuLabel(12, color: .secondaryLabel)
   private let pictureButton = UIButton(type: .system)
@@ -410,6 +477,10 @@ final class MenuController: UIViewController {
     let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     tiles.axis = big ? .vertical : .horizontal
     fixBox.axis = big ? .vertical : .horizontal
+    whoTexts.axis = big ? .vertical : .horizontal
+    whoTexts.alignment = big ? .leading : .center
+    whoValue.textAlignment = big ? .natural : .right
+    whoValue.numberOfLines = big ? 0 : 1
   }
 
   // MARK: Building
@@ -515,29 +586,72 @@ final class MenuController: UIViewController {
   private func buildCard() {
     let caption = menuLabel(12, color: .secondaryLabel)
     caption.text = "This screen"
-    let texts = UIStackView(arrangedSubviews: [caption, cardTitle, cardPurpose, cardFor])
+    // The purpose shows clearly when the menu opens: body text in the label color, up to four lines (n_itzhv9).
+    let texts = UIStackView(arrangedSubviews: [caption, cardTitle, cardPurpose])
     texts.axis = .vertical
     texts.spacing = 2
     texts.setCustomSpacing(4, after: cardTitle)
-    // Who it is for, opened under the card's button, each line read on its own by VoiceOver.
-    cardMore.axis = .vertical
-    cardMore.spacing = 10
-    cardMore.isLayoutMarginsRelativeArrangement = true
-    cardMore.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 12, trailing: 16)
-    let top = UIStackView(arrangedSubviews: [texts, cardChevron])
-    top.alignment = .center
-    top.spacing = 8
-    top.isUserInteractionEnabled = false
-    top.translatesAutoresizingMaskIntoConstraints = false
-    cardTop.addSubview(top)
+    texts.isUserInteractionEnabled = false
+    texts.translatesAutoresizingMaskIntoConstraints = false
+    cardTop.addSubview(texts)
+    cardTop.isAccessibilityElement = true
+    cardTop.accessibilityTraits = .staticText
     cardTop.accessibilityIdentifier = "grndwrk-menu-screen"
-    cardTop.action = { [weak self] in self?.toggleCard() }
     NSLayoutConstraint.activate([
-      top.topAnchor.constraint(equalTo: cardTop.topAnchor, constant: 12),
-      top.bottomAnchor.constraint(equalTo: cardTop.bottomAnchor, constant: -12),
-      top.leadingAnchor.constraint(equalTo: cardTop.leadingAnchor, constant: 16),
-      top.trailingAnchor.constraint(equalTo: cardTop.trailingAnchor, constant: -16),
+      texts.topAnchor.constraint(equalTo: cardTop.topAnchor, constant: 12),
+      texts.bottomAnchor.constraint(equalTo: cardTop.bottomAnchor, constant: -12),
+      texts.leadingAnchor.constraint(equalTo: cardTop.leadingAnchor, constant: 16),
+      texts.trailingAnchor.constraint(equalTo: cardTop.trailingAnchor, constant: -16),
     ])
+
+    // Who it is for, and why: a row of its own that opens in place; the names are its value until it is open.
+    let whoTitle = menuLabel(15)
+    whoTitle.text = MenuText.whoTitle
+    whoTitle.setContentHuggingPriority(.required, for: .horizontal)
+    whoTitle.setContentCompressionResistancePriority(.required, for: .horizontal)
+    whoValue.textAlignment = .right
+    cardChevron.tintColor = .tertiaryLabel
+    cardChevron.setContentHuggingPriority(.required, for: .horizontal)
+    cardChevron.setContentCompressionResistancePriority(.required, for: .horizontal)
+    cardChevron.contentMode = .center
+    cardChevron.isAccessibilityElement = false
+    cardChevron.translatesAutoresizingMaskIntoConstraints = false
+    cardChevron.widthAnchor.constraint(equalToConstant: 20).isActive = true
+    // The texts take the room the names leave when they are hidden, never the chevron.
+    whoTexts.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    whoTexts.addArrangedSubview(whoTitle)
+    whoTexts.addArrangedSubview(whoValue)
+    whoTexts.spacing = 8
+    let who = UIStackView(arrangedSubviews: [whoTexts, cardChevron])
+    who.alignment = .center
+    layoutForTextSize()
+    who.spacing = 8
+    who.isUserInteractionEnabled = false
+    who.translatesAutoresizingMaskIntoConstraints = false
+    whoRow.addSubview(who)
+    whoRow.accessibilityIdentifier = "grndwrk-menu-who"
+    whoRow.action = { [weak self] in self?.toggleCard() }
+    NSLayoutConstraint.activate([
+      whoRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+      who.topAnchor.constraint(equalTo: whoRow.topAnchor, constant: 11),
+      who.bottomAnchor.constraint(equalTo: whoRow.bottomAnchor, constant: -11),
+      who.leadingAnchor.constraint(equalTo: whoRow.leadingAnchor, constant: 16),
+      who.trailingAnchor.constraint(equalTo: whoRow.trailingAnchor, constant: -16),
+    ])
+    let hair = UIView()
+    hair.backgroundColor = .separator
+    hair.translatesAutoresizingMaskIntoConstraints = false
+    whoLine.addSubview(hair)
+    NSLayoutConstraint.activate([
+      whoLine.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+      hair.topAnchor.constraint(equalTo: whoLine.topAnchor), hair.bottomAnchor.constraint(equalTo: whoLine.bottomAnchor),
+      hair.leadingAnchor.constraint(equalTo: whoLine.leadingAnchor, constant: 16), hair.trailingAnchor.constraint(equalTo: whoLine.trailingAnchor),
+    ])
+    // Each persona, opened under the row, each line read on its own by VoiceOver.
+    cardMore.axis = .vertical
+    cardMore.spacing = 14
+    cardMore.isLayoutMarginsRelativeArrangement = true
+    cardMore.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 14, trailing: 16)
 
     let line = UIView()
     line.backgroundColor = .separator
@@ -576,7 +690,7 @@ final class MenuController: UIViewController {
     hereRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 8)
     hereRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
     hereRow.isHidden = true
-    let card = UIStackView(arrangedSubviews: [cardTop, cardMore, hereRow, line, footer])
+    let card = UIStackView(arrangedSubviews: [cardTop, whoLine, whoRow, cardMore, hereRow, line, footer])
     card.axis = .vertical
     cardGroup = group(card)
     cardGroup.isHidden = screen == nil
@@ -679,32 +793,28 @@ final class MenuController: UIViewController {
   private func showCard() {
     guard let screen else { return }
     cardTitle.text = about?.title ?? screen.name
-    if loading {
-      // Reserves the lines the answer fills, so the sheet does not jump when it arrives.
-      cardPurpose.text = "Loading..."
-      cardPurpose.isHidden = false
-      cardFor.text = " "
-      cardFor.isHidden = false
-    } else {
-      let purpose = about?.purpose ?? ""
-      cardPurpose.text = purpose
-      cardPurpose.isHidden = purpose.isEmpty
-      let names = MenuText.forLine(about?.personas.map(\.name) ?? [])
-      cardFor.text = names
-      cardFor.isHidden = names == nil
-    }
-    let expandable = !(about?.personas.isEmpty ?? true)
-    cardChevron.isHidden = !expandable
-    cardChevron.transform = expanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
-    cardTop.isEnabled = true
-    cardTop.alpha = 1
-    cardTop.accessibilityTraits = expandable ? .button : .staticText
-    cardTop.accessibilityLabel = MenuText.cardSpoken(title: cardTitle.text ?? screen.name, purpose: loading ? "Loading..." : about?.purpose, personas: about?.personas.map(\.name) ?? [])
-    cardTop.accessibilityValue = expandable ? (expanded ? "Expanded" : "Collapsed") : nil
-    cardTop.accessibilityHint = expandable ? (expanded ? "Hides who it is for" : "Shows who it is for and what they do here") : nil
+    let names = about?.personas.map(\.name) ?? []
+    let expandable = !loading && !names.isEmpty
+    // Loading reserves a line the answer fills. No purpose says so, in grey.
+    let hasPurpose = !(about?.purpose ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    cardPurpose.text = loading ? "Loading..." : MenuText.purposeOf(about?.purpose)
+    cardPurpose.textColor = loading || !hasPurpose ? .secondaryLabel : .label
+    // Four lines while closed; in full when open, or when there is nothing to open.
+    cardPurpose.numberOfLines = expanded || !expandable ? 0 : 4
+    // The map did not answer (or does not know the screen): only its name, never "No purpose written yet."
+    cardPurpose.isHidden = !loading && about == nil
+    cardTop.accessibilityLabel = !loading && about == nil ? "This screen, \(cardTitle.text ?? screen.name)."
+      : MenuText.cardSpoken(title: cardTitle.text ?? screen.name, purpose: loading ? "Loading..." : about?.purpose)
 
-    cardPurpose.numberOfLines = expanded ? 0 : 2
-    cardFor.isHidden = cardFor.isHidden || expanded
+    whoLine.isHidden = !expandable
+    whoRow.isHidden = !expandable
+    whoValue.text = MenuText.whoValue(names)
+    whoValue.isHidden = expanded
+    cardChevron.transform = expanded ? CGAffineTransform(rotationAngle: .pi) : .identity
+    whoRow.accessibilityLabel = MenuText.whoSpoken(names)
+    whoRow.accessibilityValue = expanded ? "Expanded" : "Collapsed"
+    whoRow.accessibilityHint = expanded ? "Hides why" : "Shows why"
+
     for v in cardMore.arrangedSubviews { v.removeFromSuperview() }
     cardMore.isHidden = !expanded
     guard expanded, let about else { return }
@@ -713,17 +823,24 @@ final class MenuController: UIViewController {
       one.axis = .vertical
       one.spacing = 2
       let name = menuLabel(15, .semibold)
-      name.text = "For \(p.name)"
+      name.text = p.name
+      name.accessibilityTraits = .header
       one.addArrangedSubview(name)
       if !p.summary.isEmpty {
-        let s = menuLabel(13, color: .secondaryLabel)
+        let s = menuLabel(15, color: .secondaryLabel)
         s.text = p.summary
         one.addArrangedSubview(s)
       }
-      for job in p.jobs {
-        let j = menuLabel(13)
-        j.text = "\u{2022} \(job)"
-        one.addArrangedSubview(j)
+      if !p.jobs.isEmpty {
+        let c = menuLabel(12, color: .secondaryLabel)
+        c.text = MenuText.jobsCaption
+        one.addArrangedSubview(c)
+        one.setCustomSpacing(6, after: one.arrangedSubviews[one.arrangedSubviews.count - 2])
+        for job in p.jobs {
+          let j = menuLabel(15)
+          j.text = "\u{2022} \(job)"
+          one.addArrangedSubview(j)
+        }
       }
       cardMore.addArrangedSubview(one)
     }
@@ -753,7 +870,7 @@ final class MenuController: UIViewController {
     guard !(about?.personas.isEmpty ?? true) else { return }
     expanded.toggle()
     showCard()
-    UIAccessibility.post(notification: .layoutChanged, argument: cardTop)
+    UIAccessibility.post(notification: .layoutChanged, argument: whoRow)
     if let sheet = navigationController?.sheetPresentationController {
       sheet.animateChanges {
         if #available(iOS 16, *) {
@@ -820,13 +937,20 @@ final class MenuController: UIViewController {
 /// Settings, pushed from the status line or the gear: the connection, the team, meetings, and hiding the button.
 @MainActor
 final class MenuSettingsController: UITableViewController {
+  /// What a row is: where things stand (read only, a dot and the state in words), a value to read,
+  /// an action in the tint, a page of choices, or something that takes away (red, asked first).
+  private enum Style { case status(UIColor), value, action, page, red }
   private struct Row {
     var title: String
     var value: String? = nil
-    var chevron = false
-    var enabled = true
-    var red = false
-    var action: () -> Void
+    var detail: String? = nil
+    var style: Style = .action
+    var id: String? = nil
+    var spoken: String? = nil
+    var action: () -> Void = {}
+    var tappable: Bool {
+      switch style { case .status, .value: return false; default: return true }
+    }
   }
   private struct Section {
     var header: String?
@@ -874,41 +998,78 @@ final class MenuSettingsController: UITableViewController {
 
   private func reload() {
     guard let overlay else { return }
-    var needsCode = false
-    if case .needsCode = Connection.state { needsCode = true }
-    // Nothing to pair: the tap says where things stand, with the address, as Android's does.
-    let sayStatus: (OverlayController) -> Void = { $0.flash($0.status()) }
+    _ = overlay
+    let h = MenuText.headings
+    let team = Relay.joined != nil || Store.joined != nil
     var list: [Section] = []
-    list.append(Section(header: "Connection", footer: overlay.status(), rows: [
-      Row(title: "Pair with the Mac") { [weak self] in self?.close(then: needsCode ? { $0.pair() } : sayStatus) },
-      Row(title: "Enter pairing code") { [weak self] in self?.close(then: needsCode ? { $0.askForCode() } : sayStatus) },
-      Row(title: "Connect with the Mac's address") { [weak self] in self?.close { $0.askForAddress() } },
-    ]))
 
-    var team: [Row] = []
-    if let store = Store.joined {
-      if store.refused != nil { team.append(Row(title: "Join again with a store link") { [weak self] in self?.close { $0.joinRelay() } }) }
-      team.append(Row(title: "Leave your team's store") { [weak self] in self?.close { $0.leaveStore() } })
+    // Connection: where this phone stands with grndwrk on the Mac, then only what can be done from there.
+    let mac: MenuText.Mac
+    var project = Connection.project ?? ""
+    var detail: String?
+    switch Connection.state {
+    case .connected(let p, let host): mac = .connected; project = p; detail = host
+    case .needsCode(let p, let host): mac = .notPaired; project = p; detail = host
+    case .offline(let why): mac = .offline; detail = why
+    case .unknown: mac = .looking
     }
-    if Relay.joined == nil {
-      if Store.joined == nil { team.append(Row(title: "Join with a store link or invite") { [weak self] in self?.close { $0.joinRelay() } }) }
+    let macColor: UIColor = mac == .connected ? .systemGreen : mac == .notPaired ? .systemOrange : .systemGray
+    let macTitle = MenuText.macTitle(project)
+    var connection = [Row(title: macTitle, value: MenuText.macState(mac), detail: detail, style: .status(macColor), id: "grndwrk-settings-mac",
+      spoken: MenuText.statusSpoken(macTitle, MenuText.macState(mac), detail))]
+    if mac == .notPaired {
+      connection.append(Row(title: "Pair with the Mac") { [weak self] in self?.close { $0.pair() } })
+      connection.append(Row(title: "Enter pairing code") { [weak self] in self?.close { $0.askForCode() } })
     } else {
-      if Relay.joined?.refused != nil { team.append(Row(title: "Show the digits to be allowed") { [weak self] in self?.close { $0.showDigits() } }) }
-      team.append(Row(title: "Leave the relay") { [weak self] in self?.close { $0.leaveRelay() } })
+      connection.append(Row(title: "Connect with the Mac's address") { [weak self] in self?.close { $0.askForAddress() } })
     }
-    let teamStatus = (Store.joined != nil ? Store.status : Relay.status).map { "\($0)." }
-    list.append(Section(header: "Your team", footer: teamStatus, rows: team))
+    list.append(Section(header: h[0], footer: MenuText.connectionFooter(mac, team: team), rows: connection))
 
-    var meetings = [Row(title: "Transcribe with", value: Meetings.transcriber == "phone" ? "This phone" : "My Mac's Whisper", chevron: true) { [weak self] in
+    // Your team: the relay or the store this phone joined, each with its state, or Join.
+    var teamRows: [Row] = []
+    var teamFooter: String?
+    if let relay = Relay.joined {
+      let waiting = relay.refused != nil
+      let host = URL(string: relay.url)?.host ?? relay.url
+      let state = MenuText.relayState(waiting: waiting)
+      teamRows.append(Row(title: "Relay", value: state, detail: host, style: .status(waiting ? .systemOrange : .systemGreen), id: "grndwrk-settings-relay",
+        spoken: MenuText.statusSpoken("Relay", state, host)))
+      if waiting {
+        teamRows.append(Row(title: "Your digits", value: relay.digits, style: .value, id: "grndwrk-settings-digits", spoken: MenuText.digitsSpoken(relay.digits)))
+        teamFooter = MenuText.relayWaiting
+      }
+      teamRows.append(Row(title: "Leave the relay", style: .red) { [weak self] in self?.close { $0.leaveRelay() } })
+    }
+    if let store = Store.joined {
+      let refused = store.refused != nil
+      let state = MenuText.storeState(refused: refused)
+      teamRows.append(Row(title: "Store", value: state, detail: Store.host, style: .status(refused ? .systemRed : .systemGreen), id: "grndwrk-settings-store",
+        spoken: MenuText.statusSpoken("Store", state, Store.host)))
+      if refused {
+        teamRows.append(Row(title: "Join again with a store link") { [weak self] in self?.close { $0.joinRelay() } })
+        teamFooter = MenuText.storeRefused
+      }
+      teamRows.append(Row(title: "Leave your team's store", style: .red) { [weak self] in self?.close { $0.leaveStore() } })
+    }
+    if !team {
+      teamRows.append(Row(title: "Join with a store link or invite") { [weak self] in self?.close { $0.joinRelay() } })
+      teamFooter = MenuText.teamNone
+    }
+    list.append(Section(header: h[1], footer: teamFooter, rows: teamRows))
+
+    // Transcription: who turns a meeting this phone records into text, and in which language.
+    let phone = Meetings.transcriber == "phone"
+    var transcription = [Row(title: "Transcribe with", value: phone ? "This phone" : "My Mac's Whisper", style: .page) { [weak self] in
       self?.navigationController?.pushViewController(TranscriberController(), animated: true)
     }]
-    if Meetings.transcriber == "phone" {
-      meetings.append(Row(title: "Transcribe in", value: Meetings.languageChoice, chevron: true) { [weak self] in
+    if phone {
+      transcription.append(Row(title: "Language", value: Meetings.languageChoice, style: .page) { [weak self] in
         self?.navigationController?.pushViewController(LanguageController(), animated: true)
       })
     }
-    list.append(Section(header: "Meetings", footer: nil, rows: meetings))
-    list.append(Section(header: nil, footer: nil, rows: [Row(title: "Hide the grndwrk button", red: true) { [weak self] in self?.close { $0.confirmHide() } }]))
+    list.append(Section(header: h[2], footer: MenuText.transcriptionFooter(phone: phone), rows: transcription))
+
+    list.append(Section(header: h[3], footer: MenuText.hideFooter, rows: [Row(title: "Hide the grndwrk button", style: .red) { [weak self] in self?.close { $0.confirmHide() } }]))
     sections = list
     tableView.reloadData()
   }
@@ -926,29 +1087,85 @@ final class MenuSettingsController: UITableViewController {
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
     let row = sections[indexPath.section].rows[indexPath.row]
     let cell = tableView.dequeueReusableCell(withIdentifier: "s", for: indexPath)
-    var content = UIListContentConfiguration.valueCell()
-    content.text = row.title
-    content.secondaryText = row.value
-    content.textProperties.color = row.red ? .systemRed : row.enabled ? .label : .tertiaryLabel
-    content.textProperties.font = menuFont(17)
+    let big = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+    cell.accessoryView = nil
+    cell.accessoryType = .none
+    var content: UIListContentConfiguration
+    switch row.style {
+    case .status(let color):
+      // The project or team on top, the address under it, the state in words on the right (under it all at the largest sizes).
+      content = .subtitleCell()
+      content.text = row.title
+      content.secondaryText = big ? ([row.value, row.detail].compactMap { $0 }.joined(separator: "\n")) : row.detail
+      content.secondaryTextProperties.color = .secondaryLabel
+      content.secondaryTextProperties.font = menuFont(15)
+      content.textProperties.font = menuFont(17, .semibold)
+      if !big { cell.accessoryView = Self.state(row.value ?? "", color: color) }
+      else { content.image = UIImage(systemName: "circle.fill"); content.imageProperties.tintColor = color; content.imageProperties.maximumSize = CGSize(width: 10, height: 10) }
+    case .value:
+      content = .valueCell()
+      content.text = row.title
+      content.secondaryText = row.value
+      content.textProperties.font = menuFont(17)
+      content.secondaryTextProperties.font = .monospacedDigitSystemFont(ofSize: UIFontMetrics(forTextStyle: .body).scaledValue(for: 17), weight: .semibold)
+      content.secondaryTextProperties.color = .label
+      if big { content.prefersSideBySideTextAndSecondaryText = false }
+    default:
+      content = .valueCell()
+      content.text = row.title
+      content.secondaryText = row.value
+      content.textProperties.font = menuFont(17)
+      content.secondaryTextProperties.font = menuFont(17)
+      if big { content.prefersSideBySideTextAndSecondaryText = false }
+    }
     content.textProperties.adjustsFontForContentSizeCategory = true
-    content.secondaryTextProperties.font = menuFont(17)
-    if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { content.prefersSideBySideTextAndSecondaryText = false }
+    content.secondaryTextProperties.adjustsFontForContentSizeCategory = true
+    switch row.style {
+    case .action: content.textProperties.color = .systemBlue
+    case .red: content.textProperties.color = .systemRed
+    default: content.textProperties.color = .label
+    }
     cell.contentConfiguration = content
-    cell.accessoryType = row.chevron ? .disclosureIndicator : .none
-    cell.selectionStyle = row.enabled ? .default : .none
-    cell.accessibilityTraits = row.enabled ? .button : [.button, .notEnabled]
+    if case .page = row.style { cell.accessoryType = .disclosureIndicator }
+    cell.selectionStyle = row.tappable ? .default : .none
+    cell.accessibilityIdentifier = row.id
+    cell.accessibilityLabel = row.spoken
+    cell.accessibilityTraits = row.tappable ? .button : .staticText
     return cell
   }
 
+  /// "● Connected": the state in words with its dot, as a status row's accessory.
+  private static func state(_ text: String, color: UIColor) -> UIView {
+    let dot = UIView()
+    dot.backgroundColor = color
+    dot.layer.cornerRadius = 4
+    dot.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8)])
+    let label = UILabel()
+    label.text = text
+    label.font = menuFont(15)
+    label.adjustsFontForContentSizeCategory = true
+    label.textColor = .secondaryLabel
+    let stack = UIStackView(arrangedSubviews: [dot, label])
+    stack.alignment = .center
+    stack.spacing = 6
+    stack.frame.size = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    return stack
+  }
+
+  override func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
+    // Section headings read as headings by VoiceOver.
+    view.accessibilityTraits.insert(.header)
+  }
+
   override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
-    sections[indexPath.section].rows[indexPath.row].enabled
+    sections[indexPath.section].rows[indexPath.row].tappable
   }
 
   override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
     tableView.deselectRow(at: indexPath, animated: true)
     let row = sections[indexPath.section].rows[indexPath.row]
-    if row.enabled { row.action() }
+    if row.tappable { row.action() }
   }
 }
 
@@ -970,13 +1187,17 @@ final class TranscriberController: UITableViewController {
   override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { choices.count }
 
   override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-    "Only the transcript goes to grndwrk. The sound stays on this phone until the meeting is sent or deleted."
+    MenuText.transcriptionFooter(phone: Meetings.transcriber == "phone")
   }
 
   override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
     let cell = tableView.dequeueReusableCell(withIdentifier: "t", for: indexPath)
-    var content = cell.defaultContentConfiguration()
+    var content = UIListContentConfiguration.subtitleCell()
     content.text = choices[indexPath.row].1
+    content.secondaryText = MenuText.transcriberLine(phone: choices[indexPath.row].0 == "phone")
+    content.textProperties.font = menuFont(17)
+    content.secondaryTextProperties.font = menuFont(15)
+    content.secondaryTextProperties.color = .secondaryLabel
     cell.contentConfiguration = content
     cell.accessoryType = Meetings.transcriber == choices[indexPath.row].0 ? .checkmark : .none
     cell.accessibilityTraits = Meetings.transcriber == choices[indexPath.row].0 ? [.button, .selected] : .button

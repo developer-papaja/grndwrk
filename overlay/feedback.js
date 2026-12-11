@@ -152,16 +152,21 @@
 // test/overlay-screen.test.ts checks them on Node.
 ;(() => {
   const names = (sc) => (sc?.personas || []).map((p) => String(p.name || '').trim()).filter(Boolean)
-  /** "For Clinic coordinator, Vet", or nothing when the screen names nobody. */
-  const forLine = (sc) => (names(sc).length ? `For ${names(sc).join(', ')}` : '')
+  /** The row that opens who the screen is for, and why: "Who it is for", the names as its value. */
+  const WHO = 'Who it is for'
+  const JOBS = 'What they come here to do'
+  /** "Clinic coordinator, Vet", or nothing when the screen names nobody. */
+  const whoValue = (sc) => names(sc).join(', ')
+  /** "Who it is for, Clinic coordinator, Vet", the row's label. */
+  const whoAria = (sc) => [WHO, ...names(sc)].join(', ')
   /** What it says when it has nothing: no purpose written yet. */
   const purposeOf = (sc) => String(sc?.purpose || '').trim() || 'No purpose written yet.'
   const stop = (t) => (/[.!?]$/.test(t) ? t : `${t}.`)
-  /** As a screen reader reads the card: "This screen, Appointments. See the day. For Clinic coordinator, Vet." */
-  const screenAria = (sc) => [`This screen, ${stop(String(sc?.title || 'Untitled').trim())}`, stop(purposeOf(sc)), forLine(sc) ? stop(forLine(sc)) : ''].filter(Boolean).join(' ')
-  /** It opens when there is more to show: someone it is for, or a purpose cut at two lines. */
-  const opens = (sc, cut) => names(sc).length > 0 || !!cut
-  globalThis.__grndwrkScreenCard = { forLine, purposeOf, screenAria, opens }
+  /** As a screen reader reads the card's text: "This screen, Appointments. See the day." Who it is for is the row. */
+  const screenAria = (sc) => `This screen, ${stop(String(sc?.title || 'Untitled').trim())} ${stop(purposeOf(sc))}`
+  /** It opens only when someone is named: who it is for, and why. Without, the purpose shows in full. */
+  const opens = (sc) => names(sc).length > 0
+  globalThis.__grndwrkScreenCard = { WHO, JOBS, whoValue, whoAria, purposeOf, screenAria, opens }
 })()
 
 ;(() => {
@@ -339,26 +344,29 @@
       .gmenu button.danger { color: #ff8a80; }
       .gmenu .g-hint { padding: 4px 8px 2px; color: rgba(232,230,227,.4); font-size: 11px; }
       .gmenu .g-card { margin: 2px 0 4px; border-radius: 8px; background: rgba(255,255,255,.05); font-size: 12px; line-height: 1.4; color: rgba(232,230,227,.75); }
-      .gmenu .g-card:hover, .gmenu .g-card:focus-within { background: rgba(255,255,255,.08); }
-      .gmenu .g-card-top, .gmenu button.g-card-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 6px; width: 100%;
-        padding: 8px; border-radius: 8px; color: inherit; background: transparent; text-align: left; font: inherit; line-height: inherit; }
-      .gmenu button.g-card-top:hover, .gmenu button.g-card-top:focus-visible { background: transparent; color: inherit; }
+      .gmenu .g-card-top { display: block; padding: 8px; }
       .gmenu .g-card-text { display: block; min-width: 0; }
       .gmenu .g-card-text > span { display: block; }
       .gmenu .g-cap { color: rgba(232,230,227,.55); font-size: 11px; }
       .gmenu .g-title { color: #e8e6e3; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .gmenu .g-purpose { color: rgba(232,230,227,.75); }
-      .gmenu .g-purpose.cut { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .gmenu .g-purpose { color: #e8e6e3; margin-top: 2px; }
+      .gmenu .g-purpose.cut { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
       .gmenu .g-purpose.none { color: rgba(232,230,227,.55); }
-      .gmenu .g-for { color: rgba(232,230,227,.6); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
-      .gmenu .g-chev { width: 14px; height: 14px; color: rgba(232,230,227,.6); transition: transform .12s; }
+      .gmenu button.g-who-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 8px; border-top: 1px solid rgba(255,255,255,.08);
+        border-radius: 0 0 8px 8px; background: transparent; color: #e8e6e3; text-align: left; font: inherit; line-height: inherit; }
+      .gmenu .g-card.open button.g-who-row { border-radius: 0; }
+      .gmenu button.g-who-row:hover, .gmenu button.g-who-row:focus-visible { background: rgba(255,255,255,.08); color: #e8e6e3; }
+      .gmenu .g-who-label { flex: none; }
+      .gmenu .g-names { flex: 1; min-width: 0; text-align: right; color: rgba(232,230,227,.6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .gmenu .g-card.open .g-names { visibility: hidden; }
+      .gmenu .g-chev { flex: none; width: 14px; height: 14px; color: rgba(232,230,227,.6); transition: transform .12s; }
       .gmenu .g-card.open .g-chev { transform: rotate(180deg); }
-      .gmenu .g-card.open .g-for { display: none; }
-      .gmenu .g-more { max-height: 40vh; overflow-y: auto; padding: 0 8px 8px; }
-      .gmenu .g-who + .g-who { margin-top: 8px; }
-      .gmenu .g-who b { display: block; color: #e8e6e3; font-weight: 600; }
+      .gmenu .g-more { max-height: 40vh; overflow-y: auto; padding: 2px 8px 8px; }
+      .gmenu .g-who + .g-who { margin-top: 10px; }
+      .gmenu .g-who h3 { margin: 0; font-size: 12px; color: #e8e6e3; font-weight: 600; }
       .gmenu .g-who .g-sum { color: rgba(232,230,227,.6); }
-      .gmenu .g-who ul { margin: 3px 0 0; padding-left: 16px; color: rgba(232,230,227,.75); }
+      .gmenu .g-who .g-jobs { margin-top: 4px; color: rgba(232,230,227,.55); font-size: 11px; }
+      .gmenu .g-who ul { margin: 1px 0 0; padding-left: 16px; color: #e8e6e3; }
       .gmenu .g-who li + li { margin-top: 1px; }
       @media (prefers-reduced-motion: reduce) { .gmenu .g-chev { transition: none; } }
       .jcard { position: fixed; right: 16px; bottom: 64px; width: 300px; pointer-events: auto; padding: 12px; border-radius: 10px; background: #2c2c2c;
@@ -2035,10 +2043,12 @@
     }
   }
   /**
-   * This screen, as the phone's menu shows it: a card with the title, two lines
-   * of purpose and who it is for, closed every time; opened in place (a click,
-   * Enter, Space or the right arrow) for the purpose in full and each persona
-   * with their summary and jobs. `sc` undefined: still loading. Text only.
+   * This screen, as the phones' menus show it (n_itzhv9): the title and the
+   * purpose, shown clearly (up to five lines), plain text; under it a row "Who
+   * it is for" with the names, the only thing that opens (a click, Enter, Space
+   * or the right arrow), for the purpose in full and each persona with their
+   * summary and jobs. Closed every time; no row when nobody is named.
+   * `sc` undefined: still loading. Text only.
    */
   const SCREEN_CARD = globalThis.__grndwrkScreenCard
   let cardSeq = 0
@@ -2046,77 +2056,67 @@
     const el = (tag, cls, text) => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, text !== undefined ? { textContent: text } : {})
     const wrap = el('div', 'g-card')
     const moreId = `g-card-more-${++cardSeq}`
-    let top = null
-    let more = null
-    let purpose = null
-    let opens = false
-    const setOpen = (on) => {
-      if (!opens || !more) return
-      wrap.classList.toggle('open', on)
-      more.hidden = !on
-      top.setAttribute('aria-expanded', on ? 'true' : 'false')
-      purpose.classList.toggle('cut', !on)
-      placeMenu()
-    }
     const fill = (s) => {
       const loading = s === undefined
+      const opens = !loading && SCREEN_CARD.opens(s)
       const text = el('span', 'g-card-text')
-      purpose = el('span', `g-purpose cut${!loading && !String(s?.purpose || '').trim() ? ' none' : ''}`, loading ? 'Loading...' : SCREEN_CARD.purposeOf(s))
+      const purpose = el('span', `g-purpose${opens ? ' cut' : ''}${loading || !String(s?.purpose || '').trim() ? ' none' : ''}`, loading ? 'Loading...' : SCREEN_CARD.purposeOf(s))
       text.append(el('span', 'g-cap', 'This screen'), el('span', 'g-title', loading ? '…' : s.title || 'Untitled'), purpose)
-      const who = loading ? '' : SCREEN_CARD.forLine(s)
-      if (who) text.append(el('span', 'g-for', who))
-      // A button, until it shows that there is nothing more to open (plain text then).
-      top = el(loading ? 'div' : 'button', 'g-card-top')
+      const top = el('div', 'g-card-top')
       top.append(text)
+      if (!loading) {
+        // Read as one piece of text, never a button.
+        top.setAttribute('role', 'group')
+        top.setAttribute('aria-label', SCREEN_CARD.screenAria(s))
+      }
       wrap.replaceChildren(top)
-      if (loading) return
-      top.type = 'button'
-      top.setAttribute('aria-label', SCREEN_CARD.screenAria(s))
-      more = el('div', 'g-more')
+      wrap.classList.remove('open')
+      if (!opens) return
+      const row = el('button', 'g-who-row')
+      row.type = 'button'
+      row.setAttribute('aria-label', SCREEN_CARD.whoAria(s))
+      row.setAttribute('aria-expanded', 'false')
+      row.setAttribute('aria-controls', moreId)
+      row.append(el('span', 'g-who-label', SCREEN_CARD.WHO), el('span', 'g-names', SCREEN_CARD.whoValue(s)))
+      const chev = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      chev.setAttribute('viewBox', '0 0 20 20')
+      chev.setAttribute('fill', 'currentColor')
+      chev.setAttribute('aria-hidden', 'true')
+      chev.classList.add('g-chev')
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      path.setAttribute('d', 'M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z')
+      chev.append(path)
+      row.append(chev)
+      const more = el('div', 'g-more')
       more.id = moreId
       more.hidden = true
       for (const p of s.personas || []) {
+        if (!String(p.name || '').trim()) continue
         const box = el('div', 'g-who')
-        box.append(el('b', '', `For ${p.name}`))
+        box.append(el('h3', '', p.name))
         if (p.summary) box.append(el('div', 'g-sum', p.summary))
         if (p.jobs?.length) {
+          box.append(el('div', 'g-jobs', SCREEN_CARD.JOBS))
           const ul = el('ul')
           for (const j of p.jobs) ul.append(el('li', '', j))
           box.append(ul)
         }
         more.append(box)
       }
-      wrap.append(more)
-      // Measured once it is in the menu: a purpose cut at two lines is reason enough to open.
-      requestAnimationFrame(() => {
-        const cut = purpose.scrollHeight > purpose.clientHeight + 1
-        opens = SCREEN_CARD.opens(s, cut)
-        if (!opens) {
-          const plain = el('div', 'g-card-top')
-          plain.append(...top.childNodes)
-          top.replaceWith(plain)
-          top = plain
-          more.remove()
-          more = null
-          return
-        }
-        const chev = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-        chev.setAttribute('viewBox', '0 0 20 20')
-        chev.setAttribute('fill', 'currentColor')
-        chev.setAttribute('aria-hidden', 'true')
-        chev.classList.add('g-chev')
-        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-        path.setAttribute('d', 'M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z')
-        chev.append(path)
-        top.append(chev)
-        top.setAttribute('aria-expanded', 'false')
-        top.setAttribute('aria-controls', moreId)
-        top.addEventListener('click', () => setOpen(more.hidden))
-        top.addEventListener('keydown', (e) => {
-          if (e.key === 'ArrowRight' && more.hidden) (e.preventDefault(), setOpen(true))
-          else if (e.key === 'ArrowLeft' && !more.hidden) (e.preventDefault(), setOpen(false))
-        })
+      const setOpen = (on) => {
+        wrap.classList.toggle('open', on)
+        more.hidden = !on
+        row.setAttribute('aria-expanded', on ? 'true' : 'false')
+        // Open, the purpose shows in full too.
+        purpose.classList.toggle('cut', !on)
+        placeMenu()
+      }
+      row.addEventListener('click', () => setOpen(more.hidden))
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' && more.hidden) (e.preventDefault(), setOpen(true))
+        else if (e.key === 'ArrowLeft' && !more.hidden) (e.preventDefault(), setOpen(false))
       })
+      wrap.append(row, more)
     }
     fill(sc)
     return { el: wrap, fill }
