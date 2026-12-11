@@ -212,6 +212,7 @@ const handlers = {
     void state.loadDiscuss()
     void state.loadShots()
     void state.loadRuntime()
+    void state.loadRulesDoNotFit()
     if (state.view === 'docs') void state.loadDocs()
   },
   onError: () => {
@@ -221,6 +222,8 @@ const handlers = {
     if (event.type === 'node:upsert') {
       const arrived = loadedOnce && !state.nodes[event.node.id]
       state.upsert(event.node)
+      // A thread may have gained a "Rules do not fit" entry, listed on Status.
+      state.rulesDoNotFitSoon()
       if (arrived) state.noteArrived([event.node.id])
       // Thoughts that came by git (a pull) have no `by:`: who committed them is read again shortly.
       if (!state.authorOf(event.node)) {
@@ -244,6 +247,9 @@ const handlers = {
     else if (event.type === 'device:request') state.addDeviceRequest(event.device)
     else if (event.type === 'device:done') void state.loadSiteRequests()
     else if (event.type === 'relay:waiting') void state.loadRelay()
+    else if (event.type === 'meeting:live') {
+      if (state.rec?.id === event.id) void state.loadLive()
+    }
     else if (event.type === 'site:done') {
       state.dropSiteRequest(event.origin)
       void state.loadSiteRequests()
@@ -257,6 +263,8 @@ const handlers = {
     else if (event.type === 'file:change' && event.path.startsWith('waiting/')) void state.loadWaiting()
     else if (event.type === 'file:change' && event.path.startsWith('discuss/')) void state.loadDiscuss()
     else if (event.type === 'file:change' && event.path.startsWith('views/')) void state.loadViews()
+    // What init installed, and Keep mine: the rule files that differ, on Status (n_d4yjtm).
+    else if (event.type === 'file:change' && event.path === 'commands.json') void fetchProject().then((p) => (state.project = p))
     else if (event.type === 'file:change' && event.path.startsWith('releases/')) void state.loadReleases()
     // The team map's files, fetched into .grndwrk/shared/: principles, segments.
     else if (event.type === 'file:change' && event.path.startsWith('shared/')) state.sharedSoon()

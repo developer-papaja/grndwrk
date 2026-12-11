@@ -10,6 +10,7 @@ import { checkAgentTools, toolsReport } from './agent-tools.js'
 import type { StoreConfig } from './shared-store/config.js'
 import { GW_DIR, OLD_GW_DIR, PACKAGE_ROOT } from './root.js'
 import { scalar } from './store/frontmatter.js'
+import { fillShared } from './rules.js'
 import { readProject, writeFields } from './store/project.js'
 import { setPersonalInfo } from './store/waiting.js'
 import { personalInfo } from './shared/waiting.js'
@@ -156,7 +157,8 @@ export async function managedFiles(projectRoot: string): Promise<{ dest: string;
   const commandsSrc = join(PACKAGE_ROOT, 'commands')
   const files: { dest: string; shipped: string; key: string; unknown: Unknown; source: string }[] = []
   for (const file of (await readdir(commandsSrc)).filter((f) => f.endsWith('.md')).sort()) {
-    const shipped = await readFile(join(commandsSrc, file), 'utf8')
+    // The shared paragraphs filled in, so the installed copy is plain text (src/rules.ts, n_d4yjtm).
+    const shipped = fillShared(await readFile(join(commandsSrc, file), 'utf8'), file.replace(/\.md$/, ''))
     const name = file.replace(/\.md$/, '')
     // One command per name: a project that has its own (/release) keeps it, and grndwrk's is left out (n_8xlz1f).
     if (await projectOwns(projectRoot, name)) continue
@@ -165,7 +167,7 @@ export async function managedFiles(projectRoot: string): Promise<{ dest: string;
     files.push({ dest: join(projectRoot, '.agents', 'skills', name, 'SKILL.md'), shipped: asSkill(name, shipped, false), key: `.agents/skills/${name}`, unknown: 'keep', source })
   }
   const rulesSource = join(PACKAGE_ROOT, 'templates', 'CLAUDE.md')
-  const rules = await readFile(rulesSource, 'utf8')
+  const rules = fillShared(await readFile(rulesSource, 'utf8'), 'CLAUDE')
   for (const file of ['CLAUDE.md', 'AGENTS.md']) files.push({ dest: join(gw, file), shipped: rules, key: `.grndwrk/${file}`, unknown: 'review', source: rulesSource })
   files.push({ dest: join(projectRoot, '.agents', 'skills', 'grndwrk-map', 'SKILL.md'), shipped: asSkill('grndwrk-map', rules, true), key: '.agents/skills/grndwrk-map', unknown: 'review', source: rulesSource })
   return files
@@ -191,8 +193,8 @@ export function rootRules(rulesFile: string): string {
     `This project has a grndwrk map in \`.grndwrk/\`: thoughts, screens, stories, and comments people made in the running product. Read \`.grndwrk/${rulesFile}\` before you change anything in the project, and follow it whatever you were asked:`,
     '',
     SELF_TEST_LINE,
-    '- Before you change how something works or looks, run `npx grndwrk why <file>`. When your change goes against something settled in the map, stop and tell the person what was decided, when and why, with its id, and change it only once they confirm.',
-    '- Put every question you ask the person into the map, as a question in a thread, never only in the chat, and end your reply with a short list of them, each with its id.',
+    '- Before you change how something works or looks, run `npx grndwrk why <file>`. When your change goes against something settled in the map, stop and tell the person what was decided, when and why, with its id. Ask it with your agent\'s question tool when it has one (AskUserQuestion in Claude Code) and act on the answer it gives; without one, ask in your reply and end your turn there. Change it only once they confirm.',
+    '- Put every question you ask the person into the map, as a question in a thread, and ask the ones that hold up your work in the chat too (with your question tool when you have one), so they can answer in either; when there are many, ask first whether to go through them in the chat or in the map. End your reply with a short list of them, each with its id. When they say they answered in the map, read those threads.',
     '- Tick the stories you build against, and cite their ids in commit messages.',
     '- Before you start on a screen or a feature, say the first item in `.grndwrk/readiness/focus/` that is not set aside.',
     '- Write in the language `language:` in `.grndwrk/project.md` names (`ASD-STE100` is Simplified Technical English; the rules say how), in the map and in your replies about this work. Without it, write in the language the person writes in.',
@@ -487,6 +489,11 @@ async function installManaged(o: { dest: string; shipped: string; key: string; u
     say('created', dest)
   } else if (current === shipped) {
     say('ok', dest)
+  } else if ((installed[`keep:${key}`] ?? '').split(' ')[1] === hash(shipped)) {
+    // Keep mine, chosen in the map or at start for this version of grndwrk's (src/updates.ts): asked again once it changes.
+    say('kept', dest)
+    console.log('           you chose Keep mine for this version of it')
+    return
   } else if (installed[key] && installed[key] === hash(current)) {
     await writeFile(dest, shipped)
     say('updated', dest)

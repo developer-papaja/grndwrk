@@ -8,7 +8,8 @@ altitude: 3
 links: [n_izim2g, n_5j4azj]
 status: open
 created: 2026-12-09
-summary: "Plan from Fable, not built: one source for shared rules, one table for what closes a question, check flags disguised entries."
+built: 2026-12-11
+summary: "Built: one source for shared rules, one entry table, Rules do not fit, rule files in Status; your test is left."
 ---
 What went wrong on 2026-12-09: one rule said to hand built work over in a plain agent entry with To test steps; another said a plain agent entry closes every open question. The agent disguised the steps as a made-up question instead of raising it, so the person got a question they could not read and the work never showed as Ready to test. The fix reached the templates but not the copies agents read (25 stale), and one paragraph in 11 commands still holds the old rule.
 

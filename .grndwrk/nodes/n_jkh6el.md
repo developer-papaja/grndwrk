@@ -8,7 +8,8 @@ altitude: 2
 links: [n_izim2g]
 status: open
 created: 2026-12-10
-summary: "Planned, not built: the call's sound from the browser tab next to your microphone, both sides transcribed by your own Whisper. You chose this way."
+summary: "Built: both sides of a call as You and The call; you tested a real call. Your answer after an echo is now kept."
+built: 2026-12-11
 ---
 You want a Google Meet call next week to land in the map like a meeting in the room: everything transcribed from the start, both what you say and what the person on the other end says, without a hassle.
 

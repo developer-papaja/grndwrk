@@ -9,7 +9,7 @@ links: [n_lij9fr, n_rsi4qt, n_izim2g]
 status: open
 built: 2026-12-09
 created: 2026-12-09
-summary: "Built and yours to test; the meeting answered what it should do, and the keyboard question is asked again."
+summary: "Built and yours to test; who typed each answer stays shown."
 ---
 Seen in a real team: colleagues go through the Inbox together, on one screen, and switch who types. The Inbox is built for one person answering alone, and that feels like it could be better.
 

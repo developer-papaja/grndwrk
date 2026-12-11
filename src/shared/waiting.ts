@@ -12,7 +12,16 @@
  * `for` is written only when project.md says `personal_info: yes`. Otherwise
  * the name stays on this Mac (grndwrk's per-user folder) and the file says
  * only that the question waits for an answer.
+ *
+ * A blocking gap from /readiness can wait for someone too: its owner is the
+ * gap's id (`gap_` and a short slug), and its question is the gap's title.
  */
+
+/**
+ * Who a question can be on: a thought, a screen or a persona, or a gap. Only
+ * letters, digits, `_` and (in a gap's id) `-`, so it is safe in a file name.
+ */
+export const WAITING_OWNER = /^(?:(?:n|p|pe)_[A-Za-z0-9_]{1,60}|gap_[A-Za-z0-9_-]{1,60})$/
 
 /** What a question's first line reads as, for matching: case and punctuation do not count. */
 const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()

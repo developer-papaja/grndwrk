@@ -1,0 +1,1 @@
+**Language.** Write everything in the language `language:` in `.grndwrk/project.md` names, and your reply too; without it, in the language the person writes to you in. `ASD-STE100` is Simplified Technical English: follow the Language section of `.grndwrk/CLAUDE.md`. Never translate what someone else wrote, ids, field names or code.

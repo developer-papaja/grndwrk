@@ -411,7 +411,8 @@ export async function testedInMap(store: NodeStore, id: string, body: unknown, w
     if (feedbackState(n) !== 'ready') throw new BadInput('Only a built fix, ready to test, is tested')
     return settle(store, n, b.works, b.note, where)
   }
-  if (!n.extra?.built || n.status !== 'open') throw new BadInput('Only something built, ready to test, is tested')
+  // Built, or handed over as a question by mistake (n_d4yjtm): what the map shows under Ready to test.
+  if (n.status !== 'open' || (!n.extra?.built && progressOfNode(n) !== 'ready')) throw new BadInput('Only something built, ready to test, is tested')
   const note = typeof b.note === 'string' ? cleanText(b.note, true).trim().slice(0, 2000) : ''
   const day = new Date().toISOString().slice(0, 10)
   if (b.works) {

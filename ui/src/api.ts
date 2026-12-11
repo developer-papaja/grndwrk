@@ -119,20 +119,27 @@ export const saveProofSetting = (proof: ProofSetting) => request<{ proof: ProofS
 // What was said in a meeting, waiting to be picked (n_izim2g); on this Mac only.
 export type MeetingOutcome = 'answer' | 'note' | 'unclear' | 'thought' | 'feature'
 export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer' | 'note' | 'unclear' | 'question' | 'feature'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; screens?: string[]; unsure?: string; state: 'open' | 'added' | 'dropped'; added?: string; outcome?: MeetingOutcome | 'decision' | 'comment' | 'question'; problem?: string; undoable?: boolean }
-export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen' }
-export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; problems?: { id: string; why: string }[]; proposing?: boolean; proposingSince?: number; proposeProblem?: string; proposeWhy?: 'missing' | 'failed' | 'timeout' | 'stopped' }
-export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string }
+export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen'; who?: 'You' | 'The call' }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; call?: boolean; problems?: { id: string; why: string }[]; proposing?: boolean; proposingSince?: number; proposeProblem?: string; proposeWhy?: 'missing' | 'failed' | 'timeout' | 'stopped' }
+export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string; call?: boolean; live?: boolean; liveProblem?: string }
+/** Live help in a meeting (n_cwrz7t): a suggestion from the person's agent, tagged with the question it belongs to. */
+export interface LiveSuggestion { id: string; kind: 'followup' | 'explain' | 'answer'; text: string; why?: string; picks?: string[]; key: string; on?: string; about: string; question?: string; at: number; trigger: 'talk' | 'moved' | 'asked'; state: 'new' | 'used' | 'dismissed' | 'added' }
+export interface LiveStatus { on: boolean; problem?: string; busy?: { key: string; about: string; since: number }; waiting?: { key: string; about: string }; listening: boolean; subject?: { key: string; kind: string; id?: string; about: string; question?: string }; heard: { t: number; text: string; who?: string }[]; suggestions: LiveSuggestion[] }
 export interface Transcriber { command: boolean; model: string | null }
 // Recording a meeting on this Mac (n_izim2g step 2).
 export const fetchCurrentMeeting = () => request<{ meeting: RecordingMeeting | null; transcriber: Transcriber }>('GET', '/api/meetings/current')
-export const startMeetingCall = (title: string) => request<RecordingMeeting>('POST', '/api/meetings/start', { title })
+export const startMeetingCall = (title: string, call = false, live = false) => request<RecordingMeeting>('POST', '/api/meetings/start', { title, ...(call ? { call: true } : {}), ...(live ? { live: true } : {}) })
+export const fetchLive = (id: string) => request<LiveStatus>('GET', `/api/meetings/${encodeURIComponent(id)}/live`)
+export const askLiveCall = (id: string, key?: string) => request<LiveStatus>('POST', `/api/meetings/${encodeURIComponent(id)}/live/ask`, key ? { key } : {})
+export const markLiveCall = (id: string, sid: string, state: 'used' | 'dismissed') => request<LiveStatus>('POST', `/api/meetings/${encodeURIComponent(id)}/live/mark`, { sid, state })
+export const addLiveCall = (id: string, sid: string) => request<LiveStatus>('POST', `/api/meetings/${encodeURIComponent(id)}/live/add`, { sid })
 export const stopMeetingCall = (id: string) => request<RecordingMeeting>('POST', `/api/meetings/${encodeURIComponent(id)}/stop`, {})
 export const retryMeetingCall = (id: string) => request<RecordingMeeting>('POST', `/api/meetings/${encodeURIComponent(id)}/retry`, {})
 export const logMeeting = (id: string, events: Record<string, unknown>[]) => request<{ logged: number }>('POST', `/api/meetings/${encodeURIComponent(id)}/log`, { events })
 export const saveTranscriberModel = (model: string) => request<Transcriber>('PATCH', '/api/meetings/transcriber', { model })
-/** A piece of the sound, as the recorder hands it over. */
-export async function sendMeetingAudio(id: string, piece: Blob): Promise<void> {
-  const res = await fetch(`/api/meetings/${encodeURIComponent(id)}/audio`, { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: piece })
+/** A piece of one track's sound (the microphone, or a call's tab sound), as its recorder hands it over, with when that recorder started. */
+export async function sendMeetingAudio(id: string, piece: Blob, track: 'mic' | 'call' = 'mic', start = 0): Promise<void> {
+  const res = await fetch(`/api/meetings/${encodeURIComponent(id)}/audio?track=${track}${start ? `&start=${Math.round(start)}` : ''}`, { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: piece })
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'The sound was not kept')
 }
 /** Make proposals: the person's own agent runs /meeting on a transcribed meeting, on this Mac. */
@@ -232,3 +239,11 @@ export const readTeamProject = async (_url: string): Promise<TeamProjectRead> =>
 }
 export const signInToProject = async (_url: string, _token: string) => 'All projects is on the page on a team\'s store'
 export const openProjectPage = (_url: string, _nodeId = '') => {}
+
+/** A rule file's difference from what grndwrk ships (n_d4yjtm): lines kept, removed (yours) and added (grndwrk's), with gaps between. */
+export type RuleDiffLine = { op: ' ' | '-' | '+'; text: string } | { op: 'gap'; count: number }
+export const fetchRuleDifference = (file: string) => request<{ file: string; state: string; lines: RuleDiffLine[] }>('GET', `/api/rules/difference?file=${encodeURIComponent(file)}`)
+export const chooseRuleFile = (file: string, choice: 'update' | 'keep') => request<{ file: string; choice: string }>('POST', '/api/rules/choose', { file, choice })
+/** "Rules do not fit:" entries agents wrote, each with a link to report it to grndwrk. */
+export interface RulesDoNotFit { owner: string; run: string; date: string; rules: (string | null)[]; line: string; issue: string }
+export const fetchRulesDoNotFit = () => request<RulesDoNotFit[]>('GET', '/api/rules/do-not-fit').catch(() => [] as RulesDoNotFit[])

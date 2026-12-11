@@ -269,8 +269,10 @@ async function main() {
       console.log('  Only comments can be sent from there. The map stays on this Mac.')
     }
     if (relayUrl) console.log(`Colleagues' phones send comments through the relay at ${relayUrl}. Invite them in the map: the globe at the bottom of the rail.`)
+    // At a terminal, the rule files that differ are asked about one by one below; otherwise said in a line.
+    const atTerminal = !!process.stdin.isTTY && !!process.stdout.isTTY
     const behind = updates.rulesNotice(await updates.outdatedRules(root).catch(() => ({ files: [], installedBy: null, changed: [] })))
-    if (behind) console.log(behind)
+    if (behind && !atTerminal) console.log(behind)
     console.log('Press Ctrl+C to stop.')
     void latest.then((v) => {
       const n = updates.npmNotice(v)
@@ -287,6 +289,25 @@ async function main() {
     }
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
+    // Rule files that differ from what this grndwrk ships: the person looks and chooses, file by file (n_d4yjtm). Never without a terminal.
+    if (atTerminal) {
+      void (async () => {
+        const { createInterface } = await import('node:readline/promises')
+        const rl = createInterface({ input: process.stdin, output: process.stdout })
+        // Ctrl+C while a question waits still stops grndwrk.
+        rl.on('SIGINT', () => {
+          rl.close()
+          stop()
+        })
+        try {
+          await updates.askAboutRules(root, (q) => rl.question(q))
+        } catch {
+          // Closed or not answered: asked again next start.
+        } finally {
+          rl.close()
+        }
+      })()
+    }
     if (values.open) {
       // A grndwrk tab in view reconnects within a second. Give it a moment,
       // and only open a new tab when none came back and none was open before.

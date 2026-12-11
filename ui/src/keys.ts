@@ -78,6 +78,7 @@ export function bindKeys(captureInput: () => HTMLElement | null, actions: { layo
       else if (k === 'Enter') void state.togetherAnswer()
       else if (k === 'r' || k === 'R') state.recordTogether()
       else if ((k === 'm' || k === 'M') && state.recHere) state.markMeeting()
+      else if ((k === 'a' || k === 'A') && state.liveShown) void state.liveAsk()
       else if (k === 'Escape') (state.togetherStopAsk ? (state.togetherStopAsk = '') : state.exitTogether())
       else return
       e.preventDefault()

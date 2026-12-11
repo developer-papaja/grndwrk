@@ -10,7 +10,7 @@ status: open
 created: 2026-12-09
 built: 2026-12-10
 by: Måns Brengesjö
-summary: "Built: Make proposals, and proposals to act on in the Inbox; yours to test. Open: which Whisper model to use."
+summary: "Built: Make proposals, and proposals to act on in the Inbox; yours to test. Your Swedish Whisper model stays."
 ---
 When I show a feature to a colleague, on my phone or in the browser, everything we say is what I later have to write to the agent myself. I want Start meeting: it records the discussion while we go through the UI, transcribes it, and the feedback lands in the map directly. Sometimes it is a presentation of things in grndwrk instead.
 

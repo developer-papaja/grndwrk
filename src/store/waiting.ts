@@ -5,7 +5,7 @@ import { readProject, writeFields } from './project.js'
 import { today } from './frontmatter.js'
 import { stateDir } from '../root.js'
 import { byName, entriesWithBy, setEntryBy } from './threads.js'
-import { cleanName, personalInfo, questionLine, waitingKey, type PersonalInfo, type Waiting } from '../shared/waiting.js'
+import { cleanName, personalInfo, questionLine, WAITING_OWNER, waitingKey, type PersonalInfo, type Waiting } from '../shared/waiting.js'
 
 /**
  * Questions waiting for someone (see src/shared/waiting.ts). In the map: one
@@ -16,7 +16,8 @@ import { cleanName, personalInfo, questionLine, waitingKey, type PersonalInfo, t
  *
  *   { "/path/to/project/.grndwrk": { "people": ["Person 1"], "for": { "n_k2m4ab-1f2e3d4c": "Person 1" } } }
  */
-const FILE = /^((?:n|p|pe)_[A-Za-z0-9_]{1,60})-([0-9a-f]{8})\.json$/
+// The owner as WAITING_OWNER allows it. A gap's id may hold `-`; the key is always the last 8 hex digits.
+const FILE = /^((?:n|p|pe)_[A-Za-z0-9_]{1,60}|gap_[A-Za-z0-9_-]{1,60})-([0-9a-f]{8})\.json$/
 
 export function waitingFile(): string {
   // For tests, so they never touch the person's own names.
@@ -139,6 +140,8 @@ export async function setWaiting(
   input: { on: string; question: string; for?: string | null; clear?: boolean },
   file = waitingFile(),
 ): Promise<WaitingState> {
+  // The owner names the file: never anything that could leave the folder.
+  if (!WAITING_OWNER.test(input.on)) throw new Error('A question waits on a thought, a screen, a persona or a gap')
   const key = waitingKey(input.on, input.question)
   const local = await readLocal(gwDir, file)
   const hadLocal = key in local.for

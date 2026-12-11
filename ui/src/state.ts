@@ -16,11 +16,15 @@ import { isNewComment, isRelayComment, needsSeen } from '../../src/shared/unseen
 import { markSeen as postSeen } from './api'
 import { fetchProof, saveProofSetting, type ProofFile, type ProofSetting } from './api'
 import { applyMeeting, fetchMeetings, type Meeting, type MeetingItem, type MeetingOutcome, type TranscriptLine } from './api'
+import { addLiveCall, askLiveCall, fetchLive, markLiveCall, type LiveStatus, type LiveSuggestion } from './api'
 import { deleteMeetingCall, fetchTranscript, fetchCurrentMeeting, logMeeting, proposeMeetingCall, retryMeetingCall, stopProposeCall, undoMeetingItemCall, saveTranscriberModel, sendMeetingAudio, startMeetingCall, stopMeetingCall, type RecordingMeeting, type Transcriber } from './api'
 
 // The recorder and its microphone, kept outside the store: Alpine must not wrap them.
 let recorder: MediaRecorder | null = null
 let micStream: MediaStream | null = null
+/** A video call's sound (n_jkh6el): the shared tab's audio, recorded by a recorder of its own as a second track. */
+let callRecorder: MediaRecorder | null = null
+let callStream: MediaStream | null = null
 let recTimer: ReturnType<typeof setInterval> | null = null
 /** Pieces of sound go to grndwrk one after another, in the order they were recorded. */
 let sending: Promise<void> = Promise.resolve()
@@ -29,12 +33,14 @@ import { parseCapture, sameTitle } from './capture'
 import { fetchProject, fetchWaiting, saveWaiting, savePersonalInfo, fetchDiscuss, saveDiscuss, saveAnswerBy, type WaitingState, type Discuss } from './api'
 import { fetchShared, saveProduct, segmentOnlyHere, segmentSameAs, setSharedExcept } from './api'
 import { createFeature, deleteFeature, fetchFeatures, updateFeature } from './api'
+import { entryKind } from '../../src/shared/entries'
+import { chooseRuleFile, fetchRuleDifference, fetchRulesDoNotFit, type RuleDiffLine, type RulesDoNotFit } from './api'
 import { PAGE, session, signIn, signOut, acceptHanded, declineHanded, fetchReleases, fetchViews, createView, updateView, deleteView, teamProjects, readTeamProject, signInToProject, openProjectPage, SignInThere, type TeamProject, type TeamProjectRead } from './api'
 import { searchThoughts } from '../../src/shared/overview'
 import { releaseLabel, releasesOf, type Release } from '../../src/shared/releases'
 import { sameSettings, type SavedView, type ViewSettings } from '../../src/shared/views'
 import { splitQuestions } from '../../src/shared/thread'
-import { cleanName, questionLine, waitingKey } from '../../src/shared/waiting'
+import { cleanName, questionLine, WAITING_OWNER, waitingKey } from '../../src/shared/waiting'
 import { answerWords, endLine, passMark, recordedFor, setWords, withoutName, type SetWords, type TogetherMark, type TogetherSet } from './together'
 import { addLabel, addsLine, around, countLine, doneLines, FEATURE_HELP, groupSections, isAboutQuestion, KIND_ICON, KIND_TAG, lookReason, needsLook, OUTCOME_HELP, outcomeOf, runClock, seconds, type Outcome, type Section } from './meeting-inbox'
 import { marked } from 'marked'
@@ -53,8 +59,8 @@ export type View = 'focus' | 'map' | 'sitemap' | 'personas' | 'readiness' | 'doc
 export interface InboxItem {
   /** Unique across kinds: node:<id> or screen:<id>. */
   key: string
-  /** A question on a thought, a guess from /survey to confirm, or a question on a screen, a persona or a feature. */
-  kind: 'question' | 'guess' | 'screen' | 'persona' | 'feature'
+  /** A question on a thought, a guess from /survey to confirm, or a question on a screen, a persona or a feature. A blocking gap (`gap`) is never in the Inbox; it takes this shape only to be marked as waiting (`gapItem`). */
+  kind: 'question' | 'guess' | 'screen' | 'persona' | 'feature' | 'gap'
   id: string
   /** The question, without its options and pictures. */
   question: string
@@ -762,7 +768,7 @@ export const state = Alpine.reactive({
     }
     if (key === 'new') return [{ key: 'new', label: 'Only new comments', hint: 'Through the relay, and nobody has looked at them yet', count: this.newComments.length, on: this.newOnly }]
     if (key === 'who') return this.whoOptions.map((o) => ({ key: o.name, label: o.name, count: o.count, on: this.whoFilter === o.name }))
-    if (key === 'waiting') return this.waitingFilters.map((o) => ({ ...o, on: this.waitingFilter === o.key }))
+    if (key === 'waiting') return this.waitingFilters.map((o) => ({ key: o.key, label: o.label, count: o.count + o.gaps, on: this.waitingFilter === o.key }))
     const base = this.nodesMatching(key)
     if (key === 'type') return NODE_TYPES.map((t) => ({ key: t, label: t.charAt(0).toUpperCase() + t.slice(1), count: base.filter((n) => n.type === t).length, on: this.typeFilter === t })).filter((o) => o.count || o.on)
     if (key === 'topic') return this.topicChoices.map((t) => ({ key: t.key, label: t.name, count: base.filter((n) => topicKey(n.topic) === t.key).length, on: this.topicFilter === t.key }))
@@ -1335,12 +1341,106 @@ export const state = Alpine.reactive({
   recLost: false,
   /** The rail's Start a meeting panel: go through the Inbox's set of questions once it records. */
   recGoThrough: false,
+  /** Also record a call (n_jkh6el): the call's browser tab is shared, and its sound recorded next to the microphone. Remembered in this browser. */
+  recCall: readStored<boolean>('grndwrk.recordCall', false),
+  /** What happened when the call's tab was asked for: shared without its sound, or a problem sharing it. */
+  recCallNote: '' as '' | 'no-audio' | 'failed',
+  /** The call's sound stopped during the meeting (the tab was closed or its sharing stopped); the microphone goes on. */
+  recCallLost: false,
+  /**
+   * Live help for the meeting about to start (n_cwrz7t): off by default, never
+   * remembered, since it runs Whisper and the person's own Claude Code on this
+   * Mac while it records. Said in plain words where it is ticked.
+   */
+  recLive: false,
+  /** Why Live could not start (no Whisper, no Claude Code): the meeting records anyway. */
+  liveNote: '',
+  /** What live help heard and suggests, for the meeting this tab records. */
+  liveHelp: null as LiveStatus | null,
+  /** The side panel open, or folded to a small button. */
+  liveOpen: true,
+  /** Read out to a screen reader when a suggestion comes. */
+  liveAnnounce: '',
+  setRecCall(on: boolean) {
+    this.recCall = on
+    this.recCallNote = ''
+    store('grndwrk.recordCall', on)
+  },
+  /** Only Chromium browsers (Chrome, Arc, Edge, Brave) can share a tab's sound; Safari and Firefox cannot. */
+  get canRecordCall(): boolean {
+    const brands = (navigator as Navigator & { userAgentData?: { brands?: { brand: string }[] } }).userAgentData?.brands ?? []
+    return brands.some((b) => b.brand === 'Chromium') && typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  },
+  /** Recording a call now: the box is ticked and this browser can. */
+  get recWithCall(): boolean {
+    return this.recCall && this.canRecordCall
+  },
+  /** The line to say to the others before it records. */
+  get recSayLine(): string {
+    // Live help sends what is said, as text, to the person's own agent: never say nothing goes online then.
+    if (this.recLive) {
+      return this.recWithCall
+        ? 'Tell the others: "This call is recorded and transcribed on my Mac. While we talk, the text goes to my AI agent, Claude, to suggest questions."'
+        : 'Tell the others: "This is recorded and transcribed on my Mac. While we talk, the text goes to my AI agent, Claude, to suggest questions."'
+    }
+    return this.recWithCall
+      ? 'Tell the others: "This call is recorded and transcribed on my Mac. It is sent nowhere else."'
+      : 'Tell the others: "This is recorded and transcribed on my Mac, nothing goes online."'
+  },
+  /** Recording only the microphone this time, after a call's tab was shared without its sound. */
+  async startWithoutCall() {
+    this.recCallNote = ''
+    const fromAsk = !!this.meetAsk
+    if (fromAsk) return this.meetStart(false)
+    return this.startFromRail(false)
+  },
+  /** Try again: the call's tab asked for once more, from where it was started. */
+  async retryCall() {
+    this.recCallNote = ''
+    if (this.meetAsk) return this.meetStart()
+    return this.startFromRail()
+  },
+  /**
+   * Ask for the call's tab and its sound. Must come first on a click: the
+   * browser allows sharing only right after the person pressed something.
+   * The picture is stopped at once; only the sound is kept. Null when the
+   * person cancelled, or the tab came without its sound (said in recCallNote).
+   */
+  async shareCallTab(): Promise<MediaStream | 'cancelled' | null> {
+    let shared: MediaStream
+    try {
+      // Tabs first, never this tab itself, no whole-system sound, and the person may switch tabs while it shares.
+      shared = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'browser' },
+        audio: { suppressLocalAudioPlayback: false },
+        selfBrowserSurface: 'exclude',
+        preferCurrentTab: false,
+        systemAudio: 'exclude',
+        surfaceSwitching: 'include',
+      } as DisplayMediaStreamOptions)
+    } catch (err) {
+      // The person pressed Cancel: back to where they were, nothing started.
+      if ((err as DOMException)?.name === 'NotAllowedError' || (err as DOMException)?.name === 'AbortError') return 'cancelled'
+      this.recCallNote = 'failed'
+      this.recProblem = `The call's tab could not be shared: ${errorText(err)}`
+      return null
+    }
+    for (const t of shared.getVideoTracks()) t.stop()
+    const sound = shared.getAudioTracks()
+    if (!sound.length) {
+      for (const t of shared.getTracks()) t.stop()
+      this.recCallNote = 'no-audio'
+      return null
+    }
+    return new MediaStream(sound)
+  },
   async loadRecording() {
     try {
       const r = await fetchCurrentMeeting()
       this.recTranscriber = r.transcriber
       // A meeting another tab records: shown, but only the tab that records can stop it.
       if (!recorder) this.rec = r.meeting
+      void this.loadLive()
     } catch {
       // Offline: asked again on reconnect.
     }
@@ -1357,9 +1457,9 @@ export const state = Alpine.reactive({
     if (this.recOpen) void this.loadRecording()
   },
   /** The rail's Start recording: records, then goes through the Inbox's questions when the box is ticked. */
-  async startFromRail() {
+  async startFromRail(call?: boolean) {
     const go = this.recGoThrough && this.togetherSource.length > 0
-    if (!(await this.startRecording())) return
+    if (!(await this.startRecording(undefined, call))) return
     if (go) {
       if (this.view !== 'focus') this.setView('focus')
       this.startTogether()
@@ -1382,33 +1482,72 @@ export const state = Alpine.reactive({
       this.recProblem = errorText(err)
     }
   },
-  /** Start recording in this tab, about `title`. Says whether it records now. */
-  async startRecording(title?: string): Promise<boolean> {
+  /**
+   * Start recording in this tab, about `title`. Says whether it records now.
+   * With a call (`call`, by default the box Also record a call), the call's tab
+   * is shared first and its sound recorded as a track of its own (n_jkh6el).
+   */
+  async startRecording(title?: string, call?: boolean): Promise<boolean> {
     this.recProblem = ''
     this.recDenied = false
+    this.recCallNote = ''
+    const withCall = (call ?? this.recCall) && this.canRecordCall
+    if (withCall) {
+      const shared = await this.shareCallTab()
+      if (shared === 'cancelled' || !shared) return false
+      callStream = shared
+    }
+    const dropCall = () => {
+      for (const t of callStream?.getTracks() ?? []) t.stop()
+      callStream = null
+    }
     try {
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
+      dropCall()
       this.recDenied = true
       this.recProblem = 'The microphone was not allowed. Allow it for this page in the browser, then start again.'
       return false
     }
     try {
-      const m = await startMeetingCall(title ?? this.recTitle)
+      const m = await startMeetingCall(title ?? this.recTitle, withCall, this.recLive)
       this.rec = m
+      this.liveNote = m.liveProblem ?? ''
+      this.recLive = false
+      this.liveHelp = null
+      this.liveOpen = true
       const type = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
-      recorder = new MediaRecorder(micStream, { mimeType: type })
-      recorder.ondataavailable = (e) => {
-        if (!e.data.size || !this.rec) return
-        const id = this.rec.id
-        sending = sending.then(() => sendMeetingAudio(id, e.data)).catch((err) => {
-          this.recProblem = errorText(err)
-        })
+      /** A recorder for one track: its pieces go to grndwrk in order, after the other track's, with when it started. */
+      const record = (stream: MediaStream, track: 'mic' | 'call'): MediaRecorder => {
+        const r = new MediaRecorder(stream, { mimeType: type })
+        let began = 0
+        r.addEventListener('start', () => (began = Date.now()), { once: true })
+        r.ondataavailable = (e) => {
+          if (!e.data.size || !this.rec) return
+          const id = this.rec.id
+          const start = began
+          sending = sending.then(() => sendMeetingAudio(id, e.data, track, start)).catch((err) => {
+            this.recProblem = errorText(err)
+          })
+        }
+        return r
       }
+      recorder = record(micStream, 'mic')
       // The microphone went away (unplugged, taken by another app): what was said so far is kept and transcribed.
       for (const t of micStream.getAudioTracks()) t.addEventListener('ended', () => this.recordingLost(), { once: true })
       recorder.addEventListener('error', () => this.recordingLost(), { once: true })
-      recorder.start(5000)
+      // Live help hears the talk in shorter pieces, so what it suggests keeps up.
+      recorder.start(m.live ? 3000 : 5000)
+      this.recCallLost = false
+      // A meeting already running that records no call (started in another tab): it takes no call pieces, so the tab's sound is let go.
+      if (callStream && !m.call) dropCall()
+      if (callStream) {
+        callRecorder = record(callStream, 'call')
+        // The call's tab was closed or its sharing stopped: said in the meeting bar, and the microphone goes on.
+        for (const t of callStream.getAudioTracks()) t.addEventListener('ended', () => this.callLost(), { once: true })
+        callRecorder.addEventListener('error', () => this.callLost(), { once: true })
+        callRecorder.start(m.live ? 3000 : 5000)
+      }
       const t0 = Date.now()
       this.recElapsed = 0
       this.recSince = t0
@@ -1417,14 +1556,24 @@ export const state = Alpine.reactive({
       this.recOpen = false
       this.recTitle = ''
       // What is on screen now is logged by the watcher in main.ts, which sees the meeting start.
-      this.flash('Recording. It is transcribed on this Mac when you stop.')
+      this.flash(callStream ? 'Recording you and the call. It is transcribed on this Mac when you stop.' : 'Recording. It is transcribed on this Mac when you stop.')
+      if (m.liveProblem) this.flash(m.liveProblem)
+      if (m.live) void this.loadLive()
       return true
     } catch (err) {
       for (const t of micStream?.getTracks() ?? []) t.stop()
       micStream = null
+      dropCall()
+      callRecorder = null
       this.recProblem = errorText(err)
       return false
     }
+  },
+  /** The call's sound stopped by itself: its recorder hands over what it has, the microphone records on. */
+  callLost() {
+    if (!this.rec || this.recCallLost || !callRecorder) return
+    this.recCallLost = true
+    if (callRecorder.state !== 'inactive') callRecorder.stop()
   },
   /** The recording stopped by itself: stopped here too, and said where the group looks. */
   recordingLost() {
@@ -1435,15 +1584,19 @@ export const state = Alpine.reactive({
   async stopRecording() {
     const m = this.rec
     if (!m) return
-    if (recorder && recorder.state !== 'inactive') {
-      const done = new Promise<void>((ok) => recorder!.addEventListener('stop', () => ok(), { once: true }))
-      recorder.stop()
-      await done
+    const stopped = (r: MediaRecorder | null) => {
+      if (!r || r.state === 'inactive') return Promise.resolve()
+      const done = new Promise<void>((ok) => r.addEventListener('stop', () => ok(), { once: true }))
+      r.stop()
+      return done
     }
+    await Promise.all([stopped(recorder), stopped(callRecorder)])
     await sending
-    for (const t of micStream?.getTracks() ?? []) t.stop()
+    for (const t of [...(micStream?.getTracks() ?? []), ...(callStream?.getTracks() ?? [])]) t.stop()
     recorder = null
     micStream = null
+    callRecorder = null
+    callStream = null
     this.recSince = 0
     if (recTimer) clearInterval(recTimer)
     recTimer = null
@@ -1455,7 +1608,127 @@ export const state = Alpine.reactive({
     }
     this.rec = null
     this.recOpen = false
+    this.liveHelp = null
     await this.loadMeetings()
+  },
+  /** Live help is on in the meeting this tab records: the side panel shows, only here. */
+  get liveShown(): boolean {
+    return this.recHere && !!this.rec?.live
+  },
+  /** Docked beside the questions while going through them together; elsewhere a card over the corner. */
+  get liveDocked(): boolean {
+    return this.view === 'focus' && !!this.together
+  },
+  async loadLive() {
+    const m = this.rec
+    if (!m?.live || !recorder) {
+      this.liveHelp = null
+      return
+    }
+    try {
+      const before = new Set((this.liveHelp?.suggestions ?? []).map((x) => x.id))
+      const got = await fetchLive(m.id)
+      if (this.rec?.id !== m.id) return
+      const fresh = got.suggestions.filter((x) => !before.has(x.id) && x.state === 'new')
+      if (this.liveHelp && fresh.length) this.liveAnnounce = `${fresh.length === 1 ? 'A suggestion' : `${fresh.length} suggestions`} from your agent, about “${fresh[0].about}”.`
+      this.liveHelp = got
+    } catch {
+      // Offline: asked again on reconnect.
+    }
+  },
+  /** The key of the question in front, as live help names it: the question's waiting key. */
+  get liveCurrentKey(): string {
+    const tq = this.view === 'focus' ? this.togetherItem : null
+    if (tq) return waitingKey(tq.id, this.rawQuestion(tq))
+    return this.liveHelp?.subject?.key ?? ''
+  },
+  /**
+   * The suggestions by the question they belong to, the question in front
+   * first, then the others newest first. One that came after the group moved
+   * on stays under its own question's name, never under the one in front.
+   */
+  get liveGroups(): { key: string; about: string; question: string; current: boolean; items: LiveSuggestion[] }[] {
+    const cur = this.liveCurrentKey
+    const groups = new Map<string, { key: string; about: string; question: string; current: boolean; items: LiveSuggestion[] }>()
+    for (const x of [...(this.liveHelp?.suggestions ?? [])].reverse()) {
+      if (x.state === 'dismissed') continue
+      const g = groups.get(x.key) ?? { key: x.key, about: x.about, question: x.question ?? '', current: x.key === cur, items: [] }
+      g.items.push(x)
+      groups.set(x.key, g)
+    }
+    const all = [...groups.values()]
+    return [...all.filter((g) => g.current), ...all.filter((g) => !g.current)]
+  },
+  /** What the agent does now, in words, naming the question it reads about. */
+  get liveBusyLine(): string {
+    const b = this.liveHelp?.busy
+    if (!b) return ''
+    return b.key === this.liveCurrentKey ? 'Your agent reads what was said on this question…' : `Your agent reads what was said on an earlier question, “${b.about}”…`
+  },
+  liveKindLabel(x: LiveSuggestion): string {
+    return x.kind === 'followup' ? 'Follow-up question' : x.kind === 'explain' ? 'Explanation' : 'Suggested answer'
+  },
+  liveGroupTitle(g: { current: boolean; about: string }): string {
+    return g.current ? 'This question' : `Earlier: about “${g.about}”`
+  },
+  /** When it came, on the meeting's clock. */
+  liveClock(x: LiveSuggestion): string {
+    const s = Math.floor(x.at / 1000)
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  },
+  get liveNewCount(): number {
+    return (this.liveHelp?.suggestions ?? []).filter((x) => x.state === 'new').length
+  },
+  async liveAsk() {
+    const m = this.rec
+    if (!m?.live || !recorder) return
+    try {
+      const key = this.view === 'focus' && this.togetherItem ? this.liveCurrentKey : undefined
+      this.liveHelp = await askLiveCall(m.id, key)
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  async liveDismiss(x: LiveSuggestion) {
+    if (!this.rec) return
+    try {
+      this.liveHelp = await markLiveCall(this.rec.id, x.id, 'dismissed')
+    } catch (err) {
+      this.flash(errorText(err))
+    }
+  },
+  /** A suggested answer can be used only while its question is open in front of the group: going there first when it is another one gone through now. */
+  liveCanUse(x: LiveSuggestion): boolean {
+    const t = this.together
+    if (x.kind !== 'answer' || !t || this.view !== 'focus') return false
+    const item = t.items.find((i) => waitingKey(i.id, this.rawQuestion(i)) === x.key)
+    return !!item && this.inbox.some((i) => i.key === item.key)
+  },
+  liveUseLabel(x: LiveSuggestion): string {
+    return x.key === this.liveCurrentKey ? 'Put in the answer box' : 'Go to it and put in the answer box'
+  },
+  /** Put a suggested answer into the answer box: the options it picks ticked, its words in the box. Never sent by itself. */
+  liveUse(x: LiveSuggestion) {
+    const t = this.together
+    if (!t || !this.liveCanUse(x)) return
+    const n = t.items.findIndex((i) => waitingKey(i.id, this.rawQuestion(i)) === x.key)
+    if (n !== t.at) this.togetherGo(n)
+    const options = this.togetherLive?.options ?? []
+    this.togetherPicked = (x.picks ?? []).filter((p) => options.includes(p))
+    this.togetherDraft = this.togetherDraft.trim() ? `${this.togetherDraft.trim()}
+${x.text}` : x.text
+    if (this.rec) void markLiveCall(this.rec.id, x.id, 'used').then((r) => (this.liveHelp = r), () => {})
+    focusWhenVisible('together-answer')
+  },
+  /** Add a follow-up question to the thread of what the question was on, as a question from the agent. */
+  async liveAdd(x: LiveSuggestion) {
+    if (!this.rec) return
+    try {
+      this.liveHelp = await addLiveCall(this.rec.id, x.id)
+      this.flash(`Added to the thread of “${x.about}”.`)
+    } catch (err) {
+      this.flash(errorText(err))
+    }
   },
   /** What is on screen now, for the meeting's log: the view and what is open in it. */
   onScreenNow(): Record<string, unknown> {
@@ -2084,7 +2357,7 @@ export const state = Alpine.reactive({
     if (!n || !files.length) return []
     const t = this.thread
     const ms = (i: number) => Number(/^(\d{9,13})-/.exec(t[i]?.run ?? '')?.[1] ?? 0)
-    const rounds = t.map((e, i) => (e.who === 'claude' && this.testSteps(e.text).steps.length ? i : -1)).filter((i) => i >= 0)
+    const rounds = t.map((e, i) => ((e.who === 'claude' || e.who === 'claude-asks') && this.testSteps(e.text).steps.length ? i : -1)).filter((i) => i >= 0)
     const at = rounds.indexOf(entry)
     if (at < 0) return []
     const from = at > 0 ? ms(rounds[at - 1]) : 0
@@ -2637,7 +2910,7 @@ export const state = Alpine.reactive({
   pastTest(entry: number, count: number): { marks: ('ok' | 'bad' | undefined)[]; result: '' | 'works' | 'fails' } {
     const marks: ('ok' | 'bad' | undefined)[] = Array(count).fill(undefined)
     const after = this.thread.slice(entry + 1)
-    const nextRound = after.findIndex((e) => e.who === 'claude' && testSteps(e.text).steps.length > 0)
+    const nextRound = after.findIndex((e) => (e.who === 'claude' || e.who === 'claude-asks') && testSteps(e.text).steps.length > 0)
     const tested = (nextRound < 0 ? after : after.slice(0, nextRound)).find((e) => e.who === 'you' && /^Tested /.test(e.text.trim()))
     if (!tested) return { marks, result: '' }
     if (/^Tested [^:\n]*: (it works|approved)\b/.test(tested.text.trim())) return { marks: marks.map(() => 'ok'), result: 'works' }
@@ -2871,7 +3144,7 @@ export const state = Alpine.reactive({
     const t = this.thread
     const starts: number[] = []
     for (let i = t.length - 1; i >= 0; i--) {
-      if (t[i].who === 'claude' && this.testSteps(t[i].text).steps.length) {
+      if ((t[i].who === 'claude' || t[i].who === 'claude-asks') && this.testSteps(t[i].text).steps.length) {
         starts.push(i)
         break
       }
@@ -2951,6 +3224,11 @@ export const state = Alpine.reactive({
     const u = (this.project.updates ?? {}) as { current?: unknown; rules?: unknown; installed_by?: unknown; latest?: unknown; changed?: unknown }
     const current = typeof u.current === 'string' ? u.current : ''
     const lines: { id: string; text: string; command: string }[] = []
+    // A grndwrk that lists each rule file says it file by file below (ruleFileRows), with Update and Keep mine.
+    if (Array.isArray((u as { files?: unknown }).files)) {
+      if (typeof u.latest === 'string' && u.latest) lines.push({ id: 'npm', text: `grndwrk ${u.latest} is out (this is ${current}). Update it, then run grndwrk init in each project.`, command: 'npm install -g grndwrk' })
+      return lines
+    }
     if (typeof u.rules === 'number' && u.rules > 0) {
       const by = typeof u.installed_by === 'string' && u.installed_by !== current ? `, installed by grndwrk ${u.installed_by}` : ''
       lines.push({ id: 'rules', text: `Your agent works by rules older than this grndwrk (${current}${by}): ${u.rules} file${u.rules > 1 ? 's' : ''}. Run grndwrk init in this project to update them; files you changed are kept.`, command: 'grndwrk init' })
@@ -2960,6 +3238,96 @@ export const state = Alpine.reactive({
     if (changed.length) lines.push({ id: 'changed', text: `You changed ${changed.length === 1 ? 'a file' : `${changed.length} files`} of grndwrk's, and this grndwrk has a newer one: ${changed.join(', ')}. Yours ${changed.length === 1 ? 'is' : 'are'} kept. Ask your agent what is new; it compares the two.`, command: 'npx grndwrk check' })
     if (typeof u.latest === 'string' && u.latest) lines.push({ id: 'npm', text: `grndwrk ${u.latest} is out (this is ${current}). Update it, then run grndwrk init in each project.`, command: 'npm install -g grndwrk' })
     return lines
+  },
+  /**
+   * The rule and command files your agent follows that differ from what this
+   * grndwrk ships (n_d4yjtm), each with Show the difference, Update and Keep
+   * mine. One the person kept is not listed until grndwrk's changes.
+   */
+  get ruleFileRows(): { file: string; state: string; label: string }[] {
+    const u = (this.project.updates ?? {}) as { files?: unknown }
+    if (!Array.isArray(u.files)) return []
+    const words: Record<string, string> = { new: 'New in this grndwrk, not in your project yet', behind: 'As grndwrk wrote it; grndwrk has a newer one', changed: 'Changed since grndwrk wrote it' }
+    return u.files
+      .filter((f): f is { file: string; state: string } => !!f && typeof f.file === 'string' && typeof f.state === 'string')
+      .map((f) => ({ file: f.file, state: f.state, label: words[f.state] ?? f.state }))
+  },
+  get ruleFilesIntro(): string {
+    const n = this.ruleFileRows.length
+    const current = String((this.project.updates as { current?: unknown } | undefined)?.current ?? '')
+    return `${n === 1 ? 'One file' : `${n} files`} your agent follows ${n === 1 ? 'differs' : 'differ'} from what this grndwrk${current ? ` (${current})` : ''} ships. Look at each and choose: Update writes grndwrk's (a file you changed is backed up first in .grndwrk/backup/rules/), Keep mine leaves yours until grndwrk's changes.`
+  },
+  /** The difference open under one rule file, read only: yours removed, grndwrk's added. */
+  ruleDiff: null as null | { file: string; lines: RuleDiffLine[]; error?: string },
+  ruleBusy: '',
+  async toggleRuleDifference(file: string) {
+    if (this.ruleDiff && this.ruleDiff.file === file) {
+      this.ruleDiff = null
+      return
+    }
+    this.ruleDiff = { file, lines: [] }
+    try {
+      const d = await fetchRuleDifference(file)
+      if (this.ruleDiff && this.ruleDiff.file === file) this.ruleDiff = { file, lines: d.lines }
+    } catch (err) {
+      if (this.ruleDiff && this.ruleDiff.file === file) this.ruleDiff = { file, lines: [], error: errorText(err) }
+    }
+  },
+  ruleDiffShown(file: string): boolean {
+    return !!this.ruleDiff && this.ruleDiff.file === file
+  },
+  /** One line of the difference as the view draws it: its sign, words and color. */
+  ruleDiffLine(l: RuleDiffLine): { sign: string; text: string; tone: string } {
+    if (l.op === 'gap') return { sign: '', text: `${l.count} line${l.count === 1 ? '' : 's'} the same`, tone: 'text-fog/40 italic' }
+    if (l.op === '+') return { sign: '+', text: l.text, tone: 'bg-emerald-400/10 text-emerald-200' }
+    if (l.op === '-') return { sign: '-', text: l.text, tone: 'bg-rose-400/10 text-rose-200' }
+    return { sign: '', text: l.text, tone: 'text-fog/60' }
+  },
+  async chooseRule(file: string, choice: 'update' | 'keep') {
+    this.ruleBusy = file
+    try {
+      await chooseRuleFile(file, choice)
+      if (this.ruleDiff && this.ruleDiff.file === file) this.ruleDiff = null
+      this.project = await fetchProject()
+      this.flash(choice === 'update' ? `Updated ${file} to grndwrk's.` : `Kept yours: ${file}. Not asked again until grndwrk's changes.`)
+    } catch (err) {
+      this.flash(errorText(err))
+    } finally {
+      this.ruleBusy = ''
+    }
+  },
+  /** An entry that asks the person something, by the table of entries: a hand-over written as a question is shown as work to test (n_d4yjtm). */
+  asksQuestion(e: { who: string; text: string }): boolean {
+    return e.who === 'claude-asks' && entryKind('claude-asks', this.entryWords(e.text)) === 'asks'
+  },
+  /** "Rules do not fit:" entries agents wrote in the map, newest first, to report to grndwrk. */
+  rulesDoNotFit: [] as RulesDoNotFit[],
+  async loadRulesDoNotFit() {
+    this.rulesDoNotFit = await fetchRulesDoNotFit()
+  },
+  rulesTimer: 0 as ReturnType<typeof setTimeout> | 0,
+  /** Read again shortly after a thread changed, once for a burst of changes. */
+  rulesDoNotFitSoon() {
+    if (this.rulesTimer) clearTimeout(this.rulesTimer)
+    this.rulesTimer = setTimeout(() => void this.loadRulesDoNotFit(), 800)
+  },
+  /** What a "Rules do not fit" entry is on, in words: the thought's, screen's or persona's title. */
+  rulesDoNotFitWhere(r: RulesDoNotFit): string {
+    const n = this.nodes[r.owner]
+    if (n) return n.title
+    const s = this.screens.find((x) => x.id === r.owner)
+    if (s) return s.title
+    const p = this.personas.find((x) => x.id === r.owner)
+    return p ? p.name : r.owner
+  },
+  rulesDoNotFitNames(r: RulesDoNotFit): string {
+    const name = (x: string | null) => (x ? `“${x}”` : 'a rule named in other words')
+    return `${name(r.rules[0])} and ${name(r.rules[1])}`
+  },
+  openRulesDoNotFit(r: RulesDoNotFit) {
+    if (this.nodes[r.owner]) this.goToNode(r.owner)
+    else if (this.screens.some((x) => x.id === r.owner)) this.openScreen(r.owner)
+    else if (this.personas.some((x) => x.id === r.owner)) this.openPersona(r.owner)
   },
   /** The project's name for the rail: project.md's name, or the folder's. */
   get projectLabel(): string {
@@ -3227,9 +3595,13 @@ export const state = Alpine.reactive({
   get visibleGaps(): Gap[] {
     return cached('visibleGaps', () => {
       const hidden = this.hiddenScreens
-      const gaps = (this.readiness?.gaps ?? []).filter((g) => !(g.screen && hidden.has(g.screen)))
+      let gaps = (this.readiness?.gaps ?? []).filter((g) => !(g.screen && hidden.has(g.screen)))
       // Gaps are what is open by nature: shown with everything not finished, or with all.
-      if ((this.progressFilter !== '' && this.progressFilter !== 'all') || this.narrowed) return []
+      if (this.progressFilter !== '' && this.progressFilter !== 'all') return []
+      // Waiting for an answer from someone: the blocking gaps that wait for them stay, as the thoughts do. Other filters say nothing of gaps.
+      const others = this.newOnly || !!this.whoFilter || !!this.typeFilter || !!this.topicFilter || !!this.levelFilter
+      if (others) return []
+      if (this.waitingFilter) gaps = gaps.filter((g) => this.waitingGapIds.has(g.id))
       if (this.scoped) return gaps.filter((g) => this.gapInScope(g))
       if (this.onAll) return gaps
       const first = this.pageNames[0]
@@ -4867,7 +5239,18 @@ export const state = Alpine.reactive({
   },
   /** The question as Claude wrote it, which names it in its waiting file. */
   rawQuestion(item: InboxItem): string {
+    // A gap has one mark at most. Its question is the title it had when marked,
+    // so the mark holds when /readiness rewords the title (it keeps the id).
+    if (item.kind === 'gap') return this.waiting.items.find((w) => w.on === item.id)?.question ?? item.question
     return splitQuestions(item.text)[item.index]?.question ?? item.question
+  },
+  /** A blocking gap as the Inbox's questions look, so Waiting for… works on it as on a question. */
+  gapItem(gap: Pick<Gap, 'id' | 'title'>): InboxItem {
+    return { key: `gap:${gap.id}`, kind: 'gap', id: gap.id, question: gap.title, options: [], text: '', entry: 0, index: 0, of: 1, about: gap.title, where: '', date: '', asked: 0 }
+  },
+  /** "Waiting for Person 1" on a blocking gap that waits, or ''. */
+  gapWaitingLabel(gap: Gap): string {
+    return gap.severity === 'blocking' && !gap.answered_by ? this.waitingLabel(this.gapItem(gap)) : ''
   },
   /** An open question in a panel's thread, as the Inbox holds it, so it can be marked as waiting there too. */
   threadItem(kind: 'question' | 'screen' | 'persona', id: string, body: string, q: Question): InboxItem {
@@ -4877,6 +5260,12 @@ export const state = Alpine.reactive({
       question: this.entryWords(q.question), options: q.options, text: splitBody(body).entries[q.entry]?.text ?? '', date: q.date,
       entry: q.entry, index: q.index, of: 1, asked: 0,
     }
+  },
+  /** A gap answered or accepted: it waits for no one any more. */
+  answeredGapWaiting(gap: Gap) {
+    const item = this.gapItem(gap)
+    if (!this.waitingOf(item)) return
+    void saveWaiting({ on: gap.id, question: this.rawQuestion(item), clear: true }).then((x) => (this.waiting = x), () => {})
   },
   /** Answered from a panel: the question waits for no one any more. */
   answeredWaiting(kind: 'question' | 'screen' | 'persona', id: string, before: string, q: Question) {
@@ -5027,10 +5416,10 @@ export const state = Alpine.reactive({
     this.meetAsk = null
     if (anchor) Alpine.nextTick(() => document.getElementById(anchor)?.focus())
   },
-  async meetStart() {
+  async meetStart(call?: boolean) {
     const ask = this.meetAsk
     if (!ask) return
-    if (!(await this.startRecording(this.meetTitle.trim() || this.togetherWords.title))) return
+    if (!(await this.startRecording(this.meetTitle.trim() || this.togetherWords.title, call))) return
     this.meetAsk = null
     if (ask.from === 'inbox') this.startTogether()
     else if (this.together) {
@@ -5426,16 +5815,35 @@ export const state = Alpine.reactive({
     this.inboxSeen = { ...this.inboxSeen, [this.projectLabel]: Date.now() }
     store('grndwrk.inboxSeen', this.inboxSeen)
   },
-  /** The filters worth offering: each person someone waits for, and the general one, with how many questions. */
-  get waitingFilters(): { key: string; label: string; count: number }[] {
-    const waiting = this.inbox.map((i) => this.waitingOf(i)).filter((w) => !!w)
-    const out = this.waiting.people
-      .map((p) => ({ key: `@${p}`, label: `Questions for ${p}`, count: waiting.filter((w) => this.matchesWaiting(w, `@${p}`)).length }))
-      .filter((f) => f.count)
-    const general = waiting.filter((w) => !w.for && !w.reask).length
-    const all = general ? [...out, { key: 'general', label: 'Waiting for an answer', count: general }] : out
+  /**
+   * The filters worth offering: each person someone waits for, and the general
+   * one, with how many questions (`count`) and, apart, how many blocking gaps
+   * wait too (`gaps`): gaps are answered on the map, never gone through
+   * together, so Go through and the microphone count questions only. `shown`
+   * is the pill's count ("2 questions · 1 gap" when gaps wait too).
+   */
+  get waitingFilters(): { key: string; label: string; count: number; gaps: number; shown: string }[] {
+    const asked = this.inbox.map((i) => this.waitingOf(i)).filter((w) => !!w)
+    // A mark on a gap that closed or no longer blocks is left out.
+    const gaps = this.waitingGapOwners.map((g) => this.waitingOf(this.gapItem(g))).filter((w) => !!w)
+    const shown = (count: number, gaps: number) => {
+      const g = `${gaps} ${gaps === 1 ? 'gap' : 'gaps'}`
+      return !gaps ? String(count) : !count ? g : `${count} ${count === 1 ? 'question' : 'questions'} · ${g}`
+    }
+    const entry = (key: string, label: string, match: (w: { for?: string; reask?: boolean }) => boolean) => {
+      const count = asked.filter(match).length
+      const g = gaps.filter(match).length
+      return { key, label, count, gaps: g, shown: shown(count, g) }
+    }
+    const out = this.waiting.people.map((p) => entry(`@${p}`, `Questions for ${p}`, (w) => this.matchesWaiting(w, `@${p}`))).filter((f) => f.count || f.gaps)
+    const general = entry('general', 'Waiting for an answer', (w) => !w.for && !w.reask)
+    const all = general.count || general.gaps ? [...out, general] : out
     const talk = this.discussCount
-    return talk ? [{ key: 'discuss', label: 'For a discussion', count: talk }, ...all] : all
+    return talk ? [{ key: 'discuss', label: 'For a discussion', count: talk, gaps: 0, shown: String(talk) }, ...all] : all
+  },
+  /** Whether a gap can be marked as waiting: open, blocking, and an id the waiting files take (`gap_` and a short slug). */
+  gapCanWait(g: Gap | null): boolean {
+    return !!g && g.severity === 'blocking' && !g.answered_by && WAITING_OWNER.test(g.id) && g.id.startsWith('gap_')
   },
   /** Thoughts with an open question the filter asks for, for the map. */
   get waitingNodeIds(): Set<string> {
@@ -5444,10 +5852,25 @@ export const state = Alpine.reactive({
       return new Set(Object.values(this.nodes).filter((n) => questions(n.body).some((q) => q.open && keys.has(waitingKey(n.id, q.question)))).map((n) => n.id))
     })
   },
+  /** Open blocking gaps: the only gaps that can wait for someone. */
+  get waitingGapOwners(): Gap[] {
+    return this.openGaps.filter((g) => g.severity === 'blocking')
+  },
+  /** The blocking gaps the filter asks for, for the Inbox. */
+  get waitingGapsShown(): Gap[] {
+    const ids = this.waitingGapIds
+    return this.waitingGapOwners.filter((g) => ids.has(g.id))
+  },
+  /** Blocking gaps the filter asks for, for the map. */
+  get waitingGapIds(): Set<string> {
+    // For a discussion marks questions only: no gap is in that set.
+    return cached('waitingGapIds', () => new Set(this.waitingFilter === 'discuss' ? [] : this.waitingGapOwners.filter((g) => !!this.waitingOf(this.gapItem(g)) && this.matchesWaiting(this.waitingOf(this.gapItem(g)))).map((g) => g.id)))
+  },
   setWaitingFilter(f: string) {
     this.waitingFilter = f
     this.meetingFilter = ''
     if (f && this.selected && !this.waitingNodeIds.has(this.selected.id)) this.select(null)
+    if (f && this.selectedGapId && !this.waitingGapIds.has(this.selectedGapId)) this.select(null)
   },
   /** Mark a question: waiting for a name, for an answer from anyone (null), or not waiting (clear). */
   async setWaitingFor(item: InboxItem, name: string | null, clear = false) {
@@ -5519,6 +5942,7 @@ export const state = Alpine.reactive({
       })
       this.upsert(node)
       this.readiness = await markGapAnswered(gap.id, node.id, true)
+      this.answeredGapWaiting(gap)
       this.gapAnswer = ''
       this.flash('Accepted for now. /readiness will not raise it again.')
     } catch (err) {
@@ -6386,7 +6810,10 @@ export const state = Alpine.reactive({
       const node = await createNode({ title, topic: gap.topic ?? '', page: gap.page ?? '', altitude: gap.altitude ?? 3, links, body, answers: gap.id, ...(gap.screen ? { screen: gap.screen } : {}) })
       this.upsert(node)
       this.markFresh(node.id)
-      if (closes) this.readiness = await markGapAnswered(gap.id, node.id)
+      if (closes) {
+        this.readiness = await markGapAnswered(gap.id, node.id)
+        this.answeredGapWaiting(gap)
+      }
       this.gapAnswer = ''
       this.flash(closes ? 'Marked as answered. /readiness decides if it closes.' : 'Added as a thought. The gap stays open.')
     } catch (err) {

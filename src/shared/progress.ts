@@ -1,4 +1,4 @@
-import { feedbackState, isFeedback } from './feedback.js'
+import { feedbackState, holdsTestRound, isFeedback, testEntryIndex } from './feedback.js'
 import { splitBody } from './thread.js'
 import type { GNode, Story } from './types.js'
 
@@ -44,8 +44,16 @@ export function progressOfNode(n: GNode): Progress {
   if (n.status === 'settled') return 'done'
   // Any thought the agent built something for waits for the person to test it, like a comment's fix,
   // until the person tested that round: then it is in progress until the agent builds the next part.
-  if (!n.extra?.built) return 'open'
+  // A hand-over written as a question (n_d4yjtm) is still work to test, even when the agent forgot `built:`.
+  if (!n.extra?.built) return disguisedHandOver(n.body) ? 'ready' : 'open'
   return roundTested(n.body) ? 'in-progress' : 'ready'
+}
+
+/** The steps to test now sit in a question, not in a plain agent entry: a hand-over in disguise. */
+export function disguisedHandOver(body: string): boolean {
+  const entries = splitBody(body).entries
+  const at = testEntryIndex(entries)
+  return at >= 0 && entries[at].who === 'claude-asks'
 }
 
 /**
@@ -58,7 +66,7 @@ export function roundTested(body: string): boolean {
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i]
     if (e.who === 'you' && /^\s*Tested\b/.test(e.text)) return true
-    if (e.who === 'claude' && /^[ \t]*(?:to test|how to test)[ \t]*:/im.test(e.text)) return false
+    if (holdsTestRound(e)) return false
   }
   return false
 }

@@ -19,12 +19,14 @@ import { changeOwnEntry, EntryRefused, removeOwnEntry } from '../store/threads.j
 import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../store/local.js'
 import { listProof, openProof } from '../store/proof.js'
 import { applyMeeting, deleteMeeting, listMeetings, readTranscript, undoMeetingItem } from '../store/meetings.js'
+import { addFollowUp, askLive, liveProblem, liveStatus, markSuggestion, startLive } from './live.js'
 import { isMeetingId, proposeMeeting, ProposeRefused, proposeState, stopProposal } from './propose.js'
-import { addAudio, addLog, currentMeeting, meetingInfo, setTranscriberModel, startMeeting, stopMeeting, transcribe, transcriber } from './meeting.js'
+import { addAudio, addLog, currentMeeting, isTrack, meetingInfo, setTranscriberModel, startMeeting, stopMeeting, transcribe, transcriber } from './meeting.js'
 import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
 import { docOnDisk, listDocs, readDoc } from './docs.js'
 import { PERSONA_CHOICES, PERSONA_LISTS, PERSONA_SECTIONS, type NodeInput, type PersonaInSegment } from '../shared/types.js'
+import { WAITING_OWNER } from '../shared/waiting.js'
 import { broadcast, noteTab, subscribe, type NodeSync } from './events.js'
 import { readDiscuss, readWaiting, setAnswerBy, setDiscuss, setPersonalInfo, setWaiting } from '../store/waiting.js'
 import type { Pairings } from './pairing.js'
@@ -84,11 +86,17 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     const audioMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/audio$/)
     if (audioMatch && method === 'POST') {
       if (!/^audio\//.test(String(req.headers['content-type'] ?? ''))) throw new BadInput('Send the sound as audio/webm')
+      // Which track (n_jkh6el): the microphone, or a call's tab sound; one of two fixed names, never a file name from outside.
+      const track = url.searchParams.get('track') ?? 'mic'
+      if (!isTrack(track)) throw new BadInput('The track is mic or call')
+      const start = Number(url.searchParams.get('start'))
       try {
-        await addAudio(ctx.gwDir, audioMatch[1], await readRaw(req, 20_000_000))
+        await addAudio(ctx.gwDir, audioMatch[1], await readRaw(req, 20_000_000), track, Number.isFinite(start) && start > 0 ? start : undefined)
       } catch (err) {
         throw new BadInput((err as Error).message)
       }
+      // A Live meeting that went on while grndwrk restarted: live help picks up again (it does nothing for any other meeting).
+      void startLive(ctx.gwDir, ctx.store, audioMatch[1], { onChange: liveChanged(audioMatch[1]) }).catch(() => {})
       return send(res, 200, { ok: true })
     }
 
@@ -436,8 +444,44 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       return send(res, 200, { meeting: await currentMeeting(ctx.gwDir), transcriber: { command: !!t.command, model: t.model } })
     }
     if (url.pathname === '/api/meetings/start' && method === 'POST') {
-      const b = (await readBody(req)) as { title?: unknown }
-      return send(res, 200, await startMeeting(ctx.gwDir, typeof b.title === 'string' ? b.title : ''))
+      const b = (await readBody(req)) as { title?: unknown; call?: unknown; live?: unknown }
+      // Live help (n_cwrz7t) starts programs on this Mac while it records: asked for only from the map itself.
+      if (b.live === true && !mapOnly(req)) return send(res, 403, { error: 'Only from the map' })
+      const problem = b.live === true ? await liveProblem(ctx.gwDir) : null
+      const info = await startMeeting(ctx.gwDir, typeof b.title === 'string' ? b.title : '', b.call === true, b.live === true && !problem)
+      if (info.live) await startLive(ctx.gwDir, ctx.store, info.id, { onChange: liveChanged(info.id) })
+      return send(res, 200, { ...info, ...(problem ? { liveProblem: problem } : {}) })
+    }
+    // Live help in a meeting (n_cwrz7t): what it heard and suggests, Ask the agent now, and acting on a suggestion. The map's own page only.
+    const liveMatch = url.pathname.match(/^\/api\/meetings\/([^/]{1,64})\/live(?:\/(ask|mark|add))?$/)
+    if (liveMatch) {
+      if (!mapOnly(req, method === 'GET')) return send(res, 403, { error: 'Only from the map' })
+      const [, id, what] = liveMatch
+      if (!isMeetingId(id)) throw new NotFound(id)
+      if (!what && method === 'GET') return send(res, 200, await liveStatus(ctx.gwDir, id))
+      if (what && method === 'POST') {
+        const b = (await readBody(req)) as { key?: unknown; sid?: unknown; state?: unknown }
+        if (what === 'ask') {
+          const key = typeof b.key === 'string' && /^[A-Za-z0-9_:-]{1,80}$/.test(b.key) ? b.key : undefined
+          if (!(await askLive(ctx.gwDir, id, key))) throw new BadInput('Live help is not on in this meeting')
+          return send(res, 202, await liveStatus(ctx.gwDir, id))
+        }
+        if (typeof b.sid !== 'string' || !/^ls_[a-f0-9]{8}$/.test(b.sid)) throw new BadInput('Send { sid }')
+        if (what === 'mark') {
+          if (b.state !== 'used' && b.state !== 'dismissed') throw new BadInput('The state is used or dismissed')
+          if (!(await markSuggestion(ctx.gwDir, id, b.sid, b.state))) throw new NotFound(b.sid)
+        } else {
+          try {
+            if (!(await addFollowUp(ctx.gwDir, ctx.store, id, b.sid))) throw new NotFound(b.sid)
+          } catch (err) {
+            if (err instanceof NotFound) throw err
+            throw new BadInput((err as Error).message)
+          }
+          await ctx.nodes.sync()
+        }
+        broadcast({ type: 'meeting:live', id })
+        return send(res, 200, await liveStatus(ctx.gwDir, id))
+      }
     }
     if (url.pathname === '/api/meetings/transcriber' && method === 'PATCH') {
       const b = (await readBody(req)) as { model?: unknown }
@@ -627,16 +671,38 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       if (!(await markAnswered(ctx.gwDir, gapMatch[1], input.answered_by, input.enough === true))) throw new NotFound(gapMatch[1])
       return send(res, 200, await readReadiness(ctx.gwDir))
     }
+    // Rule files that differ from what this grndwrk ships, and what the person chooses for each (n_d4yjtm, src/updates.ts).
+    if (url.pathname === '/api/rules/difference' && method === 'GET') {
+      const { ruleDifference } = await import('../updates.js')
+      const { diffHunks, lineDiff } = await import('../shared/diff.js')
+      const d = await ruleDifference(dirname(ctx.gwDir), url.searchParams.get('file') ?? '')
+      if (!d) return send(res, 404, { error: 'Not a rule file grndwrk installs here' })
+      return send(res, 200, { file: d.file, state: d.state, lines: diffHunks(lineDiff(d.mine, d.theirs)) })
+    }
+    if (url.pathname === '/api/rules/choose' && method === 'POST') {
+      // It writes the files agents follow: only from the map's own page, on this Mac itself.
+      if (req.headers.origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'Only from the map' })
+      if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '')) return send(res, 403, { error: 'Only from the map' })
+      const site = req.headers['sec-fetch-site']
+      if (site !== undefined && site !== 'same-origin') return send(res, 403, { error: 'Only from the map' })
+      const b = (await readBody(req)) as { file?: unknown; choice?: unknown }
+      if (typeof b.file !== 'string' || (b.choice !== 'update' && b.choice !== 'keep')) throw new BadInput('Send { file, choice: "update" | "keep" }')
+      const { chooseRule } = await import('../updates.js')
+      // Only a path grndwrk installs, matched exactly against its own list; anything else is unknown here.
+      const done = await chooseRule(dirname(ctx.gwDir), b.file, b.choice)
+      if (!done) return send(res, 404, { error: 'Not a rule file grndwrk installs here' })
+      broadcast({ type: 'file:change', path: 'commands.json' })
+      return send(res, 200, { file: done.file, choice: b.choice })
+    }
+    if (url.pathname === '/api/rules/do-not-fit' && method === 'GET') {
+      const { rulesDoNotFitEntries } = await import('./rules-report.js')
+      return send(res, 200, await rulesDoNotFitEntries(ctx.gwDir))
+    }
     if (url.pathname === '/api/project' && method === 'GET') {
       const { data, body, pages } = await readProject(ctx.gwDir)
       // folder: the project's folder name, shown when project.md has no name.
       // updates: what is behind, for a line on Status (src/updates.ts).
-      const { outdatedRules, knownLatest, isNewer } = await import('../updates.js')
-      const { packageVersion } = await import('../init.js')
-      const current = packageVersion()
-      const rules = await outdatedRules(dirname(ctx.gwDir)).catch(() => ({ files: [] as string[], installedBy: null, changed: [] as { file: string }[] }))
-      const latest = await knownLatest().catch(() => null)
-      const updates = { current, rules: rules.files.length, installed_by: rules.installedBy, changed: rules.changed.map((c) => c.file), latest: latest && isNewer(latest, current) ? latest : null }
+      const updates = await projectUpdates(ctx.gwDir)
       return send(res, 200, { ...data, body, pages, folder: basename(dirname(ctx.gwDir)), updates })
     }
     if (url.pathname === '/api/project' && method === 'PATCH') {
@@ -694,26 +760,28 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       const { data, body, pages } = await readProject(ctx.gwDir)
       // folder: the project's folder name, shown when project.md has no name.
       // updates: what is behind, for a line on Status (src/updates.ts).
-      const { outdatedRules, knownLatest, isNewer } = await import('../updates.js')
-      const { packageVersion } = await import('../init.js')
-      const current = packageVersion()
-      const rules = await outdatedRules(dirname(ctx.gwDir)).catch(() => ({ files: [] as string[], installedBy: null, changed: [] as { file: string }[] }))
-      const latest = await knownLatest().catch(() => null)
-      const updates = { current, rules: rules.files.length, installed_by: rules.installedBy, changed: rules.changed.map((c) => c.file), latest: latest && isNewer(latest, current) ? latest : null }
+      const updates = await projectUpdates(ctx.gwDir)
       return send(res, 200, { ...data, body, pages, folder: basename(dirname(ctx.gwDir)), updates })
     }
     // Questions waiting for someone's answer, and whether the map may hold their names.
     if (url.pathname === '/api/waiting' && method === 'GET') return send(res, 200, await readWaiting(ctx.gwDir))
     if (url.pathname === '/api/waiting' && method === 'POST') {
       const input = (await readBody(req)) as { on?: unknown; question?: unknown; for?: unknown; clear?: unknown }
-      if (typeof input.on !== 'string' || !/^(?:n|p|pe)_[A-Za-z0-9_]{1,60}$/.test(input.on)) throw new BadInput('on must be the id of a thought, a screen or a persona')
+      if (typeof input.on !== 'string' || !WAITING_OWNER.test(input.on)) throw new BadInput('on must be the id of a thought, a screen, a persona or a gap')
       if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > 5000) throw new BadInput('question must be the question asked')
       if (input.for !== undefined && input.for !== null && typeof input.for !== 'string') throw new BadInput('for must be a name, or empty')
       const on = input.on
-      const known = (await ctx.store.get(on).then(() => true, () => false)) ||
-        (await listScreens(ctx.gwDir)).some((s) => s.id === on) ||
-        (await listPersonas(ctx.gwDir)).some((p) => p.id === on)
-      if (!known) throw new NotFound(on)
+      // A gap waits only while it blocks; clearing works on any gap still in the map.
+      if (on.startsWith('gap_')) {
+        const gap = (await readReadiness(ctx.gwDir)).gaps.find((g) => g.id === on)
+        if (!gap) throw new NotFound(on)
+        if (input.clear !== true && gap.severity !== 'blocking') throw new BadInput('only a blocking gap can wait for someone')
+      } else {
+        const known = (await ctx.store.get(on).then(() => true, () => false)) ||
+          (await listScreens(ctx.gwDir)).some((s) => s.id === on) ||
+          (await listPersonas(ctx.gwDir)).some((p) => p.id === on)
+        if (!known) throw new NotFound(on)
+      }
       const out = await setWaiting(ctx.gwDir, { on, question: input.question, for: input.for as string | null | undefined, clear: input.clear === true })
       // Names kept on this Mac change no file in the map: other tabs are told here.
       broadcast({ type: 'file:change', path: 'waiting/' })
@@ -956,9 +1024,51 @@ async function devicesOf(tailnet: Tailnet | undefined) {
   return { on: !!tailnet, asking: tailnet?.list() ?? [], allowed: (await tailnet?.allowedList()) ?? [] }
 }
 
+/** Tell the map's tab that live help changed for a meeting. */
+const liveChanged = (id: string) => () => broadcast({ type: 'meeting:live', id })
+
+/**
+ * What starts programs on this Mac answers only the map's own page: the
+ * Origin is the map's (a GET from the same page may send none), the Host is
+ * this Mac itself (never the Android emulator's address for it), and the
+ * browser says it is the same site.
+ */
+function mapOnly(req: IncomingMessage, get = false): boolean {
+  const host = req.headers.host ?? ''
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) return false
+  const origin = req.headers.origin
+  if (origin !== undefined ? origin !== `http://${host}` : !get) return false
+  const site = req.headers['sec-fetch-site']
+  return site === undefined || site === 'same-origin'
+}
+
 /** What Make proposals is doing for a meeting, for the Inbox: running, or why it failed. */
 async function proposeSummary(gwDir: string, id: string): Promise<{ proposing?: true; proposingSince?: number; proposeProblem?: string; proposeWhy?: string }> {
   const s = await proposeState(gwDir, id)
   if (!s) return {}
   return s.state === 'proposing' ? { proposing: true, proposingSince: s.since } : { proposeProblem: s.problem ?? 'Your agent stopped before it finished.', proposeWhy: s.why ?? 'failed' }
+}
+
+/**
+ * What is behind, for Status (src/updates.ts): how many rule files init would
+ * update, the ones the person changed, every rule file that differs and was
+ * not kept (`files`, each with Show the difference, Update and Keep mine), and
+ * a newer grndwrk on npm.
+ */
+async function projectUpdates(gwDir: string) {
+  const { outdatedRules, knownLatest, isNewer, ruleFiles } = await import('../updates.js')
+  const { packageVersion } = await import('../init.js')
+  const current = packageVersion()
+  const rules = await outdatedRules(dirname(gwDir)).catch(() => ({ files: [] as string[], installedBy: null, changed: [] as { file: string }[] }))
+  const files = await ruleFiles(dirname(gwDir)).catch(() => [])
+  const latest = await knownLatest().catch(() => null)
+  return {
+    current,
+    rules: rules.files.length,
+    installed_by: rules.installedBy,
+    changed: rules.changed.map((c) => c.file),
+    files: files.filter((f) => !f.kept).map((f) => ({ file: f.file, state: f.state })),
+    kept: files.filter((f) => f.kept).length,
+    latest: latest && isNewer(latest, current) ? latest : null,
+  }
 }

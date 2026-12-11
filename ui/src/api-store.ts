@@ -30,6 +30,7 @@ import { createSegment as saveNewSegment, deleteSegment as dropSegment, listSegm
 import { createFeature as saveNewFeature, deleteFeature as dropFeature, listFeatures, updateFeature as saveFeature, type FeatureEdit } from '../../src/store/features'
 import { changeOwnEntry, removeOwnEntry } from '../../src/store/threads'
 import { readDiscuss, readWaiting, setAnswerBy, setDiscuss, setPersonalInfo, setWaiting } from '../../src/store/waiting'
+import { WAITING_OWNER } from '../../src/shared/waiting'
 import { today } from '../../src/store/frontmatter'
 import { createView as saveNewView, deleteView as dropView, listViews, updateView as saveView } from '../../src/store/views'
 import type { ViewSettings } from '../../src/shared/views'
@@ -742,15 +743,22 @@ export type MeetingOutcome = 'answer' | 'note' | 'unclear' | 'thought'
 export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer' | 'note' | 'unclear'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; state: 'open' | 'added' | 'dropped'; added?: string; outcome?: MeetingOutcome | 'decision' | 'comment'; problem?: string }
 export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen' }
 export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; problems?: { id: string; why: string }[] }
-export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string }
+export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string; call?: boolean; live?: boolean; liveProblem?: string }
+export interface LiveSuggestion { id: string; kind: 'followup' | 'explain' | 'answer'; text: string; why?: string; picks?: string[]; key: string; on?: string; about: string; question?: string; at: number; trigger: 'talk' | 'moved' | 'asked'; state: 'new' | 'used' | 'dismissed' | 'added' }
+export interface LiveStatus { on: boolean; problem?: string; busy?: { key: string; about: string; since: number }; waiting?: { key: string; about: string }; listening: boolean; subject?: { key: string; kind: string; id?: string; about: string; question?: string }; heard: { t: number; text: string; who?: string }[]; suggestions: LiveSuggestion[] }
 export interface Transcriber { command: boolean; model: string | null }
 // Meetings are recorded and transcribed on a Mac, never through a store's page.
 const onMac = async (): Promise<never> => {
   throw new Error('Meetings are recorded on your Mac, in its own grndwrk')
 }
 export const fetchCurrentMeeting = async () => ({ meeting: null as RecordingMeeting | null, transcriber: { command: false, model: null } as Transcriber })
-export const startMeetingCall = (_title: string): Promise<RecordingMeeting> => onMac()
+export const startMeetingCall = (_title: string, _call = false, _live = false): Promise<RecordingMeeting> => onMac()
 export const stopMeetingCall = (_id: string): Promise<RecordingMeeting> => onMac()
+// Live help (n_cwrz7t) runs on the Mac that records, never through a store's page.
+export const fetchLive = (_id: string): Promise<LiveStatus> => onMac()
+export const askLiveCall = (_id: string, _key?: string): Promise<LiveStatus> => onMac()
+export const markLiveCall = (_id: string, _sid: string, _state: 'used' | 'dismissed'): Promise<LiveStatus> => onMac()
+export const addLiveCall = (_id: string, _sid: string): Promise<LiveStatus> => onMac()
 export const retryMeetingCall = (_id: string): Promise<RecordingMeeting> => onMac()
 export const logMeeting = async (_id: string, _events: Record<string, unknown>[]) => ({ logged: 0 })
 export const saveTranscriberModel = (_model: string): Promise<Transcriber> => onMac()
@@ -852,7 +860,13 @@ export interface WaitingState { personal_info: 'yes' | 'no' | null; people: stri
 export const fetchWaiting = () => look(() => readWaiting(ROOT, LOCAL_NAMES)) as Promise<WaitingState>
 export const saveWaiting = (input: { on: string; question: string; for?: string | null; clear?: boolean }) =>
   change(async () => {
-    if (!/^(?:n|p|pe)_[A-Za-z0-9_]{1,60}$/.test(input.on)) throw new Error('A question waits on a thought, a screen or a persona')
+    if (!WAITING_OWNER.test(input.on)) throw new Error('A question waits on a thought, a screen, a persona or a gap')
+    // As on the Mac (src/server/api.ts): a gap waits only while it blocks.
+    if (input.on.startsWith('gap_')) {
+      const gap = (await readReadiness(ROOT)).gaps.find((g) => g.id === input.on)
+      if (!gap) throw new Error(`No gap ${input.on}`)
+      if (!input.clear && gap.severity !== 'blocking') throw new Error('Only a blocking gap can wait for someone')
+    }
     return (await setWaiting(ROOT, input, LOCAL_NAMES)) as WaitingState
   })
 export const saveAnswerBy = (owner: string, run: string, by: string | null) =>
@@ -1119,3 +1133,14 @@ export function openProjectPage(url: string, nodeId = '') {
   }
   location.assign(there + (/^n_[A-Za-z0-9_-]{1,60}$/.test(nodeId) ? `#open=${nodeId}` : ''))
 }
+
+// The rule files agents follow are in each person's own project, not in the store.
+export type RuleDiffLine = { op: ' ' | '-' | '+'; text: string } | { op: 'gap'; count: number }
+export const fetchRuleDifference = async (_file: string): Promise<{ file: string; state: string; lines: RuleDiffLine[] }> => {
+  throw new Error(ON_MAC)
+}
+export const chooseRuleFile = async (_file: string, _choice: 'update' | 'keep'): Promise<{ file: string; choice: string }> => {
+  throw new Error(ON_MAC)
+}
+export interface RulesDoNotFit { owner: string; run: string; date: string; rules: (string | null)[]; line: string; issue: string }
+export const fetchRulesDoNotFit = async () => [] as RulesDoNotFit[]

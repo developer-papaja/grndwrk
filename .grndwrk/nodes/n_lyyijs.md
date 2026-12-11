@@ -8,8 +8,9 @@ page: Product
 altitude: 3
 links: [n_j9etd3, n_izim2g]
 status: open
-summary: "From the meeting, not built: three questions on how starting such a meeting should work."
+summary: "Built: a microphone on the filter pill and on each person in Waiting for… starts a meeting on their questions."
 created: 2026-12-09
+built: 2026-12-10
 meeting: "2026-12-09-a-meeting-pu"
 by: Måns Brengesjö
 ---
