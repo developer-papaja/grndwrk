@@ -191,7 +191,7 @@ export function rootRules(rulesFile: string): string {
     `This project has a grndwrk map in \`.grndwrk/\`: thoughts, screens, stories, and comments people made in the running product. Read \`.grndwrk/${rulesFile}\` before you change anything in the project, and follow it whatever you were asked:`,
     '',
     SELF_TEST_LINE,
-    '- Before you change how something works or looks, run `npx grndwrk why <file>`. When your change goes against something settled in the map, stop and tell the person what was decided, when and why, with its id, and change it only once they confirm.',
+    '- Before you change how something works or looks, run `npx grndwrk why <file>`. When your change goes against something settled in the map, stop and tell the person what was decided, when and why, with its id. Ask it with your agent\'s question tool (AskUserQuestion in Claude Code), so the harness shows that the work waits for them, then end your turn and wait. Change it only once they confirm.',
     '- Put every question you ask the person into the map, as a question in a thread, never only in the chat, and end your reply with a short list of them, each with its id.',
     '- Tick the stories you build against, and cite their ids in commit messages.',
     '- Before you start on a screen or a feature, say the first item in `.grndwrk/readiness/focus/` that is not set aside.',
