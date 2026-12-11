@@ -1,6 +1,6 @@
 {
   "name": "grndwrk",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Explore a product idea as a map of cards and find out if you are ready to build",
   "license": "MIT",
   "repository": {
@@ -67,7 +67,7 @@
     "@types/alpinejs": "^3.17.0",
     "@types/node": "^26.6.4",
     "@vue/reactivity": "^3.5.43",
-    "dompurify": "^3.4.17",
+    "dompurify": "3.5.0",
     "marked": "^18.1.1",
     "modern-screenshot": "4.7.0",
     "playwright-core": "1.64.0",

@@ -8,6 +8,7 @@ import { meetingInfo } from './meeting.js'
 import { setAsideProposals } from '../store/meetings.js'
 import { keepOutOfGit } from '../store/gitignore.js'
 import { PACKAGE_ROOT } from '../root.js'
+import { fillShared } from '../rules.js'
 
 /**
  * Make proposals (n_izim2g): the Inbox's button runs the person's own agent,
@@ -151,7 +152,8 @@ export function agentArgs(id: string, prompt = `/meeting .grndwrk/meetings/${id}
  * never change what the agent is told.
  */
 export async function meetingPrompt(id: string): Promise<string> {
-  const text = await readFileFs(join(PACKAGE_ROOT, 'commands', 'meeting.md'), 'utf8')
+  // With the shared paragraphs filled in, as init installs it (src/rules.ts).
+  const text = fillShared(await readFileFs(join(PACKAGE_ROOT, 'commands', 'meeting.md'), 'utf8'), 'meeting')
   const body = text.replace(/^---\n[\s\S]*?\n---\n/, '')
   return body.replaceAll('$ARGUMENTS', `.grndwrk/meetings/${id}`).trim()
 }

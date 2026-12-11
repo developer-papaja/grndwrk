@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hash, init, packageVersion } from '../src/init.js'
-import { changedRulesDetail, isNewer, latestVersion, npmNotice, outdatedRules, rulesNotice, updateCheckOff } from '../src/updates.js'
+import { askAboutRules, changedRulesDetail, chooseRule, differenceSummary, isNewer, latestVersion, npmNotice, outdatedRules, ruleDifference, ruleFiles, rulesNotice, updateCheckOff } from '../src/updates.js'
+import { lineDiff } from '../src/shared/diff.js'
 
 let root: string
 beforeEach(async () => {
@@ -113,5 +114,61 @@ describe('a newer grndwrk on npm', () => {
     expect(npmNotice('0.5.0', '0.4.3')).toMatch(/grndwrk 0\.5\.0 is out \(this is 0\.4\.3\)\. Update with npm install -g grndwrk, then run grndwrk init/)
     expect(npmNotice('0.4.3', '0.4.3')).toBeNull()
     expect(npmNotice(null, '0.4.3')).toBeNull()
+  })
+})
+
+describe('rule files that differ, looked at and chosen file by file (n_d4yjtm)', () => {
+  it('lists the person\'s own change too, shows the difference, and updates it with a backup', async () => {
+    await init(root)
+    const file = join(root, '.grndwrk', 'CLAUDE.md')
+    const shipped = await readFile(file, 'utf8')
+    await writeFile(file, `${shipped}\nMy own line for the vet clinic.\n`)
+    const rows = await ruleFiles(root)
+    expect(rows.map((r) => [r.file, r.state])).toEqual([['.grndwrk/CLAUDE.md', 'changed']])
+    const d = await ruleDifference(root, '.grndwrk/CLAUDE.md')
+    expect(lineDiff(d!.mine, d!.theirs).filter((l) => l.op !== ' ')).toEqual([{ op: '-', text: '' }, { op: '-', text: 'My own line for the vet clinic.' }])
+    await chooseRule(root, '.grndwrk/CLAUDE.md', 'update')
+    expect(await readFile(file, 'utf8')).toBe(shipped)
+    expect(await readFile(join(root, '.grndwrk', 'backup', 'rules', '.grndwrk', 'CLAUDE.md'), 'utf8')).toContain('My own line')
+    expect(await ruleFiles(root)).toEqual([])
+  })
+
+  it('remembers Keep mine until grndwrk\'s changes, and init keeps it too', async () => {
+    await init(root)
+    const file = join(root, '.claude', 'commands', 'topics.md')
+    await writeFile(file, 'My topics.\n')
+    await chooseRule(root, '.claude/commands/topics.md', 'keep')
+    expect((await ruleFiles(root)).map((r) => r.kept)).toEqual([true])
+    expect(JSON.parse(await readFile(manifest(), 'utf8'))['keep:topics.md']).toMatch(new RegExp(`^${packageVersion().replace(/\./g, '\\.')} [0-9a-f]{16}$`))
+    expect(await outdatedRules(root)).toMatchObject({ files: [], changed: [] })
+    await init(root)
+    expect(await readFile(file, 'utf8')).toBe('My topics.\n')
+    // grndwrk's changed since it was kept: asked again.
+    const m = JSON.parse(await readFile(manifest(), 'utf8'))
+    await writeFile(manifest(), JSON.stringify({ ...m, 'keep:topics.md': '0.1.0 0123456789abcdef' }))
+    expect((await ruleFiles(root)).map((r) => r.kept)).toEqual([false])
+  })
+
+  it('touches only the files grndwrk installs', async () => {
+    await init(root)
+    expect(await chooseRule(root, '../outside.md', 'update')).toBeNull()
+    expect(await chooseRule(root, '.grndwrk/project.md', 'update')).toBeNull()
+    expect(await ruleDifference(root, 'package.json')).toBeNull()
+  })
+
+  it('asks at a terminal, one file at a time, and Later changes nothing', async () => {
+    await init(root)
+    await writeFile(join(root, '.claude', 'commands', 'topics.md'), 'Mine.\n')
+    await writeFile(join(root, '.claude', 'commands', 'brief.md'), 'Mine too.\n')
+    const answers = ['l', 'u']
+    const asked: string[] = []
+    await askAboutRules(root, async (q) => {
+      asked.push(q)
+      return answers.shift() ?? ''
+    })
+    expect(asked).toHaveLength(2)
+    expect(await readFile(join(root, '.claude', 'commands', 'brief.md'), 'utf8')).toBe('Mine too.\n')
+    expect(await readFile(join(root, '.claude', 'commands', 'topics.md'), 'utf8')).not.toBe('Mine.\n')
+    expect(differenceSummary('a\nb\n', 'a\nc\n')).toMatch(/grndwrk's has 1 line yours does not, yours 1/)
   })
 })

@@ -199,7 +199,7 @@ Alpine.data('projectCard', () => ({
 Alpine.data('entrySteps', () => ({
   get steps() {
     const { e, i } = this as unknown as { e: { who: string; text: string }; i: number }
-    if (e.who !== 'claude') return { fix: '', steps: [], checks: [] }
+    if (e.who !== 'claude' && e.who !== 'claude-asks') return { fix: '', steps: [], checks: [] }
     const read = state.testSteps(e.text)
     // A later entry of the round may mark these steps by number (`Checked:`), without writing them again.
     return read.steps.length ? { ...read, checks: state.roundChecks(i) } : read
