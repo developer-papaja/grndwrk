@@ -119,20 +119,20 @@ export const saveProofSetting = (proof: ProofSetting) => request<{ proof: ProofS
 // What was said in a meeting, waiting to be picked (n_izim2g); on this Mac only.
 export type MeetingOutcome = 'answer' | 'note' | 'unclear' | 'thought' | 'feature'
 export interface MeetingItem { id: string; kind: 'thought' | 'comment' | 'decision' | 'answer' | 'note' | 'unclear' | 'question' | 'feature'; title: string; text: string; quote: string; at: string; screen?: string; feature?: string; on?: string; question?: string; screens?: string[]; unsure?: string; state: 'open' | 'added' | 'dropped'; added?: string; outcome?: MeetingOutcome | 'decision' | 'comment' | 'question'; problem?: string; undoable?: boolean }
-export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen' }
-export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; problems?: { id: string; why: string }[]; proposing?: boolean; proposingSince?: number; proposeProblem?: string; proposeWhy?: 'missing' | 'failed' | 'timeout' | 'stopped' }
-export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string }
+export interface TranscriptLine { at: number | null; text: string; kind: 'said' | 'screen'; who?: 'You' | 'The call' }
+export interface Meeting { id: string; title: string; date: string; items: MeetingItem[]; state?: string; problem?: string; proposed: boolean; transcript?: boolean; call?: boolean; problems?: { id: string; why: string }[]; proposing?: boolean; proposingSince?: number; proposeProblem?: string; proposeWhy?: 'missing' | 'failed' | 'timeout' | 'stopped' }
+export interface RecordingMeeting { id: string; title: string; date: string; started: number; state: string; problem?: string; call?: boolean }
 export interface Transcriber { command: boolean; model: string | null }
 // Recording a meeting on this Mac (n_izim2g step 2).
 export const fetchCurrentMeeting = () => request<{ meeting: RecordingMeeting | null; transcriber: Transcriber }>('GET', '/api/meetings/current')
-export const startMeetingCall = (title: string) => request<RecordingMeeting>('POST', '/api/meetings/start', { title })
+export const startMeetingCall = (title: string, call = false) => request<RecordingMeeting>('POST', '/api/meetings/start', call ? { title, call: true } : { title })
 export const stopMeetingCall = (id: string) => request<RecordingMeeting>('POST', `/api/meetings/${encodeURIComponent(id)}/stop`, {})
 export const retryMeetingCall = (id: string) => request<RecordingMeeting>('POST', `/api/meetings/${encodeURIComponent(id)}/retry`, {})
 export const logMeeting = (id: string, events: Record<string, unknown>[]) => request<{ logged: number }>('POST', `/api/meetings/${encodeURIComponent(id)}/log`, { events })
 export const saveTranscriberModel = (model: string) => request<Transcriber>('PATCH', '/api/meetings/transcriber', { model })
-/** A piece of the sound, as the recorder hands it over. */
-export async function sendMeetingAudio(id: string, piece: Blob): Promise<void> {
-  const res = await fetch(`/api/meetings/${encodeURIComponent(id)}/audio`, { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: piece })
+/** A piece of one track's sound (the microphone, or a call's tab sound), as its recorder hands it over, with when that recorder started. */
+export async function sendMeetingAudio(id: string, piece: Blob, track: 'mic' | 'call' = 'mic', start = 0): Promise<void> {
+  const res = await fetch(`/api/meetings/${encodeURIComponent(id)}/audio?track=${track}${start ? `&start=${Math.round(start)}` : ''}`, { method: 'POST', headers: { 'Content-Type': 'audio/webm' }, body: piece })
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'The sound was not kept')
 }
 /** Make proposals: the person's own agent runs /meeting on a transcribed meeting, on this Mac. */

@@ -20,7 +20,7 @@ import { PROOFS, proofSetting, rememberedApp, setProof, type Proof } from '../st
 import { listProof, openProof } from '../store/proof.js'
 import { applyMeeting, deleteMeeting, listMeetings, readTranscript, undoMeetingItem } from '../store/meetings.js'
 import { isMeetingId, proposeMeeting, ProposeRefused, proposeState, stopProposal } from './propose.js'
-import { addAudio, addLog, currentMeeting, meetingInfo, setTranscriberModel, startMeeting, stopMeeting, transcribe, transcriber } from './meeting.js'
+import { addAudio, addLog, currentMeeting, isTrack, meetingInfo, setTranscriberModel, startMeeting, stopMeeting, transcribe, transcriber } from './meeting.js'
 import { LinkRefused } from '../store/fs.js'
 import { today } from '../store/frontmatter.js'
 import { docOnDisk, listDocs, readDoc } from './docs.js'
@@ -84,8 +84,12 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     const audioMatch = url.pathname.match(/^\/api\/meetings\/([A-Za-z0-9_-]{1,64})\/audio$/)
     if (audioMatch && method === 'POST') {
       if (!/^audio\//.test(String(req.headers['content-type'] ?? ''))) throw new BadInput('Send the sound as audio/webm')
+      // Which track (n_jkh6el): the microphone, or a call's tab sound; one of two fixed names, never a file name from outside.
+      const track = url.searchParams.get('track') ?? 'mic'
+      if (!isTrack(track)) throw new BadInput('The track is mic or call')
+      const start = Number(url.searchParams.get('start'))
       try {
-        await addAudio(ctx.gwDir, audioMatch[1], await readRaw(req, 20_000_000))
+        await addAudio(ctx.gwDir, audioMatch[1], await readRaw(req, 20_000_000), track, Number.isFinite(start) && start > 0 ? start : undefined)
       } catch (err) {
         throw new BadInput((err as Error).message)
       }
@@ -436,8 +440,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       return send(res, 200, { meeting: await currentMeeting(ctx.gwDir), transcriber: { command: !!t.command, model: t.model } })
     }
     if (url.pathname === '/api/meetings/start' && method === 'POST') {
-      const b = (await readBody(req)) as { title?: unknown }
-      return send(res, 200, await startMeeting(ctx.gwDir, typeof b.title === 'string' ? b.title : ''))
+      const b = (await readBody(req)) as { title?: unknown; call?: unknown }
+      return send(res, 200, await startMeeting(ctx.gwDir, typeof b.title === 'string' ? b.title : '', b.call === true))
     }
     if (url.pathname === '/api/meetings/transcriber' && method === 'PATCH') {
       const b = (await readBody(req)) as { model?: unknown }

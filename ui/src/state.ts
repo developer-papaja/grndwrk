@@ -21,6 +21,9 @@ import { deleteMeetingCall, fetchTranscript, fetchCurrentMeeting, logMeeting, pr
 // The recorder and its microphone, kept outside the store: Alpine must not wrap them.
 let recorder: MediaRecorder | null = null
 let micStream: MediaStream | null = null
+/** A video call's sound (n_jkh6el): the shared tab's audio, recorded by a recorder of its own as a second track. */
+let callRecorder: MediaRecorder | null = null
+let callStream: MediaStream | null = null
 let recTimer: ReturnType<typeof setInterval> | null = null
 /** Pieces of sound go to grndwrk one after another, in the order they were recorded. */
 let sending: Promise<void> = Promise.resolve()
@@ -1335,6 +1338,79 @@ export const state = Alpine.reactive({
   recLost: false,
   /** The rail's Start a meeting panel: go through the Inbox's set of questions once it records. */
   recGoThrough: false,
+  /** Also record a call (n_jkh6el): the call's browser tab is shared, and its sound recorded next to the microphone. Remembered in this browser. */
+  recCall: readStored<boolean>('grndwrk.recordCall', false),
+  /** What happened when the call's tab was asked for: shared without its sound, or a problem sharing it. */
+  recCallNote: '' as '' | 'no-audio' | 'failed',
+  /** The call's sound stopped during the meeting (the tab was closed or its sharing stopped); the microphone goes on. */
+  recCallLost: false,
+  setRecCall(on: boolean) {
+    this.recCall = on
+    this.recCallNote = ''
+    store('grndwrk.recordCall', on)
+  },
+  /** Only Chromium browsers (Chrome, Arc, Edge, Brave) can share a tab's sound; Safari and Firefox cannot. */
+  get canRecordCall(): boolean {
+    const brands = (navigator as Navigator & { userAgentData?: { brands?: { brand: string }[] } }).userAgentData?.brands ?? []
+    return brands.some((b) => b.brand === 'Chromium') && typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  },
+  /** Recording a call now: the box is ticked and this browser can. */
+  get recWithCall(): boolean {
+    return this.recCall && this.canRecordCall
+  },
+  /** The line to say to the others before it records. */
+  get recSayLine(): string {
+    return this.recWithCall
+      ? 'Tell the others: "This call is recorded and transcribed on my Mac. It is sent nowhere else."'
+      : 'Tell the others: "This is recorded and transcribed on my Mac, nothing goes online."'
+  },
+  /** Recording only the microphone this time, after a call's tab was shared without its sound. */
+  async startWithoutCall() {
+    this.recCallNote = ''
+    const fromAsk = !!this.meetAsk
+    if (fromAsk) return this.meetStart(false)
+    return this.startFromRail(false)
+  },
+  /** Try again: the call's tab asked for once more, from where it was started. */
+  async retryCall() {
+    this.recCallNote = ''
+    if (this.meetAsk) return this.meetStart()
+    return this.startFromRail()
+  },
+  /**
+   * Ask for the call's tab and its sound. Must come first on a click: the
+   * browser allows sharing only right after the person pressed something.
+   * The picture is stopped at once; only the sound is kept. Null when the
+   * person cancelled, or the tab came without its sound (said in recCallNote).
+   */
+  async shareCallTab(): Promise<MediaStream | 'cancelled' | null> {
+    let shared: MediaStream
+    try {
+      // Tabs first, never this tab itself, no whole-system sound, and the person may switch tabs while it shares.
+      shared = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'browser' },
+        audio: { suppressLocalAudioPlayback: false },
+        selfBrowserSurface: 'exclude',
+        preferCurrentTab: false,
+        systemAudio: 'exclude',
+        surfaceSwitching: 'include',
+      } as DisplayMediaStreamOptions)
+    } catch (err) {
+      // The person pressed Cancel: back to where they were, nothing started.
+      if ((err as DOMException)?.name === 'NotAllowedError' || (err as DOMException)?.name === 'AbortError') return 'cancelled'
+      this.recCallNote = 'failed'
+      this.recProblem = `The call's tab could not be shared: ${errorText(err)}`
+      return null
+    }
+    for (const t of shared.getVideoTracks()) t.stop()
+    const sound = shared.getAudioTracks()
+    if (!sound.length) {
+      for (const t of shared.getTracks()) t.stop()
+      this.recCallNote = 'no-audio'
+      return null
+    }
+    return new MediaStream(sound)
+  },
   async loadRecording() {
     try {
       const r = await fetchCurrentMeeting()
@@ -1357,9 +1433,9 @@ export const state = Alpine.reactive({
     if (this.recOpen) void this.loadRecording()
   },
   /** The rail's Start recording: records, then goes through the Inbox's questions when the box is ticked. */
-  async startFromRail() {
+  async startFromRail(call?: boolean) {
     const go = this.recGoThrough && this.togetherSource.length > 0
-    if (!(await this.startRecording())) return
+    if (!(await this.startRecording(undefined, call))) return
     if (go) {
       if (this.view !== 'focus') this.setView('focus')
       this.startTogether()
@@ -1382,33 +1458,65 @@ export const state = Alpine.reactive({
       this.recProblem = errorText(err)
     }
   },
-  /** Start recording in this tab, about `title`. Says whether it records now. */
-  async startRecording(title?: string): Promise<boolean> {
+  /**
+   * Start recording in this tab, about `title`. Says whether it records now.
+   * With a call (`call`, by default the box Also record a call), the call's tab
+   * is shared first and its sound recorded as a track of its own (n_jkh6el).
+   */
+  async startRecording(title?: string, call?: boolean): Promise<boolean> {
     this.recProblem = ''
     this.recDenied = false
+    this.recCallNote = ''
+    const withCall = (call ?? this.recCall) && this.canRecordCall
+    if (withCall) {
+      const shared = await this.shareCallTab()
+      if (shared === 'cancelled' || !shared) return false
+      callStream = shared
+    }
+    const dropCall = () => {
+      for (const t of callStream?.getTracks() ?? []) t.stop()
+      callStream = null
+    }
     try {
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
+      dropCall()
       this.recDenied = true
       this.recProblem = 'The microphone was not allowed. Allow it for this page in the browser, then start again.'
       return false
     }
     try {
-      const m = await startMeetingCall(title ?? this.recTitle)
+      const m = await startMeetingCall(title ?? this.recTitle, withCall)
       this.rec = m
       const type = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm'
-      recorder = new MediaRecorder(micStream, { mimeType: type })
-      recorder.ondataavailable = (e) => {
-        if (!e.data.size || !this.rec) return
-        const id = this.rec.id
-        sending = sending.then(() => sendMeetingAudio(id, e.data)).catch((err) => {
-          this.recProblem = errorText(err)
-        })
+      /** A recorder for one track: its pieces go to grndwrk in order, after the other track's, with when it started. */
+      const record = (stream: MediaStream, track: 'mic' | 'call'): MediaRecorder => {
+        const r = new MediaRecorder(stream, { mimeType: type })
+        let began = 0
+        r.addEventListener('start', () => (began = Date.now()), { once: true })
+        r.ondataavailable = (e) => {
+          if (!e.data.size || !this.rec) return
+          const id = this.rec.id
+          const start = began
+          sending = sending.then(() => sendMeetingAudio(id, e.data, track, start)).catch((err) => {
+            this.recProblem = errorText(err)
+          })
+        }
+        return r
       }
+      recorder = record(micStream, 'mic')
       // The microphone went away (unplugged, taken by another app): what was said so far is kept and transcribed.
       for (const t of micStream.getAudioTracks()) t.addEventListener('ended', () => this.recordingLost(), { once: true })
       recorder.addEventListener('error', () => this.recordingLost(), { once: true })
       recorder.start(5000)
+      this.recCallLost = false
+      if (callStream) {
+        callRecorder = record(callStream, 'call')
+        // The call's tab was closed or its sharing stopped: said in the meeting bar, and the microphone goes on.
+        for (const t of callStream.getAudioTracks()) t.addEventListener('ended', () => this.callLost(), { once: true })
+        callRecorder.addEventListener('error', () => this.callLost(), { once: true })
+        callRecorder.start(5000)
+      }
       const t0 = Date.now()
       this.recElapsed = 0
       this.recSince = t0
@@ -1417,14 +1525,22 @@ export const state = Alpine.reactive({
       this.recOpen = false
       this.recTitle = ''
       // What is on screen now is logged by the watcher in main.ts, which sees the meeting start.
-      this.flash('Recording. It is transcribed on this Mac when you stop.')
+      this.flash(callStream ? 'Recording you and the call. It is transcribed on this Mac when you stop.' : 'Recording. It is transcribed on this Mac when you stop.')
       return true
     } catch (err) {
       for (const t of micStream?.getTracks() ?? []) t.stop()
       micStream = null
+      dropCall()
+      callRecorder = null
       this.recProblem = errorText(err)
       return false
     }
+  },
+  /** The call's sound stopped by itself: its recorder hands over what it has, the microphone records on. */
+  callLost() {
+    if (!this.rec || this.recCallLost || !callRecorder) return
+    this.recCallLost = true
+    if (callRecorder.state !== 'inactive') callRecorder.stop()
   },
   /** The recording stopped by itself: stopped here too, and said where the group looks. */
   recordingLost() {
@@ -1435,15 +1551,19 @@ export const state = Alpine.reactive({
   async stopRecording() {
     const m = this.rec
     if (!m) return
-    if (recorder && recorder.state !== 'inactive') {
-      const done = new Promise<void>((ok) => recorder!.addEventListener('stop', () => ok(), { once: true }))
-      recorder.stop()
-      await done
+    const stopped = (r: MediaRecorder | null) => {
+      if (!r || r.state === 'inactive') return Promise.resolve()
+      const done = new Promise<void>((ok) => r.addEventListener('stop', () => ok(), { once: true }))
+      r.stop()
+      return done
     }
+    await Promise.all([stopped(recorder), stopped(callRecorder)])
     await sending
-    for (const t of micStream?.getTracks() ?? []) t.stop()
+    for (const t of [...(micStream?.getTracks() ?? []), ...(callStream?.getTracks() ?? [])]) t.stop()
     recorder = null
     micStream = null
+    callRecorder = null
+    callStream = null
     this.recSince = 0
     if (recTimer) clearInterval(recTimer)
     recTimer = null
@@ -5027,10 +5147,10 @@ export const state = Alpine.reactive({
     this.meetAsk = null
     if (anchor) Alpine.nextTick(() => document.getElementById(anchor)?.focus())
   },
-  async meetStart() {
+  async meetStart(call?: boolean) {
     const ask = this.meetAsk
     if (!ask) return
-    if (!(await this.startRecording(this.meetTitle.trim() || this.togetherWords.title))) return
+    if (!(await this.startRecording(this.meetTitle.trim() || this.togetherWords.title, call))) return
     this.meetAsk = null
     if (ask.from === 'inbox') this.startTogether()
     else if (this.together) {

@@ -81,6 +81,8 @@ export interface Meeting {
   proposed: boolean
   /** Whether its transcript can be read. */
   transcript: boolean
+  /** A video call recorded as two tracks (n_jkh6el): its lines say You or The call. */
+  call?: boolean
 }
 
 /** A file adding an item wrote: its path in .grndwrk/, what it held before (null: it was new), and a hash of what it holds now. */
@@ -168,6 +170,7 @@ export async function readMeeting(gwDir: string, id: string): Promise<Meeting | 
     transcript: !!(await readFile(join(dir(gwDir, id), 'transcript.md'), 'utf8').catch(() => '')),
     ...(typeof rec?.state === 'string' ? { state: one(rec.state, 20) } : {}),
     ...(typeof rec?.problem === 'string' ? { problem: one(rec.problem, 400) } : {}),
+    ...(rec?.call === true ? { call: true } : {}),
   }
 }
 
@@ -453,17 +456,20 @@ async function onQuestion(gwDir: string, store: NodeStore, m: Meeting, item: Pro
  * (`[04:12] words`) and what was on screen (`_04:12 · ..._`), with seconds from
  * the start; lines without a time come as they are. Text only, never markup.
  */
-export async function readTranscript(gwDir: string, id: string): Promise<{ at: number | null; text: string; kind: 'said' | 'screen' }[]> {
+export async function readTranscript(gwDir: string, id: string): Promise<{ at: number | null; text: string; kind: 'said' | 'screen'; who?: 'You' | 'The call' }[]> {
   if (!ID.test(id)) return []
   const raw = await readFile(join(dir(gwDir, id), 'transcript.md'), 'utf8').catch(() => '')
   const secs = (t: string) => t.split(':').reduce((n, p) => n * 60 + Number(p), 0)
-  const out: { at: number | null; text: string; kind: 'said' | 'screen' }[] = []
+  const out: { at: number | null; text: string; kind: 'said' | 'screen'; who?: 'You' | 'The call' }[] = []
+  // A recorded call (n_jkh6el) says who spoke: the person who recorded it (You) or the call.
+  const call = /^Recorded from a call/m.test(raw.slice(0, 2000))
   for (const line of raw.split('\n').slice(0, 20_000)) {
     const l = line.trim()
     if (!l || l.startsWith('#')) continue
     let m = /^\[(\d{1,2}(?::\d{2}){1,2})\]\s*(.*)$/.exec(l)
     if (m) {
-      out.push({ at: secs(m[1]), text: cleanText(m[2]).slice(0, 2000), kind: 'said' })
+      const who = call ? /^(You|The call): (.*)$/.exec(m[2]) : null
+      out.push({ at: secs(m[1]), text: cleanText(who ? who[2] : m[2]).slice(0, 2000), kind: 'said', ...(who ? { who: who[1] as 'You' | 'The call' } : {}) })
       continue
     }
     m = /^_(\d{1,2}(?::\d{2}){1,2}) · (.*)_$/.exec(l)
@@ -471,7 +477,7 @@ export async function readTranscript(gwDir: string, id: string): Promise<{ at: n
       out.push({ at: secs(m[1]), text: cleanText(m[2].replace(/\*\*/g, '')).slice(0, 500), kind: 'screen' })
       continue
     }
-    if (/^Recorded and transcribed on this Mac/.test(l)) continue
+    if (/^Recorded (and transcribed on this Mac|from a call)/.test(l)) continue
     out.push({ at: null, text: cleanText(l).slice(0, 2000), kind: 'said' })
   }
   return out

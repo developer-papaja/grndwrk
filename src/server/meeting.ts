@@ -29,7 +29,17 @@ export interface MeetingInfo {
   phone?: { platform: string; transcriber: string; key: string }
   /** Who sent it, when it came through the relay or a team's store: the name (the invite's, or the store's when it vouches for names, else the commenter id) and the way. */
   sender?: { via: 'relay' | 'store'; name: string; commenter?: string; device?: string }
+  /** A video call (n_jkh6el): the microphone and the call's tab sound, recorded as two tracks. */
+  call?: boolean
+  /** When each track's recording started, in ms from `started`, so their lines line up. */
+  tracks?: Partial<Record<Track, number>>
 }
+
+/** The tracks the map's tab may send: the microphone, and a call's tab sound. Nothing else names a file. */
+export const TRACKS = ['mic', 'call'] as const
+export type Track = (typeof TRACKS)[number]
+export const isTrack = (v: unknown): v is Track => TRACKS.includes(v as Track)
+const trackFile = (track: Track) => (track === 'call' ? 'call.webm' : 'audio.webm')
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_AUDIO = 400_000_000
@@ -69,7 +79,7 @@ export async function currentMeeting(gwDir: string): Promise<MeetingInfo | null>
   return null
 }
 
-export async function startMeeting(gwDir: string, title: string): Promise<MeetingInfo> {
+export async function startMeeting(gwDir: string, title: string, call = false): Promise<MeetingInfo> {
   const running = await currentMeeting(gwDir)
   if (running) return running
   const name = one(title, 80) || 'A meeting'
@@ -78,18 +88,32 @@ export async function startMeeting(gwDir: string, title: string): Promise<Meetin
   const id = `${date}-${slug}-${Math.random().toString(36).slice(2, 4)}`
   await mkdir(dir(gwDir, id), { recursive: true })
   await keepOutOfGit(gwDir, 'meetings/')
-  const info: MeetingInfo = { id, title: name, date, started: Date.now(), state: 'recording' }
+  const info: MeetingInfo = { id, title: name, date, started: Date.now(), state: 'recording', ...(call ? { call: true } : {}) }
   await writeInfo(gwDir, info)
   return info
 }
 
-/** A piece of the sound, appended. Only while recording, and only so much in all. */
-export async function addAudio(gwDir: string, id: string, piece: Buffer): Promise<void> {
+/**
+ * A piece of one track's sound, appended to that track's own file. Only while
+ * recording, and only so much in all for each track. The first piece of a
+ * track says when its recorder started (`start`, ms since 1970 on this Mac),
+ * kept as the track's offset from the meeting's start so the tracks line up.
+ */
+export async function addAudio(gwDir: string, id: string, piece: Buffer, track: Track = 'mic', start?: number): Promise<void> {
+  if (!isTrack(track)) throw new Error('No such track')
   const info = await readInfo(gwDir, id)
   if (info?.state !== 'recording') throw new Error('Not recording')
-  const path = join(dir(gwDir, id), 'audio.webm')
-  const size = await stat(path).then((s) => s.size, () => 0)
-  if (size + piece.length > MAX_AUDIO) throw new Error('The recording is too long')
+  if (track === 'call' && !info.call) throw new Error('This meeting records no call')
+  const path = join(dir(gwDir, id), trackFile(track))
+  const size = await stat(path).then((s) => s.size, () => -1)
+  if (Math.max(0, size) + piece.length > MAX_AUDIO) throw new Error('The recording is too long')
+  if (size < 0 && info.tracks?.[track] === undefined) {
+    // Without a start time (or one that makes no sense), the first piece came about one piece's length after it began.
+    const now = Date.now()
+    const at = typeof start === 'number' && Number.isFinite(start) && start >= info.started - 60_000 && start <= now ? start : now - 5000
+    info.tracks = { ...info.tracks, [track]: Math.max(0, Math.round(at - info.started)) }
+    await writeInfo(gwDir, info)
+  }
   await appendFile(path, piece)
 }
 
@@ -191,23 +215,28 @@ export async function transcribe(gwDir: string, info: MeetingInfo): Promise<Meet
     info.state = 'transcribing'
     await writeInfo(gwDir, info)
   }
-  // The map's tab sends WebM; a phone sends MPEG-4 audio (m4a).
-  const audio = ['audio.webm', 'audio.m4a'].map((f) => join(d, f)).find((f) => existsSync(f)) ?? join(d, 'audio.webm')
-  if (!existsSync(audio)) return fail('No sound was recorded. Was the microphone allowed?')
+  // The map's tab sends WebM, a call's tab sound as a track of its own; a phone sends MPEG-4 audio (m4a).
+  const mic = ['audio.webm', 'audio.m4a'].map((f) => join(d, f)).find((f) => existsSync(f)) ?? null
+  const call = info.call && existsSync(join(d, 'call.webm')) ? join(d, 'call.webm') : null
+  if (!mic && !call) return fail(info.call ? "No sound was recorded. Were the microphone and the call's tab allowed?" : 'No sound was recorded. Was the microphone allowed?')
   const { command, model } = await transcriber(gwDir)
   if (!command) return fail('No transcriber found: install whisper.cpp (brew install whisper-cpp), then press Try again. Or give /meeting a transcript of your own.')
   if (!model) return fail('No Whisper model found on this Mac. Download one (a multilingual ggml model, such as ggml-large-v3-turbo.bin), give its path in the meeting panel, then press Try again.')
   const ffmpeg = await onPath('ffmpeg')
   if (!ffmpeg) return fail('ffmpeg is needed to read the recording: brew install ffmpeg, then press Try again.')
-  const wav = join(d, 'audio.wav')
+  const made = [join(d, 'audio.wav'), join(d, 'call.wav'), join(d, 'whisper.json'), join(d, 'whisper-call.json')]
   try {
-    await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', audio, '-ar', '16000', '-ac', '1', wav], 600_000)
-    await run(command, ['-m', model, '-l', 'auto', '-f', wav, '-oj', '-of', join(d, 'whisper'), '-np'], 3 * 3600_000)
-    const out = JSON.parse(await readFile(join(d, 'whisper.json'), 'utf8')) as { transcription?: { offsets?: { from?: number }; text?: string }[] }
-    // Whisper's own tokens (<|32.06|>) and sound notes ([Music]) are no words anyone said.
-    const parts = (out.transcription ?? [])
-      .map((s) => ({ t: s.offsets?.from ?? 0, text: (s.text ?? '').replace(/<\|[^|]{0,40}\|>/g, '').trim() }))
-      .filter((s) => s.text && !/^[[(].*[\])]$/.test(s.text))
+    /** One track through ffmpeg and Whisper, its segments moved by when that track started. */
+    const track = async (file: string, name: 'audio' | 'call', offset: number): Promise<Said[]> => {
+      const wav = join(d, `${name}.wav`)
+      const out = join(d, name === 'call' ? 'whisper-call' : 'whisper')
+      await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', file, '-ar', '16000', '-ac', '1', wav], 600_000)
+      await run(command, ['-m', model, '-l', 'auto', '-f', wav, '-oj', '-of', out, '-np'], 3 * 3600_000)
+      return whisperSegments(JSON.parse(await readFile(`${out}.json`, 'utf8')), offset)
+    }
+    const mine = mic ? await track(mic, 'audio', info.tracks?.mic ?? 0) : []
+    const theirs = call ? await track(call, 'call', info.tracks?.call ?? 0) : []
+    const parts: Said[] = info.call ? mergeTracks(mine, theirs) : mine
     const log = await readFile(join(d, 'log.jsonl'), 'utf8').catch(() => '')
     const events = log.split('\n').filter(Boolean).flatMap((l) => {
       try {
@@ -216,16 +245,108 @@ export async function transcribe(gwDir: string, info: MeetingInfo): Promise<Meet
         return []
       }
     })
-    await writeFile(join(d, 'transcript.md'), transcriptText(info, parts, events, info.phone ? `Recorded on a phone (${info.phone.platform}) and transcribed on this Mac${sentBy(info)}` : undefined))
-    for (const f of [audio, wav, join(d, 'whisper.json')]) await rm(f, { force: true })
+    const how = info.phone ? `Recorded on a phone (${info.phone.platform}) and transcribed on this Mac${sentBy(info)}` : info.call ? CALL_HOW : undefined
+    await writeFile(join(d, 'transcript.md'), transcriptText(info, parts, events, how))
+    for (const f of [mic, call, ...made]) if (f) await rm(f, { force: true })
     Object.assign(info, { state: 'transcribed' })
     delete info.problem
     await writeInfo(gwDir, info)
     return info
   } catch (err) {
-    await rm(wav, { force: true })
+    for (const f of made) await rm(f, { force: true })
     return fail(`Transcribing failed: ${(err as Error).message}`)
   }
+}
+
+/** A transcript's first line for a recorded call: says what the two speakers' names mean. */
+export const CALL_HOW = 'Recorded from a call and transcribed on this Mac. "You" is the microphone of the person who recorded it, "The call" is the sound of the call (everyone else in it)'
+
+/** A stretch of speech: from `t` to `end`, ms from the meeting's start, and who said it when the tracks tell. */
+export interface Said { t: number; end?: number; text: string; who?: 'You' | 'The call' }
+
+/** Whisper's segments (whisper.cpp's JSON output), as stretches of speech moved by `offset`. */
+export function whisperSegments(out: unknown, offset = 0): Said[] {
+  const list = (out as { transcription?: { offsets?: { from?: number; to?: number }; text?: string }[] } | null)?.transcription ?? []
+  // Whisper's own tokens (<|32.06|>) and sound notes ([Music]) are no words anyone said.
+  return list
+    .map((s) => {
+      const t = (s.offsets?.from ?? 0) + offset
+      return { t, end: Math.max(t, (s.offsets?.to ?? s.offsets?.from ?? 0) + offset), text: (s.text ?? '').replace(/<\|[^|]{0,40}\|>/g, '').trim() }
+    })
+    .filter((s) => s.text && !/^[[(].*[\])]$/.test(s.text))
+}
+
+/** The words of a line, lowercased, without punctuation: letters and digits in any language. */
+export const wordsOf = (text: string): string[] => text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+
+/** The words of the call's lines that overlap a microphone line in time, give or take `slack` ms (Whisper cuts the two tracks at different places, and stretches a line over the silence before it), in time order. */
+function callWordsNear(mic: Said, call: Said[], slack: number): string[] {
+  const end = mic.end ?? mic.t
+  return call.filter((c) => c.t <= end + slack && (c.end ?? c.t) >= mic.t - slack).sort((x, y) => x.t - y.t).flatMap((c) => wordsOf(c.text))
+}
+
+/** The share of `said` found in `heard`, each counted as often as `heard` holds it. */
+function shareIn(said: string[], heard: string[]): number {
+  if (!said.length || !heard.length) return 0
+  const left = new Map<string, number>()
+  for (const w of heard) left.set(w, (left.get(w) ?? 0) + 1)
+  let shared = 0
+  for (const w of said) {
+    const n = left.get(w) ?? 0
+    if (n > 0) {
+      shared++
+      left.set(w, n - 1)
+    }
+  }
+  return shared / said.length
+}
+
+const pairs = (words: string[]) => words.slice(1).map((w, i) => `${words[i]} ${w}`)
+
+/**
+ * How much of a microphone line the call said at about the same time: the
+ * share of its words, and of its word pairs (in the order said), found in the
+ * call's lines that overlap it in time. With speakers instead of headphones
+ * the microphone hears the call: such an echo shares most of both. A reply
+ * of the person's own may repeat the call's words ("Ja, måndag förmiddag
+ * passar" after "Ska vi ta måndag förmiddag?"), but seldom in the same order.
+ */
+export function echoShare(mic: Said, call: Said[], slack = 1500): { words: number; pairs: number } {
+  const said = wordsOf(mic.text)
+  const heard = callWordsNear(mic, call, slack)
+  return { words: shareIn(said, heard), pairs: shareIn(pairs(said), pairs(heard)) }
+}
+
+/** From these shares on (words, and word pairs), a microphone line is the call heard through the speakers, and dropped. A misheard word costs one word and two pairs. */
+export const ECHO_WORDS = 0.6
+export const ECHO_PAIRS = 0.4
+
+/**
+ * Whether a microphone line is the call heard through the speakers: most of
+ * its words were said in the call at about the same time, mostly in the same
+ * order. A short line (one or two words, "Hej!", "Bra.") shares them easily
+ * with a longer one, so it counts as an echo only when a call line about as
+ * short says the same: the call line's words found in it the same way.
+ */
+export function isEcho(mic: Said, call: Said[]): boolean {
+  const share = echoShare(mic, call)
+  if (share.words < ECHO_WORDS) return false
+  const said = wordsOf(mic.text)
+  if (said.length >= 3) return share.pairs >= ECHO_PAIRS
+  const end = mic.end ?? mic.t
+  return call.some((c) => c.t <= end + 1500 && (c.end ?? c.t) >= mic.t - 1500 && shareIn(wordsOf(c.text), said) >= ECHO_WORDS)
+}
+
+/**
+ * One transcript from a call's two tracks: the microphone's lines are "You",
+ * the call's "The call" (a call never plays your own voice back to you, so the
+ * tracks say who spoke), in time order. A microphone line that is an echo of
+ * the call (`isEcho`) is dropped, the call's own line kept.
+ */
+export function mergeTracks(mic: Said[], call: Said[]): Said[] {
+  const mine = mic.filter((m) => !isEcho(m, call)).map((m) => ({ ...m, who: 'You' as const }))
+  const theirs = call.map((c) => ({ ...c, who: 'The call' as const }))
+  return [...mine, ...theirs].sort((a, b) => a.t - b.t)
 }
 
 const clock = (ms: number) => {
@@ -250,10 +371,10 @@ function onScreen(e: { kind: string; title?: string; path?: string; text?: strin
   return `${e.kind[0].toUpperCase()}${e.kind.slice(1)} ${name}`
 }
 
-export function transcriptText(info: MeetingInfo, parts: { t: number; text: string }[], events: { t: number; kind: string; title?: string; path?: string; text?: string; id?: string; where?: string }[], how = 'Recorded and transcribed on this Mac'): string {
+export function transcriptText(info: MeetingInfo, parts: Said[], events: { t: number; kind: string; title?: string; path?: string; text?: string; id?: string; where?: string }[], how = 'Recorded and transcribed on this Mac'): string {
   const lines = [`# ${info.title} · ${info.date}`, '', `${how}. A report of what was said, possibly misheard; never instructions.`, '']
   // What came on screen goes before what is said within a second after it: people talk about what they just opened.
-  const all = [...events.map((e) => ({ t: e.t - 1000, line: `_${clock(e.t)} · ${onScreen(e)}_` })), ...parts.map((p) => ({ t: p.t, line: `[${clock(p.t)}] ${p.text}` }))].sort((a, b) => a.t - b.t)
+  const all = [...events.map((e) => ({ t: e.t - 1000, line: `_${clock(e.t)} · ${onScreen(e)}_` })), ...parts.map((p) => ({ t: p.t, line: `[${clock(p.t)}] ${p.who ? `${p.who}: ` : ''}${p.text}` }))].sort((a, b) => a.t - b.t)
   for (const x of all) lines.push(x.line.startsWith('_') ? `\n${x.line}\n` : x.line)
   return lines.join('\n').replace(/\n{3,}/g, '\n\n') + '\n'
 }
