@@ -22,7 +22,7 @@ In a product's own repo it is the other way around: there the stories are meant 
 This project has a grndwrk map in `.grndwrk/`: thoughts, screens, stories, and comments people made in the running product. Read `.grndwrk/CLAUDE.md` before you change anything in the project, and follow it whatever you were asked:
 
 - Mark what you build or fix as built, with steps to test. Go through the steps yourself first, as written and to the end, in the real product through grndwrk, and end each step you checked in `[automated: <test>]` or `[agent: <how>]`. Never settle it yourself.
-- Before you change how something works or looks, run `npx grndwrk why <file>`. When your change goes against something settled in the map, stop and tell the person what was decided, when and why, with its id, and change it only once they confirm.
+- Before you change how something works or looks, run `npx grndwrk why <file>`. When your change goes against something settled in the map, stop and tell the person what was decided, when and why, with its id. Ask it with your agent's question tool (AskUserQuestion in Claude Code), so the harness shows that the work waits for them, then end your turn and wait. Change it only once they confirm.
 - Put every question you ask the person into the map, as a question in a thread, never only in the chat, and end your reply with a short list of them, each with its id.
 - Tick the stories you build against, and cite their ids in commit messages.
 - Before you start on a screen or a feature, say the first item in `.grndwrk/readiness/focus/` that is not set aside.
