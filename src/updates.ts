@@ -5,6 +5,7 @@ import { GW_DIR, PACKAGE_ROOT, stateDir } from './root.js'
 import { mkdir as mkdirIn, readFile, writeFile } from './store/fs.js'
 import { lineDiff } from './shared/diff.js'
 import { hash, managedFiles, packageVersion, readInstalled, VERSION_KEY } from './init.js'
+import { keptFor, readKept, writeKept } from './rules-kept.js'
 
 /**
  * Two ways a project falls behind, said when grndwrk starts, in the map's
@@ -35,13 +36,14 @@ export interface ChangedRule {
 export async function outdatedRules(projectRoot: string): Promise<{ files: string[]; installedBy: string | null; changed: ChangedRule[] }> {
   const gw = join(projectRoot, GW_DIR)
   const installed = await readInstalled(gw)
+  const kept = await readKept(projectRoot)
   const files: string[] = []
   const changed: ChangedRule[] = []
   for (const f of await managedFiles(projectRoot)) {
     const current = await readFile(f.dest, 'utf8').catch(() => null)
     if (current === f.shipped) continue
     // The person chose Keep mine for this version of grndwrk's: not said again until it changes.
-    if (keptFor(installed, f.key, f.shipped)) continue
+    if (keptFor(kept, f.key, f.shipped, current)) continue
     const rel = relative(projectRoot, f.dest).split('\\').join('/')
     // Missing: new in this grndwrk. One init wrote before and the person deleted stays deleted.
     if (current === null ? !installed[f.key] : installed[f.key] === hash(current)) files.push(rel)
@@ -69,18 +71,15 @@ export interface RuleFile {
   shipped: string
 }
 
-/** Where Keep mine is remembered in commands.json: the version that asked, and a hash of what grndwrk shipped then. */
-export const keepKey = (key: string) => `keep:${key}`
-export const keptFor = (installed: Record<string, string>, key: string, shipped: string) => (installed[keepKey(key)] ?? '').split(' ')[1] === hash(shipped)
-
 export async function ruleFiles(projectRoot: string): Promise<RuleFile[]> {
   const installed = await readInstalled(join(projectRoot, GW_DIR))
+  const keptNow = await readKept(projectRoot)
   const out: RuleFile[] = []
   for (const f of await managedFiles(projectRoot)) {
     const current = await readFile(f.dest, 'utf8').catch(() => null)
     if (current === f.shipped) continue
     const rel = relative(projectRoot, f.dest).split('\\').join('/')
-    const kept = keptFor(installed, f.key, f.shipped)
+    const kept = keptFor(keptNow, f.key, f.shipped, current)
     // One init never wrote and that is there: someone else's file of that name, never grndwrk's to change.
     if (current !== null && !installed[f.key]) continue
     // Installed once and deleted since: the person's choice, as init keeps it.
@@ -109,8 +108,12 @@ export async function chooseRule(projectRoot: string, file: string, choice: 'upd
   if (!f) return null
   const gw = join(projectRoot, GW_DIR)
   const installed = await readInstalled(gw)
-  if (choice === 'keep') installed[keepKey(f.key)] = `${packageVersion()} ${hash(f.shipped)}`
-  else {
+  if (choice === 'keep') {
+    const current = await readFile(f.dest, 'utf8').catch(() => null)
+    if (current === null) return f
+    await writeKept(projectRoot, { ...(await readKept(projectRoot)), [f.key]: `${packageVersion()} ${hash(f.shipped)} ${hash(current)}` })
+    return f
+  } else {
     if (f.state === 'changed') {
       const backup = join(gw, 'backup', 'rules', ...f.file.split('/'))
       await mkdirIn(dirname(backup), { recursive: true })
@@ -119,7 +122,11 @@ export async function chooseRule(projectRoot: string, file: string, choice: 'upd
     await mkdirIn(dirname(f.dest), { recursive: true })
     await writeFile(f.dest, f.shipped)
     installed[f.key] = hash(f.shipped)
-    delete installed[keepKey(f.key)]
+    const kept = await readKept(projectRoot)
+    if (kept[f.key]) {
+      delete kept[f.key]
+      await writeKept(projectRoot, kept)
+    }
   }
   await writeFile(join(gw, 'commands.json'), JSON.stringify(installed, null, 2) + '\n')
   return f
@@ -127,7 +134,9 @@ export async function chooseRule(projectRoot: string, file: string, choice: 'upd
 
 /** "+12 −3 lines" and the first lines that differ, for the terminal. */
 export function differenceSummary(mine: string, theirs: string, lines = 6): string {
-  const d = lineDiff(mine, theirs)
+  // The project's lines may come from a pull request: control, line separator and direction characters never reach the terminal (as in check.ts).
+  const plain = (t: string) => t.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')
+  const d = lineDiff(mine, theirs).map((l) => ({ ...l, text: plain(l.text) }))
   const added = d.filter((l) => l.op === '+').length
   const removed = d.filter((l) => l.op === '-').length
   const shown = d.filter((l) => l.op !== ' ').slice(0, lines).map((l) => `      ${l.op === '+' ? 'grndwrk +' : 'yours   -'} ${l.text.length > 100 ? `${l.text.slice(0, 97)}...` : l.text}`)

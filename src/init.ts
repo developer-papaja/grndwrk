@@ -4,6 +4,7 @@ import { lstat, readdir as readdirRaw, rename, rmdir as rmdirPlain } from 'node:
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, rm, writeFile } from './store/fs.js'
 import { keepOutOfGit } from './store/gitignore.js'
+import { keptFor, readKept } from './rules-kept.js'
 import { basename, dirname, join, relative } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { checkAgentTools, toolsReport } from './agent-tools.js'
@@ -50,7 +51,8 @@ export async function init(projectRoot: string, options: { ask?: (question: stri
   // What init installed, by hash, so a later run can tell an untouched file from an edited one.
   const manifestPath = join(gw, 'commands.json')
   const installed = await readInstalled(gw)
-  const install = (dest: string, shipped: string, key: string, unknown: Unknown) => installManaged({ dest, shipped, key, unknown, installed, gw, say })
+  const kept = await readKept(projectRoot)
+  const install = (dest: string, shipped: string, key: string, unknown: Unknown) => installManaged({ dest, shipped, key, unknown, installed, kept, gw, say })
   for (const f of await managedFiles(projectRoot)) await install(f.dest, f.shipped, f.key, f.unknown)
   await leaveOutOwn(projectRoot, installed, say)
   await addRootRules(projectRoot, installed, say, options.ask)
@@ -480,7 +482,7 @@ export type Unknown = 'backup' | 'keep' | 'review'
  * kept with a notice (rules an agent follows: a change, also one that came in
  * a pull request, is worth a look).
  */
-async function installManaged(o: { dest: string; shipped: string; key: string; unknown: Unknown; installed: Record<string, string>; gw: string; say: (verb: string, path: string) => void }): Promise<void> {
+async function installManaged(o: { dest: string; shipped: string; key: string; unknown: Unknown; installed: Record<string, string>; kept: Record<string, string>; gw: string; say: (verb: string, path: string) => void }): Promise<void> {
   const { dest, shipped, key, unknown, installed, gw, say } = o
   const current = await readFile(dest, 'utf8').catch(() => null)
   if (current === null) {
@@ -489,7 +491,7 @@ async function installManaged(o: { dest: string; shipped: string; key: string; u
     say('created', dest)
   } else if (current === shipped) {
     say('ok', dest)
-  } else if ((installed[`keep:${key}`] ?? '').split(' ')[1] === hash(shipped)) {
+  } else if (keptFor(o.kept, key, shipped, current)) {
     // Keep mine, chosen in the map or at start for this version of grndwrk's (src/updates.ts): asked again once it changes.
     say('kept', dest)
     console.log('           you chose Keep mine for this version of it')

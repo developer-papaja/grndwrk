@@ -9,10 +9,13 @@ import { lineDiff } from '../src/shared/diff.js'
 let root: string
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'gw-updates-'))
+  // Keep mine lives in the per-user folder: a file of the test's own, never the person's.
+  process.env.GRNDWRK_RULES_KEPT_FILE = join(root, 'rules-kept.json')
   vi.spyOn(console, 'log').mockImplementation(() => {})
 })
 afterEach(async () => {
   vi.restoreAllMocks()
+  delete process.env.GRNDWRK_RULES_KEPT_FILE
   await rm(root, { recursive: true, force: true })
 })
 
@@ -133,20 +136,35 @@ describe('rule files that differ, looked at and chosen file by file (n_d4yjtm)',
     expect(await ruleFiles(root)).toEqual([])
   })
 
-  it('remembers Keep mine until grndwrk\'s changes, and init keeps it too', async () => {
+  it('remembers Keep mine on this Mac, for that copy, until grndwrk\'s changes, and init keeps it too', async () => {
     await init(root)
     const file = join(root, '.claude', 'commands', 'topics.md')
     await writeFile(file, 'My topics.\n')
     await chooseRule(root, '.claude/commands/topics.md', 'keep')
     expect((await ruleFiles(root)).map((r) => r.kept)).toEqual([true])
-    expect(JSON.parse(await readFile(manifest(), 'utf8'))['keep:topics.md']).toMatch(new RegExp(`^${packageVersion().replace(/\./g, '\\.')} [0-9a-f]{16}$`))
+    // Never in the project: commands.json is committed, so a pull request could forge a keep.
+    expect(Object.keys(JSON.parse(await readFile(manifest(), 'utf8'))).filter((k) => k.startsWith('keep:'))).toEqual([])
+    const kept = JSON.parse(await readFile(join(root, 'rules-kept.json'), 'utf8'))[root]
+    expect(Object.values(kept)[0]).toMatch(new RegExp(`^${packageVersion().replace(/\./g, '\\.')} [0-9a-f]{16} [0-9a-f]{16}$`))
     expect(await outdatedRules(root)).toMatchObject({ files: [], changed: [] })
     await init(root)
     expect(await readFile(file, 'utf8')).toBe('My topics.\n')
-    // grndwrk's changed since it was kept: asked again.
-    const m = JSON.parse(await readFile(manifest(), 'utf8'))
-    await writeFile(manifest(), JSON.stringify({ ...m, 'keep:topics.md': '0.1.0 0123456789abcdef' }))
+    // The kept copy changed since (by a pull request, say): asked again.
+    await writeFile(file, 'My topics, and something else.\n')
     expect((await ruleFiles(root)).map((r) => r.kept)).toEqual([false])
+    await writeFile(file, 'My topics.\n')
+    expect((await ruleFiles(root)).map((r) => r.kept)).toEqual([true])
+    // A keep written into commands.json counts for nothing.
+    await rm(join(root, 'rules-kept.json'))
+    const m = JSON.parse(await readFile(manifest(), 'utf8'))
+    await writeFile(manifest(), JSON.stringify({ ...m, 'keep:topics.md': `${packageVersion()} 0123456789abcdef` }))
+    expect((await ruleFiles(root)).map((r) => r.kept)).toEqual([false])
+  })
+
+  it('never prints control or direction characters from a rule file to the terminal', () => {
+    const out = differenceSummary('a\u001b]52;c;aGk=\u0007b\u202ec\n', 'x\n')
+    // Newlines join the summary's own lines; nothing else below a space, no C1, no direction marks.
+    expect(out).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/)
   })
 
   it('touches only the files grndwrk installs', async () => {
