@@ -380,7 +380,8 @@ async function waitForButton(keep: () => boolean) {
       if (!command?.rid) continue
       if (command.kind === 'start') {
         // Never longer than the button waits: a browser that holds the microphone back from a tab in the background says nothing.
-        const r = await Promise.race([state.startFromButton(command.title ?? ''), pause(5000).then(() => ({ result: 'timeout' as const }))])
+        const gaveUp = { late: false }
+        const r = await Promise.race([state.startFromButton(command.title ?? '', gaveUp), pause(5000).then(() => ((gaveUp.late = true), { result: 'timeout' as const }))])
         await answerCommand(command.rid, r)
       } else if (command.kind === 'stop' && command.id) {
         await answerCommand(command.rid, { result: (await state.stopFromButton(command.id)) ? 'stopped' : 'failed' })

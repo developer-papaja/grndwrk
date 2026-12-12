@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readdir as readdirPlain } from 'node:fs/promises'
+import { access, constants, readdir as readdirPlain } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { pathPlaces } from './path.js'
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from '../store/fs.js'
 import { keepOutOfGit } from '../store/gitignore.js'
 import { readLocal, writeLocal } from '../store/local.js'
@@ -159,7 +160,8 @@ export async function addLog(gwDir: string, id: string, events: unknown[], only?
     kept.push(line as unknown as LogLine)
   }
   if (lines.length) await appendFile(join(dir(gwDir, id), 'log.jsonl'), lines.join('\n') + '\n')
-  if (kept.length && info.live) meetingHooks.logged?.(gwDir, id, kept)
+  // Only the map's own lines steer live help; a phone or the product's button cannot move it to another card.
+  if (kept.length && info.live && !only) meetingHooks.logged?.(gwDir, id, kept)
   return lines.length
 }
 
@@ -178,8 +180,18 @@ export async function setTranscriberModel(gwDir: string, model: string): Promise
   await writeLocal(gwDir, { ...data, transcriber: { ...((data.transcriber as object) ?? {}), model: path } })
 }
 
-function onPath(name: string): Promise<string | null> {
-  return new Promise((done) => execFile('/usr/bin/which', [name], (err, out) => done(err ? null : out.trim() || null)))
+/** A program on grndwrk's PATH, never one in a package's node_modules (see pathPlaces). */
+async function onPath(name: string): Promise<string | null> {
+  for (const place of pathPlaces(process.env.PATH ?? '')) {
+    const file = join(place, name)
+    try {
+      await access(file, constants.X_OK)
+      return file
+    } catch {
+      // Not here.
+    }
+  }
+  return null
 }
 
 /** A multilingual whisper.cpp model where people keep them; the largest wins, test models never. */

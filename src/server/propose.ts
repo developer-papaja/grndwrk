@@ -1,10 +1,12 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, readFile as readFileFs } from 'node:fs/promises'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { readFile, rename, rm, writeFile } from '../store/fs.js'
 import { cleanText } from '../shared/text.js'
 import { meetingInfo } from './meeting.js'
+import { pathPlaces } from './path.js'
+export { pathPlaces }
 import { setAsideProposals } from '../store/meetings.js'
 import { keepOutOfGit } from '../store/gitignore.js'
 import { PACKAGE_ROOT } from '../root.js'
@@ -92,8 +94,7 @@ function lastLines(text: string, n = 4): string {
 /** `claude` on that PATH, as an absolute path to a file this user may run; never a relative folder. */
 export async function findClaude(path = process.env.PATH ?? ''): Promise<string | null> {
   const names = process.platform === 'win32' ? ['claude.exe'] : ['claude']
-  for (const place of path.split(delimiter)) {
-    if (!place || !isAbsolute(place)) continue
+  for (const place of pathPlaces(path)) {
     for (const name of names) {
       const file = join(place, name)
       try {

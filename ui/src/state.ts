@@ -26,6 +26,8 @@ let micStream: MediaStream | null = null
 let callRecorder: MediaRecorder | null = null
 /** The last microphone refusal came from macOS, not the browser's site setting. */
 let micBySystem = false
+/** grndwrk stopped the meeting this tab records without this tab (its pieces are refused): stopped here without asking grndwrk again. */
+let stoppedElsewhere = false
 let callStream: MediaStream | null = null
 let recTimer: ReturnType<typeof setInterval> | null = null
 /** Pieces of sound go to grndwrk one after another, in the order they were recorded. */
@@ -1489,7 +1491,7 @@ export const state = Alpine.reactive({
    * With a call (`call`, by default the box Also record a call), the call's tab
    * is shared first and its sound recorded as a track of its own (n_jkh6el).
    */
-  async startRecording(title?: string, call?: boolean, live?: boolean): Promise<boolean> {
+  async startRecording(title?: string, call?: boolean, live?: boolean, gaveUp?: { late: boolean }): Promise<boolean> {
     const withLive = live ?? this.recLive
     this.recProblem = ''
     this.recDenied = false
@@ -1516,6 +1518,13 @@ export const state = Alpine.reactive({
         : 'The microphone was not allowed. Allow it for this page in the browser, then start again.'
       return false
     }
+    // The button stopped waiting (the browser asked about the microphone in a tab nobody looked at): a yes given later starts nothing.
+    if (gaveUp?.late) {
+      for (const t of micStream.getTracks()) t.stop()
+      micStream = null
+      dropCall()
+      return false
+    }
     try {
       const m = await startMeetingCall(title ?? this.recTitle, withCall, withLive)
       this.rec = m
@@ -1534,6 +1543,12 @@ export const state = Alpine.reactive({
           const id = this.rec.id
           const start = began
           sending = sending.then(() => sendMeetingAudio(id, e.data, track, start)).catch((err) => {
+            // grndwrk stopped the meeting without this tab (Stop from the button while this tab did not answer): the microphone stops here too.
+            if (/Not recording/i.test(errorText(err))) {
+              stoppedElsewhere = true
+              this.recordingLost()
+              return
+            }
             this.recProblem = errorText(err)
           })
         }
@@ -1581,9 +1596,9 @@ export const state = Alpine.reactive({
    * maybe while it is in the background: the same start as the map's own,
    * the microphone only, without live help. Says what came of it, for the button.
    */
-  async startFromButton(title: string): Promise<{ result: 'started' | 'recording' | 'mic-denied' | 'mic-ask' | 'failed'; id?: string; problem?: string }> {
+  async startFromButton(title: string, gaveUp?: { late: boolean }): Promise<{ result: 'started' | 'recording' | 'mic-denied' | 'mic-ask' | 'failed'; id?: string; problem?: string }> {
     if (recorder && this.rec) return { result: 'recording', id: this.rec.id }
-    const ok = await this.startRecording(title || 'A meeting', false, false)
+    const ok = await this.startRecording(title || 'A meeting', false, false, gaveUp)
     if (ok && this.rec) return { result: 'started', id: this.rec.id }
     if (this.recDenied) return micBySystem ? { result: 'mic-denied', problem: this.recProblem } : { result: 'mic-denied' }
     return { result: 'failed', problem: this.recProblem }
@@ -1636,9 +1651,14 @@ export const state = Alpine.reactive({
     this.recSince = 0
     if (recTimer) clearInterval(recTimer)
     recTimer = null
+    const elsewhere = stoppedElsewhere
+    stoppedElsewhere = false
     try {
-      await stopMeetingCall(m.id)
-      this.flash('Stopped. Transcribing on this Mac; the Inbox says when it is done.')
+      if (elsewhere) this.flash('The meeting was stopped, so the microphone is off. Transcribing on this Mac; the Inbox says when it is done.')
+      else {
+        await stopMeetingCall(m.id)
+        this.flash('Stopped. Transcribing on this Mac; the Inbox says when it is done.')
+      }
     } catch (err) {
       this.flash(errorText(err))
     }

@@ -2582,10 +2582,10 @@
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
     const g = e.code === 'KeyG' || e.key === 'g' || e.key === 'G'
     const m = e.code === 'KeyM' || e.key === 'm' || e.key === 'M'
-    if (!g && !m) return
+    // Hidden in this tab: only Alt+C brings the button back, as it says; these keys are then the page's own again.
+    if (!g && !m || isHidden()) return
     e.preventDefault()
     e.stopImmediatePropagation()
-    if (isHidden()) showButton()
     if (g) return gmenu.style.display === 'block' ? closeMenu(true) : openMenu('main', buttonNow())
     if (meeting && !meeting.lost && !relay) return markMeeting()
     if (!relay && meetInfo.canStart) return openMenu('start', buttonNow())

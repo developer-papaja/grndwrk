@@ -1,7 +1,6 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile as readFileFs } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir as mkdirOwn, mkdtemp, readFile as readFileFs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { readFile, rename, rm, stat, writeFile } from '../store/fs.js'
@@ -16,8 +15,9 @@ import { appendEntry, questions, splitBody } from '../shared/thread.js'
 import { questionLine, waitingKey } from '../shared/waiting.js'
 import { cleanText } from '../shared/text.js'
 import { shippedText } from '../rules.js'
+import { stateDir } from '../root.js'
 import { type LogLine, type MeetingInfo, type Said, type Track, meetingHooks, meetingInfo, mergeTracks, onScreen, trackFile, transcriber, whisperSegments } from './meeting.js'
-import { agentEnv, findClaude, hasRestricted, isMeetingId } from './propose.js'
+import { agentEnv, findClaude, hasRestricted, isMeetingId, pathPlaces } from './propose.js'
 
 /**
  * Live help while going through questions together (n_cwrz7t). Only for a
@@ -101,6 +101,8 @@ interface Session {
   /** Per subject: up to where (ms) the agent has read the talk. */
   read: Map<string, number>
   busy: { key: string; about: string; since: number; child?: ChildProcess } | null
+  /** The agent's process, kept apart from busy so Stop and grndwrk's end always reach it. */
+  child?: ChildProcess | null
   pending: { key: string; trigger: LiveTrigger } | null
   passing: Promise<void> | null
   whisper: ChildProcess | null
@@ -142,8 +144,8 @@ export async function liveProblem(gwDir: string, path = process.env.PATH ?? ''):
 }
 
 async function findOnPath(name: string, path: string): Promise<string | null> {
-  for (const place of path.split(':')) {
-    if (place && existsSync(join(place, name))) return join(place, name)
+  for (const place of pathPlaces(path)) {
+    if (existsSync(join(place, name))) return join(place, name)
   }
   return existsSync(`/opt/homebrew/bin/${name}`) ? `/opt/homebrew/bin/${name}` : null
 }
@@ -173,11 +175,18 @@ export async function startLive(gwDir: string, store: NodeStore, id: string, opt
 /** Stop live help: its transcribing and its agent end at once; what was heard goes, the suggestions stay. */
 export async function stopLive(gwDir: string, id: string): Promise<void> {
   const s = sessions.get(keyOf(gwDir, id))
-  if (!s) return
+  if (!s) {
+    // A meeting stopped after grndwrk restarted: no session, but what was heard still goes.
+    if (!isMeetingId(id)) return
+    for (const f of ['live-mic.wav', 'live-call.wav', 'live-mic.json', 'live-call.json']) await rm(join(folder(gwDir, id), f), { force: true })
+    const kept = await readLive(gwDir, id)
+    if (kept.heard?.length || kept.done) await writeLive(gwDir, id, { suggestions: kept.suggestions })
+    return
+  }
   s.stopped = true
   sessions.delete(keyOf(gwDir, id))
   if (s.timer) clearInterval(s.timer)
-  for (const child of [s.busy?.child, s.whisper]) child?.kill('SIGKILL')
+  for (const child of [s.busy?.child, s.child, s.whisper]) child?.kill('SIGKILL')
   s.busy = null
   s.pending = null
   await s.passing?.catch(() => {})
@@ -197,7 +206,7 @@ export function stopAllLive(): void {
   for (const s of sessions.values()) {
     s.stopped = true
     if (s.timer) clearInterval(s.timer)
-    for (const child of [s.busy?.child, s.whisper]) child?.kill('SIGKILL')
+    for (const child of [s.busy?.child, s.child, s.whisper]) child?.kill('SIGKILL')
   }
   sessions.clear()
 }
@@ -362,7 +371,8 @@ async function passTrack(s: Session, track: Track, ffmpeg: string, whisper: stri
   const out = join(d, `live-${track}`)
   try {
     // The part from where the last pass stopped; ffmpeg reads a recording that is still growing.
-    await runTool(s, ffmpeg, ['-y', '-loglevel', 'error', '-ss', (from / 1000).toFixed(3), '-i', file, '-ar', '16000', '-ac', '1', wav], 30_000, false)
+    // At most 45 seconds a pass, so a backlog is worked off a piece at a time and never grows past Whisper's minute.
+    await runTool(s, ffmpeg, ['-y', '-loglevel', 'error', '-ss', (from / 1000).toFixed(3), '-i', file, '-t', '45', '-ar', '16000', '-ac', '1', wav], 30_000, false)
     const pcm = await readFileFs(wav)
     const len = Math.max(0, Math.round(((pcm.length - 44) / 32000) * 1000))
     if (len < 1500) return []
@@ -372,12 +382,22 @@ async function passTrack(s: Session, track: Track, ffmpeg: string, whisper: stri
       s.done[track] = from + Math.max(0, len - 500)
       return []
     }
-    await runTool(s, whisper, ['-m', model, '-l', 'auto', '-f', wav, '-oj', '-of', out, '-np'], 60_000, true)
+    try {
+      await runTool(s, whisper, ['-m', model, '-l', 'auto', '-f', wav, '-oj', '-of', out, '-np'], 60_000, true)
+    } catch (err) {
+      // A piece Whisper could not read is passed over, so the next pass does not try the same sound again forever.
+      s.done[track] = from + Math.max(0, len - 1500)
+      throw err
+    }
     const segs = whisperSegments(JSON.parse(await readFile(`${out}.json`, 'utf8')), 0)
     // A segment that ends a sentence is whole even at the very end; one cut off by the end of the sound waits.
     const whole = segs.filter((x, i) => (x.end ?? x.t) <= len - 1200 || (i === segs.length - 1 && /[.!?…]$/.test(x.text.trim())))
     const keep = whole.length ? whole : len > 12_000 ? segs : []
-    if (!keep.length) return []
+    if (!keep.length) {
+      // Sound with no words in it (a fan, music, typing): passed over once it is long, never read again.
+      if (len > 12_000) s.done[track] = from + Math.max(0, len - 1500)
+      return []
+    }
     s.done[track] = from + (keep.at(-1)!.end ?? keep.at(-1)!.t)
     const offset = s.info.tracks?.[track] ?? 0
     return keep
@@ -468,8 +488,9 @@ export async function livePrompt(parts: Record<'LANGUAGE' | 'SUBJECT' | 'ABOUT' 
   // Through the shared paragraphs like every shipped prompt (src/rules.ts); it names none today, since they speak of the map's files and this agent has no tools.
   const text = shippedText('templates/live.md')
   // Nothing from the map or the talk may close the block it sits in.
-  const safe = (v: string) => defuse(cleanText(v, true)).replace(/<\/?(subject|what_it_is_about|earlier_in_its_thread|on_screen|already_suggested|transcript)>/gi, '')
-  return text.replace(/\{\{(LANGUAGE|SUBJECT|ABOUT|THREAD|SCREEN|EARLIER|TRANSCRIPT)\}\}/g, (_m, k: keyof typeof parts) => (k === 'LANGUAGE' ? parts[k] : safe(parts[k])))
+  // No tag at all can be written by what is filled in: every "<" becomes a look-alike, so no block is closed or opened however it is spelled.
+  const safe = (v: string) => defuse(cleanText(v, true)).replace(/</g, '‹')
+  return text.replace(/\{\{(LANGUAGE|SUBJECT|ABOUT|THREAD|SCREEN|EARLIER|TRANSCRIPT)\}\}/g, (_m, k: keyof typeof parts) => safe(parts[k]).replace(/\s+/g, k === 'LANGUAGE' ? ' ' : '$&'))
 }
 
 /** The schema the agent answers in. */
@@ -490,8 +511,8 @@ export const LIVE_SCHEMA = JSON.stringify({
 })
 
 /** What the agent is given: nothing to run, read or write, only the prompt; outside the project, so no repository's CLAUDE.md is read. */
-export function liveArgs(prompt: string): string[] {
-  return ['-p', prompt, '--restricted', '--tools', '', '--permission-mode', 'dontAsk', '--disallowedTools', 'Bash,Read,Glob,Grep,Edit,Write,WebFetch,WebSearch,NotebookEdit,mcp__*', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json', '--json-schema', LIVE_SCHEMA]
+export function liveArgs(): string[] {
+  return ['-p', '--restricted', '--tools', '', '--permission-mode', 'dontAsk', '--disallowedTools', 'Bash,Read,Glob,Grep,Edit,Write,WebFetch,WebSearch,NotebookEdit,mcp__*', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json', '--json-schema', LIVE_SCHEMA]
 }
 
 /** The agent's answer, checked: known kinds, short plain text, picks only from the question's own options. */
@@ -557,9 +578,19 @@ async function runAgent(s: Session, key: string, why: LiveTrigger): Promise<void
       EARLIER: earlier,
       TRANSCRIPT: transcript,
     })
-    emptyDir ??= await mkdtemp(join(tmpdir(), 'grndwrk-live-'))
-    const child = spawn(claude, liveArgs(prompt), { cwd: emptyDir, env: agentEnv(s.path), stdio: ['ignore', 'pipe', 'pipe'], shell: false, windowsHide: true })
+    // An empty folder of this user's own (never the shared /tmp on Linux, where someone else could put a CLAUDE.md above it).
+    if (!emptyDir) {
+      await mkdirOwn(join(stateDir(), 'live'), { recursive: true, mode: 0o700 })
+      emptyDir = await mkdtemp(join(stateDir(), 'live', 'run-'))
+    }
+    // Stopped while getting ready: nothing is started after Stop.
+    if (s.stopped) return
+    // The prompt goes in on stdin, never as an argument another user of this Mac could read in the process list.
+    const child = spawn(claude, liveArgs(), { cwd: emptyDir, env: agentEnv(s.path), stdio: ['pipe', 'pipe', 'pipe'], shell: false, windowsHide: true })
+    s.child = child
     if (s.busy) s.busy.child = child
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(prompt)
     const readTo = lastEnd
     let out = ''
     let err = ''
@@ -571,6 +602,7 @@ async function runAgent(s: Session, key: string, why: LiveTrigger): Promise<void
       child.once('close', (c) => done(c))
     })
     clearTimeout(timer)
+    if (s.child === child) s.child = null
     if (s.stopped) return
     if (code !== 0) throw new Error(code === null ? `it took more than ${Math.round(s.timeout / 1000)} seconds` : plain(err.split('\n').filter(Boolean).slice(-1)[0] ?? `exited with ${code}`, 200))
     s.read.set(key, readTo)
