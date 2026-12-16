@@ -94,6 +94,28 @@ describe('questions waiting for someone', () => {
     expect((await readProject(gw)).data.people).toEqual(['Person 1'])
   })
 
+  it('updates individual people on an existing mark and moves all names with the privacy setting', async () => {
+    await setPersonalInfo(gw, 'yes')
+    const input = { on: 'n_abc123', question: Q }
+    const original = await setWaiting(gw, { ...input, for: 'Person 1' })
+    const select = (name: string, selected = true) => setWaiting(gw, { ...input, person: { name, selected } })
+    await Promise.all([select('Person 2'), select('Person 3'), select('person 1')])
+    const [file] = await marks()
+    expect(await mark(file)).toMatchObject({ for: ['Person 1', 'Person 2', 'Person 3'], since: original.items[0].since })
+
+    await setPersonalInfo(gw, 'no')
+    expect(await mark(file)).not.toHaveProperty('for')
+    expect((await readProject(gw)).data.people).toBeUndefined()
+    expect((await readWaiting(gw)).items[0].for).toEqual(['Person 1', 'Person 2', 'Person 3'])
+    expect((await select('person 2', false)).items[0].for).toEqual(['Person 1', 'Person 3'])
+    await setPersonalInfo(gw, 'yes')
+    expect(await mark(file)).toMatchObject({ for: ['Person 1', 'Person 3'] })
+    await select('Person 1', false)
+    expect(await mark(file)).toMatchObject({ for: 'Person 3' })
+    await select('Person 3', false)
+    expect(await mark(file)).not.toHaveProperty('for')
+  })
+
   it('leaves this Mac untouched for a project that never named anyone', async () => {
     await setPersonalInfo(gw, 'no')
     await setWaiting(gw, { on: 'n_abc123', question: Q })
@@ -154,6 +176,10 @@ describe('the waiting API', () => {
     expect((await post('/api/waiting', { on: '../x', question: Q })).status).toBe(400)
     expect((await post('/api/waiting', { on: n.id, question: '' })).status).toBe(400)
     expect((await post('/api/waiting', { on: n.id, question: Q, for: 3 })).status).toBe(400)
+    expect((await post('/api/waiting', { on: n.id, question: Q, person: { name: 'Person 2', selected: 'yes' } })).status).toBe(400)
+    const selected = await post('/api/waiting', { on: n.id, question: Q, person: { name: 'Person 2', selected: true } })
+    expect(selected.status).toBe(200)
+    expect((await selected.json()).items[0].for).toEqual(['Person 1', 'Person 2'])
   })
 
   it('marks a blocking gap, and refuses a gap that does not block or is not there', async () => {

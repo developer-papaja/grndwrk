@@ -2235,23 +2235,23 @@
                                         <div x-show="$store.gw.waitingMenu === wi.key" x-transition.opacity.duration.100ms class="menu-pop left-0 top-8 w-60">
                                           <template x-for="p in $store.gw.waiting.people" :key="p">
                                             <div class="flex items-center gap-0.5">
-                                              <button class="menu-item min-w-0 flex-1" @click="$store.gw.setWaitingFor(wi, p)">
+                                              <button class="menu-item min-w-0 flex-1" :aria-pressed="$store.gw.isWaitingFor(wi, p)" :disabled="$store.gw.waitingSaving" @click="$store.gw.selectWaitingPerson(wi, p, !$store.gw.isWaitingFor(wi, p))">
                                               <span class="min-w-0 flex-1 truncate" x-text="p"></span>
-                                              <svg x-show="$store.gw.waitingFor(wi) === p" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
+                                              <svg x-show="$store.gw.isWaitingFor(wi, p)" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                                               </button>
                                               <!-- Starts a meeting on this person's questions; it sets nothing on this one -->
                                               <button x-show="$store.gw.personCount(p)" type="button" class="grid size-7 shrink-0 place-items-center rounded-full text-rose-400 hover:bg-rose-500/10" :aria-label="$store.gw.personWords(p).pill" :title="$store.gw.personWords(p).pill" @click="$store.gw.meetOn('@' + p)"><svg class="size-4"><use href="#i-mic" /></svg></button>
                                             </div>
                                           </template>
-                                          <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.setWaitingFor(wi, $store.gw.waitingName.trim())">
+                                          <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.selectWaitingPerson(wi, $store.gw.waitingName.trim())">
                                             <input x-model="$store.gw.waitingName" maxlength="60" placeholder="New name" class="min-w-0 flex-1 rounded-md border border-line bg-shade/20 px-2 py-1 text-body text-fog outline-none focus:border-accent/60" />
-                                            <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim()">Add</button>
+                                            <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim() || $store.gw.waitingSaving">Add</button>
                                           </form>
-                                          <button class="menu-item" @click="$store.gw.setWaitingFor(wi, null)">
+                                          <button class="menu-item" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(wi)">
                                             <span class="min-w-0 flex-1"><span class="block">Waiting for an answer</span><span class="block text-body text-fog/45">From someone, not named</span></span>
                                             <svg x-show="$store.gw.waitingOf(wi) && !$store.gw.waitingOf(wi).for" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                                           </button>
-                                          <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" @click="$store.gw.setWaitingFor(wi, null, true)">Not waiting</button>
+                                          <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(wi, true)">Not waiting</button>
                                         </div>
                                       </div>
                                       <span class="flex-1"></span>
@@ -2850,23 +2850,23 @@
                                     <div x-show="$store.gw.waitingMenu === wi.key" x-transition.opacity.duration.100ms class="menu-pop left-0 top-8 w-60">
                                       <template x-for="p in $store.gw.waiting.people" :key="p">
                                         <div class="flex items-center gap-0.5">
-                                          <button class="menu-item min-w-0 flex-1" @click="$store.gw.setWaitingFor(wi, p)">
+                                          <button class="menu-item min-w-0 flex-1" :aria-pressed="$store.gw.isWaitingFor(wi, p)" :disabled="$store.gw.waitingSaving" @click="$store.gw.selectWaitingPerson(wi, p, !$store.gw.isWaitingFor(wi, p))">
                                           <span class="min-w-0 flex-1 truncate" x-text="p"></span>
-                                          <svg x-show="$store.gw.waitingFor(wi) === p" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
+                                          <svg x-show="$store.gw.isWaitingFor(wi, p)" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                                           </button>
                                           <!-- Starts a meeting on this person's questions; it sets nothing on this one -->
                                           <button x-show="$store.gw.personCount(p)" type="button" class="grid size-7 shrink-0 place-items-center rounded-full text-rose-400 hover:bg-rose-500/10" :aria-label="$store.gw.personWords(p).pill" :title="$store.gw.personWords(p).pill" @click="$store.gw.meetOn('@' + p)"><svg class="size-4"><use href="#i-mic" /></svg></button>
                                         </div>
                                       </template>
-                                      <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.setWaitingFor(wi, $store.gw.waitingName.trim())">
+                                      <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.selectWaitingPerson(wi, $store.gw.waitingName.trim())">
                                         <input x-model="$store.gw.waitingName" maxlength="60" placeholder="New name" class="min-w-0 flex-1 rounded-md border border-line bg-shade/20 px-2 py-1 text-body text-fog outline-none focus:border-accent/60" />
-                                        <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim()">Add</button>
+                                        <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim() || $store.gw.waitingSaving">Add</button>
                                       </form>
-                                      <button class="menu-item" @click="$store.gw.setWaitingFor(wi, null)">
+                                      <button class="menu-item" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(wi)">
                                         <span class="min-w-0 flex-1"><span class="block">Waiting for an answer</span><span class="block text-body text-fog/45">From someone, not named</span></span>
                                         <svg x-show="$store.gw.waitingOf(wi) && !$store.gw.waitingOf(wi).for" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                                       </button>
-                                      <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" @click="$store.gw.setWaitingFor(wi, null, true)">Not waiting</button>
+                                      <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(wi, true)">Not waiting</button>
                                     </div>
                                   </div>
                                   <span class="flex-1"></span>
@@ -4119,7 +4119,7 @@
                   </div>
                   <div x-show="d.notesHtml" class="report text-body" @click="$store.gw.openIdLink($event)" x-markup="d.notesHtml"></div>
                   <div x-show="d.earlier.length">
-                    <span class="label">Before the question</span>
+                    <span class="label">Thread</span>
                     <template x-for="(e, j) in d.earlier" :key="j">
                       <div class="mb-1.5">
                         <span class="text-body" :class="e.who === 'you' ? 'text-fog/70' : 'text-accent'" x-text="(e.who === 'you' ? $store.gw.youLabel(e) : 'Agent') + ' · ' + e.date"></span>
@@ -4140,6 +4140,12 @@
                   <p x-show="!d.notesHtml && !d.earlier.length && !d.purpose && !d.links.length" class="text-fog/45">Nothing more is written about it yet.</p>
                 </div>
               </template>
+              <template x-for="(note, j) in $store.gw.inboxNotes(item)" :key="j">
+                <div class="mt-2 rounded-md border border-line bg-shade/20 px-2.5 py-1.5">
+                  <span class="text-body text-fog/65">Note</span>
+                  <div class="report break-words text-body" x-markup="$store.gw.inboxNoteHtml(note)" @click="$store.gw.openIdLink($event)"></div>
+                </div>
+              </template>
               <div x-data="inboxAnswer" x-effect="takeBack(item)">
               <div x-show="item.options.length" class="mt-3 flex flex-col gap-1">
                 <template x-for="(o, j) in item.options" :key="j">
@@ -4157,7 +4163,7 @@
                   </button>
                 </template>
               </div>
-              <form class="mt-2" @submit.prevent="send(item)">
+              <form class="relative mt-2" @submit.prevent="send(item)">
                 <textarea
                   @paste="$store.gw.picturesInto($store.gw.inboxDrafts, item.key, item.id, $event)"
                   @dragover.prevent @drop.prevent="$store.gw.picturesInto($store.gw.inboxDrafts, item.key, item.id, $event)"
@@ -4167,42 +4173,45 @@
                   :placeholder="item.kind === 'guess' ? 'Not quite: ...' : item.options.length ? 'Your own answer, alone or with what you picked' : 'A sentence is enough'"
                   class="field block min-h-[34px] w-full resize-y"
                 ></textarea>
-                <!-- Pictures and who it waits for on the left, Answer on the right -->
-                <div class="mt-1.5 flex items-center gap-1">
+                <!-- Pictures and who it waits for on the left, reply actions on the right -->
+                <div class="mt-1.5 flex flex-wrap items-center gap-1">
                   <label class="grid h-[34px] w-[34px] shrink-0 cursor-pointer place-items-center rounded-md text-fog/55 hover:bg-tint/5 hover:text-fog" title="Add a picture (or paste or drop one in the box)">
                     <svg class="size-4"><use href="#i-photo" /></svg>
                     <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple class="hidden" @change="$store.gw.picturesInto($store.gw.inboxDrafts, item.key, item.id, $event)" />
                   </label>
                   <button x-show="item.entry >= 0" type="button" class="grid size-7 shrink-0 place-items-center rounded-md" :class="$store.gw.discussOf(item) ? 'bg-amber-300/15 text-amber-300' : 'text-fog/45 hover:bg-tint/8 hover:text-fog'" :aria-pressed="!!$store.gw.discussOf(item)" aria-label="For a discussion" title="For a discussion (D)" @click="$store.gw.toggleDiscuss(item)"><svg x-show="!$store.gw.discussOf(item)" class="size-4"><use href="#i-chats" /></svg><svg x-show="$store.gw.discussOf(item)" class="size-4"><use href="#i-chats-solid" /></svg></button>
-                  <div x-show="item.entry >= 0" class="relative" @click.outside="$store.gw.waitingMenu === item.key && ($store.gw.waitingMenu = '')" @keydown.escape.stop="$store.gw.waitingMenu = ''">
+                  <div x-show="item.entry >= 0" class="sm:relative" @click.outside="$store.gw.waitingMenu === item.key && ($store.gw.waitingMenu = '')" @keydown.escape.stop="$store.gw.waitingMenu = ''">
                     <button type="button" class="flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1.5 text-body" :class="$store.gw.waitingOf(item) ? 'bg-violet-300/15 text-violet-300' : 'text-fog/45 hover:bg-tint/8 hover:text-fog'" :title="$store.gw.waitingLabel(item) || 'Waiting for…'" :aria-label="$store.gw.waitingLabel(item) || 'Waiting for…'" :aria-expanded="$store.gw.waitingMenu === item.key" @click="$store.gw.toggleWaitingMenu(item.key)">
                       <svg class="size-4 shrink-0"><use href="#i-users" /></svg>
-                      <span x-show="$store.gw.waitingShort(item)" class="max-w-32 truncate" x-text="$store.gw.waitingShort(item)"></span>
+                      <span x-show="$store.gw.waitingShort(item)" class="max-w-24 truncate sm:max-w-32" x-text="$store.gw.waitingShort(item)"></span>
                     </button>
-                    <div x-show="$store.gw.waitingMenu === item.key" x-transition.opacity.duration.100ms class="menu-pop left-0 top-8 w-60">
+                    <div x-show="$store.gw.waitingMenu === item.key" x-transition.opacity.duration.100ms class="menu-pop left-0 top-full max-sm:w-full max-sm:min-w-0 sm:top-8 sm:w-60">
                       <template x-for="p in $store.gw.waiting.people" :key="p">
                         <div class="flex items-center gap-0.5">
-                          <button class="menu-item min-w-0 flex-1" @click="$store.gw.setWaitingFor(item, p)">
+                          <button class="menu-item min-w-0 flex-1" :aria-pressed="$store.gw.isWaitingFor(item, p)" :disabled="$store.gw.waitingSaving" @click="$store.gw.selectWaitingPerson(item, p, !$store.gw.isWaitingFor(item, p))">
                           <span class="min-w-0 flex-1 truncate" x-text="p"></span>
-                          <svg x-show="$store.gw.waitingFor(item) === p" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
+                          <svg x-show="$store.gw.isWaitingFor(item, p)" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                           </button>
                           <!-- Starts a meeting on this person's questions; it sets nothing on this one -->
                           <button x-show="$store.gw.personCount(p)" type="button" class="grid size-7 shrink-0 place-items-center rounded-full text-rose-400 hover:bg-rose-500/10" :aria-label="$store.gw.personWords(p).pill" :title="$store.gw.personWords(p).pill" @click="$store.gw.meetOn('@' + p)"><svg class="size-4"><use href="#i-mic" /></svg></button>
                         </div>
                       </template>
-                      <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.setWaitingFor(item, $store.gw.waitingName.trim())">
+                      <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.selectWaitingPerson(item, $store.gw.waitingName.trim())">
                         <input x-model="$store.gw.waitingName" maxlength="60" placeholder="New name" class="min-w-0 flex-1 rounded-md border border-line bg-shade/20 px-2 py-1 text-body text-fog outline-none focus:border-accent/60" />
-                        <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim()">Add</button>
+                        <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim() || $store.gw.waitingSaving">Add</button>
                       </form>
-                      <button class="menu-item" @click="$store.gw.setWaitingFor(item, null)">
+                      <button class="menu-item" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(item)">
                         <span class="min-w-0 flex-1"><span class="block">Waiting for an answer</span><span class="block text-body text-fog/45">From someone, not named</span></span>
                         <svg x-show="$store.gw.waitingOf(item) && !$store.gw.waitingOf(item).for" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                       </button>
-                      <button x-show="$store.gw.waitingOf(item)" class="menu-item text-fog/65" @click="$store.gw.setWaitingFor(item, null, true)">Not waiting</button>
+                      <button x-show="$store.gw.waitingOf(item)" class="menu-item text-fog/65" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(item, true)">Not waiting</button>
                     </div>
                   </div>
                   <span class="flex-1"></span>
-                  <button type="submit" class="h-[34px] rounded-md bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-40" :disabled="(!picked.length && !($store.gw.inboxDrafts[item.key] || '').trim()) || $store.gw.inboxSending === item.key">Answer</button>
+                  <div class="ml-auto flex items-center gap-1">
+                    <button x-show="$store.gw.waitingOf(item)" type="button" class="h-[34px] rounded-md border border-line px-2.5 text-body text-fog hover:bg-tint/8 disabled:opacity-40" :disabled="!($store.gw.inboxDrafts[item.key] || '').trim() || !!$store.gw.inboxSending" title="Save a note and keep the question open" @click="$store.gw.saveInboxNote(item)">Save note</button>
+                    <button type="submit" class="h-[34px] rounded-md bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-40" :disabled="(!picked.length && !($store.gw.inboxDrafts[item.key] || '').trim()) || $store.gw.inboxSending === item.key">Answer</button>
+                  </div>
                 </div>
               </form>
               <div x-show="$store.gw.entryPictures($store.gw.inboxDrafts[item.key] || '').length" class="mt-1.5 flex flex-wrap gap-1.5">
@@ -4690,23 +4699,23 @@
               <div x-show="$store.gw.waitingMenu === wi.key" x-transition.opacity.duration.100ms class="menu-pop left-0 top-8 w-60">
                 <template x-for="p in $store.gw.waiting.people" :key="p">
                   <div class="flex items-center gap-0.5">
-                    <button type="button" class="menu-item min-w-0 flex-1" @click="$store.gw.setWaitingFor(wi, p)">
+                    <button type="button" class="menu-item min-w-0 flex-1" :aria-pressed="$store.gw.isWaitingFor(wi, p)" :disabled="$store.gw.waitingSaving" @click="$store.gw.selectWaitingPerson(wi, p, !$store.gw.isWaitingFor(wi, p))">
                       <span class="min-w-0 flex-1 truncate" x-text="p"></span>
-                      <svg x-show="$store.gw.waitingFor(wi) === p" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
+                      <svg x-show="$store.gw.isWaitingFor(wi, p)" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                     </button>
                     <!-- Starts a meeting on this person's questions; it sets nothing on this gap -->
                     <button x-show="$store.gw.personCount(p)" type="button" class="grid size-7 shrink-0 place-items-center rounded-full text-rose-400 hover:bg-rose-500/10" :aria-label="$store.gw.personWords(p).pill" :title="$store.gw.personWords(p).pill" @click="$store.gw.meetOn('@' + p)"><svg class="size-4"><use href="#i-mic" /></svg></button>
                   </div>
                 </template>
-                <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.setWaitingFor(wi, $store.gw.waitingName.trim())">
+                <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.selectWaitingPerson(wi, $store.gw.waitingName.trim())">
                   <input x-model="$store.gw.waitingName" maxlength="60" placeholder="New name" class="min-w-0 flex-1 rounded-md border border-line bg-shade/20 px-2 py-1 text-body text-fog outline-none focus:border-accent/60" />
-                  <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim()">Add</button>
+                  <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim() || $store.gw.waitingSaving">Add</button>
                 </form>
-                <button class="menu-item" @click="$store.gw.setWaitingFor(wi, null)">
+                <button class="menu-item" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(wi)">
                   <span class="min-w-0 flex-1"><span class="block">Waiting for an answer</span><span class="block text-body text-fog/45">From someone, not named</span></span>
                   <svg x-show="$store.gw.waitingOf(wi) && !$store.gw.waitingOf(wi).for" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                 </button>
-                <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" @click="$store.gw.setWaitingFor(wi, null, true)">Not waiting</button>
+                <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(wi, true)">Not waiting</button>
               </div>
             </div>
             <form x-show="!$store.gw.selectedGap.answered_by" @submit.prevent="$store.gw.answerGap(true)">
@@ -5061,23 +5070,23 @@
                                     <div x-show="$store.gw.waitingMenu === wi.key" x-transition.opacity.duration.100ms class="menu-pop left-0 top-8 w-60">
                                       <template x-for="p in $store.gw.waiting.people" :key="p">
                                         <div class="flex items-center gap-0.5">
-                                          <button class="menu-item min-w-0 flex-1" @click="$store.gw.setWaitingFor(wi, p)">
+                                          <button class="menu-item min-w-0 flex-1" :aria-pressed="$store.gw.isWaitingFor(wi, p)" :disabled="$store.gw.waitingSaving" @click="$store.gw.selectWaitingPerson(wi, p, !$store.gw.isWaitingFor(wi, p))">
                                           <span class="min-w-0 flex-1 truncate" x-text="p"></span>
-                                          <svg x-show="$store.gw.waitingFor(wi) === p" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
+                                          <svg x-show="$store.gw.isWaitingFor(wi, p)" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                                           </button>
                                           <!-- Starts a meeting on this person's questions; it sets nothing on this one -->
                                           <button x-show="$store.gw.personCount(p)" type="button" class="grid size-7 shrink-0 place-items-center rounded-full text-rose-400 hover:bg-rose-500/10" :aria-label="$store.gw.personWords(p).pill" :title="$store.gw.personWords(p).pill" @click="$store.gw.meetOn('@' + p)"><svg class="size-4"><use href="#i-mic" /></svg></button>
                                         </div>
                                       </template>
-                                      <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.setWaitingFor(wi, $store.gw.waitingName.trim())">
+                                      <form class="flex gap-1 px-1.5 py-1" @submit.prevent="$store.gw.waitingName.trim() && $store.gw.selectWaitingPerson(wi, $store.gw.waitingName.trim())">
                                         <input x-model="$store.gw.waitingName" maxlength="60" placeholder="New name" class="min-w-0 flex-1 rounded-md border border-line bg-shade/20 px-2 py-1 text-body text-fog outline-none focus:border-accent/60" />
-                                        <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim()">Add</button>
+                                        <button type="submit" class="rounded-md px-2 text-body text-accent hover:bg-tint/8 disabled:opacity-40" :disabled="!$store.gw.waitingName.trim() || $store.gw.waitingSaving">Add</button>
                                       </form>
-                                      <button class="menu-item" @click="$store.gw.setWaitingFor(wi, null)">
+                                      <button class="menu-item" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(wi)">
                                         <span class="min-w-0 flex-1"><span class="block">Waiting for an answer</span><span class="block text-body text-fog/45">From someone, not named</span></span>
                                         <svg x-show="$store.gw.waitingOf(wi) && !$store.gw.waitingOf(wi).for" class="size-3.5 shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.75 6 6 9-13.5" /></svg>
                                       </button>
-                                      <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" @click="$store.gw.setWaitingFor(wi, null, true)">Not waiting</button>
+                                      <button x-show="$store.gw.waitingOf(wi)" class="menu-item text-fog/65" :disabled="$store.gw.waitingSaving" @click="$store.gw.setWaitingFor(wi, true)">Not waiting</button>
                                     </div>
                                   </div>
                                   <span class="flex-1"></span>
