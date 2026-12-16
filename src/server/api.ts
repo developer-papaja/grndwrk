@@ -786,10 +786,16 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
     // Questions waiting for someone's answer, and whether the map may hold their names.
     if (url.pathname === '/api/waiting' && method === 'GET') return send(res, 200, await readWaiting(ctx.gwDir))
     if (url.pathname === '/api/waiting' && method === 'POST') {
-      const input = (await readBody(req)) as { on?: unknown; question?: unknown; for?: unknown; clear?: unknown }
+      const input = (await readBody(req)) as { on?: unknown; question?: unknown; for?: unknown; person?: unknown; clear?: unknown }
       if (typeof input.on !== 'string' || !WAITING_OWNER.test(input.on)) throw new BadInput('on must be the id of a thought, a screen, a persona or a gap')
       if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > 5000) throw new BadInput('question must be the question asked')
       if (input.for !== undefined && input.for !== null && typeof input.for !== 'string') throw new BadInput('for must be a name, or empty')
+      let person: { name: string; selected: boolean } | undefined
+      if (input.person !== undefined) {
+        const change = input.person as { name?: unknown; selected?: unknown } | null
+        if (typeof change?.name !== 'string' || !change.name.trim() || typeof change.selected !== 'boolean') throw new BadInput('person must have a name and a selection')
+        person = { name: change.name, selected: change.selected }
+      }
       const on = input.on
       // A gap waits only while it blocks; clearing works on any gap still in the map.
       if (on.startsWith('gap_')) {
@@ -802,7 +808,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
           (await listPersonas(ctx.gwDir)).some((p) => p.id === on)
         if (!known) throw new NotFound(on)
       }
-      const out = await setWaiting(ctx.gwDir, { on, question: input.question, for: input.for as string | null | undefined, clear: input.clear === true })
+      const out = await setWaiting(ctx.gwDir, { on, question: input.question, for: input.for as string | null | undefined, person, clear: input.clear === true })
       // Names kept on this Mac change no file in the map: other tabs are told here.
       broadcast({ type: 'file:change', path: 'waiting/' })
       return send(res, 200, out)

@@ -30,7 +30,7 @@ import { createSegment as saveNewSegment, deleteSegment as dropSegment, listSegm
 import { createFeature as saveNewFeature, deleteFeature as dropFeature, listFeatures, updateFeature as saveFeature, type FeatureEdit } from '../../src/store/features'
 import { changeOwnEntry, removeOwnEntry } from '../../src/store/threads'
 import { readDiscuss, readWaiting, setAnswerBy, setDiscuss, setPersonalInfo, setWaiting } from '../../src/store/waiting'
-import { WAITING_OWNER } from '../../src/shared/waiting'
+import { WAITING_OWNER, type Waiting, type WaitingInput } from '../../src/shared/waiting'
 import { today } from '../../src/store/frontmatter'
 import { createView as saveNewView, deleteView as dropView, listViews, updateView as saveView } from '../../src/store/views'
 import type { ViewSettings } from '../../src/shared/views'
@@ -856,9 +856,9 @@ export const deleteNode = (id: string) =>
 
 // Questions waiting for someone's answer. Names the map may not hold stay in this tab only.
 const LOCAL_NAMES = '/local/waiting.json'
-export interface WaitingState { personal_info: 'yes' | 'no' | null; people: string[]; items: { key: string; on: string; question: string; since: string; for?: string; reask?: boolean }[]; by?: Record<string, string> }
+export interface WaitingState { personal_info: 'yes' | 'no' | null; people: string[]; items: Waiting[]; by?: Record<string, string> }
 export const fetchWaiting = () => look(() => readWaiting(ROOT, LOCAL_NAMES)) as Promise<WaitingState>
-export const saveWaiting = (input: { on: string; question: string; for?: string | null; clear?: boolean }) =>
+export const saveWaiting = (input: WaitingInput) =>
   change(async () => {
     if (!WAITING_OWNER.test(input.on)) throw new Error('A question waits on a thought, a screen, a persona or a gap')
     // As on the Mac (src/server/api.ts): a gap waits only while it blocks.

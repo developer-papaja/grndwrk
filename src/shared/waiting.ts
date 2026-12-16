@@ -9,8 +9,8 @@
  *
  *   { "on": "n_k2m4ab", "question": "Which day do bookings open?", "since": "2026-11-09", "for": "Person 1" }
  *
- * `for` is written only when project.md says `personal_info: yes`. Otherwise
- * the name stays on this Mac (grndwrk's per-user folder) and the file says
+ * `for` is a name or a list of names, written only when project.md says
+ * `personal_info: yes`. Otherwise the names stay on this Mac (grndwrk's per-user folder) and the file says
  * only that the question waits for an answer.
  *
  * A blocking gap from /readiness can wait for someone too: its owner is the
@@ -45,9 +45,22 @@ export interface Waiting {
   on: string
   question: string
   since: string
-  for?: string
+  for?: string | string[]
   /** Not understood in a meeting: the agent should ask it again in plainer words (n_izim2g). */
   reask?: boolean
+}
+
+export interface WaitingInput {
+  on: string
+  question: string
+  for?: string | null
+  /** Select or remove one person without changing the others. */
+  person?: { name: string; selected: boolean }
+  clear?: boolean
+}
+
+export function waitingNames(names: Waiting['for']): string[] {
+  return typeof names === 'string' ? [names] : names ?? []
 }
 
 /** Whether the map may hold people's names: yes, no, or not said yet (null, and names stay on this Mac). */
