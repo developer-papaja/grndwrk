@@ -9,6 +9,14 @@
 // a script on the staging page can read it while the page is open, as it
 // could anything on the page. A comment token can only leave comments and
 // read what became of them: never the map.
+//
+// A staging page whose testers are signed in may hand the button their link
+// itself (n_14ess3), so nobody pastes one: `window.__grndwrkStoreLink`, a
+// link or a function that gives one (or a promise of one), set before or
+// after this script loads. The button asks it whenever it has no link, or the
+// store refused the one it has (a login's token ran out), at most every few
+// seconds; an empty answer after it gave one means the tester signed out, and
+// the link goes. Only a link to this store is taken, as when pasted.
 ;(() => {
   const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('')
   const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)))
@@ -25,9 +33,9 @@
   /**
    * `config` is { url, site } from the store: the project's address and the
    * staging site. `keep` holds this browser's link ({ get, put, remove });
-   * `send` is fetch.
+   * `send` is fetch; `given` reads what the page hands over (`__grndwrkStoreLink`).
    */
-  function grndwrkStore(config, keep, send) {
+  function grndwrkStore(config, keep, send, given = () => undefined, now = Date.now) {
     const base = String(config.url).replace(/\/?$/, '/')
     const name = `grndwrk.store:${base}`
     let joined = null
@@ -59,7 +67,45 @@
       return b.commenter
     }
 
-    async function join(link) {
+    // The page's link: asked for when there is none or it was refused (every five seconds at most), else
+    // every half minute to notice a sign-out or another tester; the page can also call leave() at once.
+    let pageAsked = -Infinity
+    let pageAsking = null
+    function fromPage() {
+      if (pageAsking) return pageAsking
+      const j = load()
+      if (j && !refused && !j.byPage) return Promise.resolve()
+      const give = given()
+      if ((give === undefined || give === null) && !j?.byPage) return Promise.resolve()
+      if (now() - pageAsked < (!j || refused ? 5000 : 30000)) return Promise.resolve()
+      pageAsked = now()
+      pageAsking = (async () => {
+        let link
+        try {
+          link = typeof give === 'function' ? await give() : give
+        } catch {
+          return
+        }
+        if (!link) {
+          // Signed out on the page: the link it gave goes with it.
+          if (j?.byPage) {
+            joined = null
+            refused = false
+            keep.remove(name)
+          }
+          return
+        }
+        if (typeof link !== 'string') return
+        const l = parseLink(link)
+        if (j && !refused && l && l.token === j.token) return
+        try {
+          await join(link, true)
+        } catch {}
+      })().finally(() => (pageAsking = null))
+      return pageAsking
+    }
+
+    async function join(link, byPage = false) {
       const l = parseLink(link)
       if (!l) throw new Error('That is not a store link. It looks like grndwrk:store/… : log in to your team\'s store for one.')
       if (l.where !== base.replace(/^https?:\/\//, '')) throw new Error('This link is for another project or store.')
@@ -69,7 +115,7 @@
       } catch (err) {
         throw err instanceof TypeError ? new Error('The store could not be reached from this page. Try again, or ask whether it allows this site.') : err
       }
-      joined = { token: l.token, commenter, joined: new Date().toISOString() }
+      joined = { token: l.token, commenter, joined: new Date().toISOString(), ...(byPage ? { byPage: true } : {}) }
       refused = false
       keep.put(name, JSON.stringify(joined))
       return ''
@@ -77,6 +123,7 @@
 
     /** One file in this browser's own inbox folder, never overwriting one there. */
     async function drop(id, body) {
+      await fromPage()
       const j = load()
       if (!j || refused) return 'join'
       try {
@@ -103,6 +150,7 @@
        * the steps, the round and where it was made.
        */
       async status() {
+        await fromPage()
         const j = load()
         if (!j || refused) return []
         try {
@@ -121,10 +169,12 @@
       },
       shotUrl: `${base}screenshot.js`,
       async joined() {
+        await fromPage()
         return !!load() && !refused
       },
       /** A link is kept, whether or not the store still takes it. */
       async hasLink() {
+        await fromPage()
         return !!load()
       },
       async digits() {
@@ -138,6 +188,7 @@
       },
       /** Whether the store takes this browser's link. */
       async allowed() {
+        await fromPage()
         const j = load()
         if (!j) return false
         try {
@@ -168,5 +219,5 @@
 
   globalThis.__grndwrkStoreFactory = grndwrkStore
   const config = typeof window !== 'undefined' ? window.__grndwrkStoreConfig : undefined
-  if (config) window.__grndwrkStore = grndwrkStore(config, localKeep, (u, o) => fetch(u, { ...o, credentials: 'omit', cache: 'no-store', redirect: 'error' }))
+  if (config) window.__grndwrkStore = grndwrkStore(config, localKeep, (u, o) => fetch(u, { ...o, credentials: 'omit', cache: 'no-store', redirect: 'error' }), () => window.__grndwrkStoreLink)
 })()

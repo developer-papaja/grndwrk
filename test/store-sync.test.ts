@@ -526,6 +526,64 @@ describe('the Comment button on a staging site, straight to the store (overlay/s
     expect(await browser.post({ ...comment, text: 'Another one' })).toBe('asked')
     expect(await browser.joined()).toBe(false)
   })
+
+  it('takes the link the signed-in page hands it, a new one when refused, and lets it go at sign-out (n_14ess3)', async () => {
+    await import('../overlay/store.js')
+    const factory = (globalThis as unknown as { __grndwrkStoreFactory: (c: object, k: object, f: typeof fetch, given: () => unknown, now: () => number) => BrowserStore & { hasLink(): Promise<boolean> } }).__grndwrkStoreFactory
+    const kept = new Map<string, string>()
+    const keep = { get: (k: string) => kept.get(k) ?? null, put: (k: string, v: string) => void kept.set(k, v), remove: (k: string) => void kept.delete(k) }
+    const where = url.replace(/^http:\/\//, '')
+    let clock = 0
+    let page: unknown
+    let asked = 0
+    const browser = factory({ url, site: 'https://staging.clinic.example' }, keep, fetch, () => page, () => clock)
+
+    // Not signed in: nothing is handed over, the button asks for a link as before.
+    expect(await browser.post({ text: 'Hi', screen: '/' })).toBe('join')
+    // Signed in, later, without the page loading again (a single page app): a function that gives the link.
+    page = async () => {
+      asked++
+      return `grndwrk:store/${where}#ct_frontdesk_000001`
+    }
+    clock += 6000
+    expect(await browser.joined()).toBe(true)
+    expect(await browser.post({ text: 'Save visit is hidden', screen: '/visits/3' })).toBe('sent')
+    // Asked again only every half minute while the link works.
+    const before = asked
+    await browser.joined()
+    await browser.status()
+    expect(asked).toBe(before)
+
+    // A link to another store is never taken.
+    kept.clear()
+    const fresh = factory({ url, site: 'https://staging.clinic.example' }, keep, fetch, () => 'grndwrk:store/elsewhere.example/clinic/#ct_frontdesk_000001', () => 0)
+    expect(await fresh.joined()).toBe(false)
+
+    // The login's token ran out: the store refuses it, and the page's new one is taken.
+    tokens = { ct_frontdesk_000002: 'web_stage01' }
+    page = `grndwrk:store/${where}#ct_frontdesk_000002`
+    clock += 31_000
+    expect(await browser.post({ text: 'Another', screen: '/' })).toBe('sent')
+
+    // Signed out: the page hands nothing, and the link it gave goes.
+    page = null
+    clock += 31_000
+    expect(await browser.hasLink()).toBe(false)
+    expect([...kept.keys()]).toEqual([])
+  })
+
+  it('keeps a link the person pasted, whatever the page says', async () => {
+    await import('../overlay/store.js')
+    const factory = (globalThis as unknown as { __grndwrkStoreFactory: (c: object, k: object, f: typeof fetch, given: () => unknown, now: () => number) => BrowserStore & { hasLink(): Promise<boolean>; join(l: string): Promise<string> } }).__grndwrkStoreFactory
+    const kept = new Map<string, string>()
+    const keep = { get: (k: string) => kept.get(k) ?? null, put: (k: string, v: string) => void kept.set(k, v), remove: (k: string) => void kept.delete(k) }
+    const where = url.replace(/^http:\/\//, '')
+    let clock = 0
+    const browser = factory({ url, site: 'https://staging.clinic.example' }, keep, fetch, () => null, () => (clock += 60_000))
+    await browser.join(`grndwrk:store/${where}#ct_frontdesk_000001`)
+    expect(await browser.hasLink()).toBe(true)
+    expect(await browser.joined()).toBe(true)
+  })
 })
 
 describe('what the security review found', () => {

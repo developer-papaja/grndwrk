@@ -11,16 +11,24 @@ import { getStorage } from 'firebase-admin/storage'
 import { onRequest } from 'firebase-functions/https'
 import { readFile } from 'node:fs/promises'
 import { firebaseBackend } from './adapter.mjs'
-import { storeFunction } from './functions.mjs'
+import { signedLogin, storeFunction } from './functions.mjs'
 
 initializeApp()
+
+// A product's own login (n_14ess3): with GRNDWRK_LOGIN_SECRET set (32 characters or more), the
+// product's server signs a `gl1.` token for each signed-in tester (functions.mjs, signedLogin and
+// signLogin), and the staging page hands the Comment button its link. Those testers may only comment.
+// Keep the secret in Secret Manager (`firebase functions:secrets:set GRNDWRK_LOGIN_SECRET`, then add
+// `secrets: ['GRNDWRK_LOGIN_SECRET']` to onRequest below), never in a file in git.
+const login = process.env.GRNDWRK_LOGIN_SECRET ? signedLogin(process.env.GRNDWRK_LOGIN_SECRET) : null
 
 const handle = storeFunction({
   backend: firebaseBackend(getFirestore(), () => getStorage().bucket()),
   // checkRevoked: a member signed out everywhere (or disabled) is refused at once. An account with an
   // email it never proved it owns is refused too: whoever signed up first with a colleague's address
   // would otherwise get the role meant for the colleague.
-  verify: async (token) => {
+  verify: async (token, map) => {
+    if (token.startsWith('gl1.')) return login ? login(token, map) : null
     const t = await getAuth().verifyIdToken(token, true)
     if (t.email && t.email_verified !== true) return null
     return { uid: t.uid }

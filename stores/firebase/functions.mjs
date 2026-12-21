@@ -10,20 +10,86 @@
  *   { role: 'write' | 'read' | 'comment', commenter?: 'dev_ab12cd34', name?: 'Front desk iPad' }
  * A commenter without `commenter` uses its uid. To use your own login, replace `verify`.
  *
+ * A product's own login (n_14ess3): `verify` may also answer
+ * `{ uid, role: 'comment', name? }` for a token the product's login made, so
+ * testers signed in to the staging site comment without being added as
+ * members. Such a user is a commenter and nothing more: no member document is
+ * read for it (a token naming a teammate's uid gets no teammate's role), and
+ * its commenter id is made from its uid. `verify` is given the map, and must
+ * check the token is for it. `signedLogin` below checks one such token format.
+ *
  * A staging site's Comment button calls the store from the browser: the map's
  * `site` (`projects/{map}`, an https origin such as https://staging.vetclinic.example)
  * gets CORS, and only for what a comment token does: hello, PUT inbox/... and GET status/....
  * A 401 or 403 on those calls carries it too, so the page can say why.
  */
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { bytesProblem, COMMENTER, CursorGone, INBOX, INBOX_LIMITS, MAP_ID, MAX_INBOX, pathProblem, storeOver, typeOf } from './adapter.mjs'
 
 /**
  * @typedef {import('./adapter.mjs').Backend} Backend
  * @typedef {import('./adapter.mjs').InboxLimits} InboxLimits
- * @typedef {(token: string) => Promise<{ uid: string } | null>} Verify
- *   Who a Firebase ID token belongs to (firebase-admin's verifyIdToken), or null.
+ * @typedef {{ uid: string, role?: 'comment', name?: string }} Verified
+ * @typedef {(token: string, map?: string) => Promise<Verified | null>} Verify
+ *   Who a token belongs to (a Firebase ID token: firebase-admin's verifyIdToken), or null.
+ *   With `role: 'comment'`, a commenter of the product's own login on `map`, never more.
  */
+
+/**
+ * A product's own login as a commenter: what `verify` answered, when it named
+ * the comment role, as the member it stands for; else null. Its commenter id
+ * comes from a hash of its uid, so any uid the product uses fits the inbox's
+ * pattern and never lands on a member's own commenter id.
+ * @param {Verified | null} user
+ */
+export function loginCommenter(user) {
+  if (user?.role !== 'comment' || typeof user.uid !== 'string' || !user.uid || user.uid.length > 256) return null
+  const name = typeof user.name === 'string' ? user.name.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+  return { role: 'comment', commenter: `login_${createHash('sha256').update(user.uid).digest('hex').slice(0, 32)}`, ...(name ? { name } : {}) }
+}
+
+/**
+ * A verify for one token format a product's server can sign for its signed-in
+ * testers: `gl1.<payload>.<signature>`, both base64url, the payload JSON
+ * `{ map, sub, name?, exp }` (exp in seconds), the signature HMAC-SHA256 of
+ * `gl1.<payload>` with a secret only the product's server and the function
+ * know. Refused unless the map is the one asked for and exp is in the future,
+ * at most 31 days on. Any other token gets null, so the next check runs.
+ * @param {string} secret at least 32 characters
+ * @param {() => number} [now]
+ * @returns {Verify}
+ */
+export function signedLogin(secret, now = Date.now) {
+  if (typeof secret !== 'string' || secret.length < 32) throw new Error('The login secret must be at least 32 characters')
+  return async (token, map) => {
+    const m = /^gl1\.([A-Za-z0-9_-]{1,4000})\.([A-Za-z0-9_-]{43})$/.exec(token)
+    if (!m || !map) return null
+    const want = createHmac('sha256', secret).update(`gl1.${m[1]}`).digest()
+    const got = Buffer.from(m[2], 'base64url')
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return null
+    /** @type {any} */
+    let p
+    try {
+      p = JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8'))
+    } catch {
+      return null
+    }
+    const s = now() / 1000
+    if (!p || p.map !== map || typeof p.sub !== 'string' || !p.sub || typeof p.exp !== 'number' || p.exp <= s || p.exp > s + 31 * 86400) return null
+    return { uid: `${map}:${p.sub}`, role: 'comment', ...(typeof p.name === 'string' ? { name: p.name } : {}) }
+  }
+}
+
+/**
+ * Makes a `gl1.` token, as the product's server would: for tests, and as the
+ * reference for a product written in another language.
+ * @param {string} secret
+ * @param {{ map: string, sub: string, name?: string, exp: number }} payload
+ */
+export function signLogin(secret, payload) {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
+  return `gl1.${body}.${createHmac('sha256', secret).update(`gl1.${body}`).digest('base64url')}`
+}
 
 /** @param {string} key */
 export const keyHash = (key) => createHash('sha256').update(key).digest('hex')
@@ -76,7 +142,7 @@ export function storeFunction({ backend, verify, page, baseUrl: base, limits: ow
       const k = await backend.get(`projects/${map}/keys/${keyHash(bearer)}`)
       return typeof k?.uid === 'string' ? { uid: k.uid } : null
     }
-    return verify(bearer).catch(() => null)
+    return verify(bearer, map).catch(() => null)
   }
 
   /**
@@ -98,8 +164,9 @@ export function storeFunction({ backend, verify, page, baseUrl: base, limits: ow
       uid = k.uid
       from = [own]
     } else {
-      const u = await verify(bearer).catch(() => null)
-      if (!u || !backend.maps) return null
+      const u = await verify(bearer, map).catch(() => null)
+      // A product's own login is a commenter on its map only, never a reader of another.
+      if (!u || u.role === 'comment' || !backend.maps) return null
       uid = u.uid
       from = (await backend.maps()).filter((id) => MAP_ID.test(id)).slice(0, 500)
     }
@@ -148,11 +215,13 @@ export function storeFunction({ backend, verify, page, baseUrl: base, limits: ow
     if (!bearer) return json(401, { error: 'A valid token is required' })
     try {
       let user = await userOf(map, bearer)
-      let member = user ? await backend.get(`projects/${map}/members/${user.uid}`) : null
+      const login = loginCommenter(user)
+      // A product's own login never reads a member document: its uid is the product's word, not the store's.
+      let member = login ?? (user ? await backend.get(`projects/${map}/members/${user.uid}`) : null)
       /** @type {'read' | 'write' | 'comment' | null} */
       let may = member && ['read', 'write', 'comment'].includes(member.role) ? member.role : null
       // Not a member here: a member of a map that reads this one as its team map may read it.
-      if (!may) {
+      if (!may && !login) {
         const via = await readerVia(map, bearer)
         if (via) [user, member, may] = [via, { role: 'read' }, 'read']
       }
@@ -269,7 +338,11 @@ export function storeFunction({ backend, verify, page, baseUrl: base, limits: ow
         if (!only) return json(404, { error: 'This key does not say its map. A new one does.' })
         const k = await backend.get(`projects/${only}/keys/${keyHash(bearer)}`)
         if (typeof k?.uid === 'string') user = { uid: k.uid, only }
-      } else user = await verify(bearer).catch(() => null)
+      } else {
+        const u = await verify(bearer).catch(() => null)
+        // A product's own login reads no map, so it lists none.
+        user = u && u.role !== 'comment' ? u : null
+      }
       if (!user) return json(401, { error: 'A valid token is required' })
       const maps = user.only ? [user.only] : (await backend.maps()).filter((id) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(id)).slice(0, 500)
       const out = []

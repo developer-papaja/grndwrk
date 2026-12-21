@@ -2,7 +2,10 @@
 /**
  * The store's function on this machine, over the Firestore emulator, to try
  * it without a Firebase project. Store keys only (no Firebase Auth), no
- * Storage (files over 900 KB are refused), and only on 127.0.0.1.
+ * Storage (files over 900 KB are refused), and only on 127.0.0.1. With
+ * GRNDWRK_LOGIN_SECRET set, `gl1.` tokens of a product's own login too, as
+ * index.mjs takes them; with GRNDWRK_STORE_URL and a `page/` folder, the page
+ * and the Comment button.
  *
  *   java -jar ~/.cache/firebase/emulators/cloud-firestore-emulator-*.jar --host=127.0.0.1 --port=8080
  *   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 GCLOUD_PROJECT=demo-grndwrk node local.mjs 8090
@@ -10,11 +13,12 @@
  * A map is then at http://127.0.0.1:8090/<map>/, and members.mjs works the
  * same with those two variables set.
  */
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import { firebaseBackend } from './adapter.mjs'
-import { storeFunction } from './functions.mjs'
+import { signedLogin, storeFunction } from './functions.mjs'
 
 if (!process.env.FIRESTORE_EMULATOR_HOST) {
   console.error('Set FIRESTORE_EMULATOR_HOST (and GCLOUD_PROJECT): this runs only against the emulator.')
@@ -23,12 +27,16 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
 const port = Number(process.argv[2] ?? 8090)
 initializeApp({ projectId: process.env.GCLOUD_PROJECT || 'demo-grndwrk' })
 
+const login = process.env.GRNDWRK_LOGIN_SECRET ? signedLogin(process.env.GRNDWRK_LOGIN_SECRET) : null
+
 const handle = storeFunction({
   backend: firebaseBackend(getFirestore(), () => {
     throw new Error('No Storage on this machine: files over 900 KB are not kept')
   }),
-  // Store keys only: there is no Firebase Auth here.
-  verify: async () => null,
+  // Store keys, and a product's own login when its secret is set: there is no Firebase Auth here.
+  verify: async (token, map) => (login && token.startsWith('gl1.') ? login(token, map) : null),
+  page: (name) => readFile(new URL(`./page/${name}`, import.meta.url)).catch(() => null),
+  baseUrl: process.env.GRNDWRK_STORE_URL,
 })
 
 createServer(async (req, res) => {
