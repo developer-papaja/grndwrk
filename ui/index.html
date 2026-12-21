@@ -4094,6 +4094,17 @@
                   </button>
                 </template>
               </div>
+              <!-- What the question is about, as a picture, when the question shows none itself -->
+              <div x-show="$store.gw.inboxPictures(item).length" class="inbox-pictures mt-2 flex flex-wrap gap-2">
+                <template x-for="p in $store.gw.inboxPictures(item)" :key="p.shot.url">
+                  <figure class="flex flex-col gap-1">
+                    <button class="cursor-zoom-in" :title="'Look closer: ' + p.caption" @click="$store.gw.viewShot(p.shot, $store.gw.inboxShotSet(item))">
+                      <img :src="p.shot.url" :alt="p.caption" class="h-24 w-auto max-w-full rounded-md border border-line object-cover object-top hover:border-tint/30" />
+                    </button>
+                    <figcaption class="text-tag text-fog/45" x-text="p.caption"></figcaption>
+                  </figure>
+                </template>
+              </div>
               <p x-show="item.kind === 'guess' && $store.gw.notesOf(item.id)" class="mt-1.5 line-clamp-3 whitespace-pre-line text-body text-fog/55" x-text="$store.gw.notesOf(item.id)"></p>
               <div x-show="$store.gw.entryShots(item.text).length" class="mt-3 flex gap-2">
                 <template x-for="shot in $store.gw.entryShots(item.text)" :key="shot.url">

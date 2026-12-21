@@ -2634,6 +2634,32 @@ ${x.text}` : x.text
     )
     return [...pasted, ...this.entryShots(text)]
   },
+  /**
+   * Pictures that show what an Inbox question is about, when the question
+   * itself shows none: a thought's own pictures (a comment's picture from the
+   * running product), else the picture of its screen; a screen's pictures; the
+   * screens a feature touches. At most three, so the card stays short.
+   */
+  inboxPictures(item: InboxItem): { shot: Shot; caption: string }[] {
+    if (this.entryPictures(item.text || '').length) return []
+    const ofScreen = (s: Screen | undefined, n = 3) => (s ? this.shotsOf(s).slice(0, n).map((shot) => ({ shot, caption: s.title })) : [])
+    let out: { shot: Shot; caption: string }[] = []
+    if (item.kind === 'screen') out = ofScreen(this.screens.find((s) => s.id === item.id), 2)
+    else if (item.kind === 'feature') {
+      const f = this.features.find((x) => x.id === item.id)
+      out = (f?.screens ?? []).flatMap((id) => ofScreen(this.screens.find((s) => s.id === id), 1))
+    } else if (item.kind === 'question' || item.kind === 'guess') {
+      const n = this.nodes[item.id]
+      if (!n) return []
+      const own = this.entryPictures(splitBody(n.body).notes).map((shot) => ({ shot, caption: n.extra?.source === 'app' ? 'As commented' : 'In the thought' }))
+      out = own.length ? own : ofScreen(this.screens.find((s) => s.id === screenOf(n, this.screens)), 1)
+    }
+    return out.slice(0, 3)
+  },
+  /** The Inbox question's pictures alone, to step through when one is opened large. */
+  inboxShotSet(item: InboxItem): Shot[] {
+    return this.inboxPictures(item).map((p) => p.shot)
+  },
   /** Upload pictures for a thought, screen or persona; returns the Markdown that shows them, one per line. */
   async uploadPictures(owner: string, files: File[]): Promise<string> {
     const lines: string[] = []
