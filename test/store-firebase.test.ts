@@ -3,7 +3,7 @@ import { checkStore } from '../src/shared-store/check.js'
 import { HttpStore } from '../src/shared-store/http.js'
 import { CursorGone, pathProblem as grndwrkPathProblem, bytesProblem as grndwrkBytesProblem, INBOX, MAX_INBOX, MAX_PICTURE, MAX_TEXT, type StoreClient } from '../src/shared-store/protocol.js'
 import { bytesProblem, INLINE, pathProblem, storeOver, MAX_INBOX as FB_MAX_INBOX, MAX_PICTURE as FB_MAX_PICTURE, MAX_TEXT as FB_MAX_TEXT, INBOX as FB_INBOX } from '../stores/firebase/adapter.mjs'
-import { keyHash, loginCommenter, loginKey, signedLogin, signLogin, storeFunction } from '../stores/firebase/functions.mjs'
+import { keyHash, loginCommenter, loginKey, noticeOf, signedLogin, signLogin, slackNotify, slackSafe, storeFunction } from '../stores/firebase/functions.mjs'
 import { expectServesPage, PAGE_FILES } from './page-fixture.js'
 
 type Doc = Record<string, unknown>
@@ -589,5 +589,64 @@ describe('the adapter vouches as the function does (n_14ess3)', () => {
     expect(await sync.fullPass()).toMatchObject({ comments: 1 })
     const [n] = (await nodes.list()).filter((x) => x.extra?.source === 'app')
     expect(n.extra).toMatchObject({ from: 'Ada (staging login)', store_commenter: me, url: 'https://staging.vetclinic.example/visits/3' })
+  })
+})
+
+describe('telling the team in Slack (n_05kty7)', () => {
+  const hook = 'https://hooks.slack.com/services/T000/B000/xyz'
+  const sent: { url: string; body: { text: string; unfurl_links: boolean } }[] = []
+  const send = (async (url: string, init: RequestInit) => {
+    sent.push({ url, body: JSON.parse(String(init.body)) })
+    return new Response('ok')
+  }) as unknown as typeof fetch
+
+  it('makes untrusted words safe: no mentions, links, control characters or long text', () => {
+    expect(slackSafe('<!channel> look <https://evil.example|here> & @here', 200)).toBe('&lt;!channel&gt; look &lt;https://evil.example|here&gt; &amp; @\u200bhere')
+    expect(slackSafe('one\nline\u202e', 200)).toBe('one line')
+    expect(slackSafe('x'.repeat(500), 10)).toBe(`${'x'.repeat(9)}…`)
+  })
+
+  it('says what is new: a comment, a fix that works or not, and nothing else', () => {
+    expect(noticeOf({ text: 'Save is hidden', screen: '/visits/3' })).toEqual({ kind: 'comment', page: '/visits/3', text: 'Save is hidden' })
+    expect(noticeOf({ text: 'Hi', url: 'https://staging.vetclinic.example/visits/3?x=1' })).toMatchObject({ page: '/visits/3' })
+    expect(noticeOf({ path: '/api/feedback/tested', body: { works: true } })).toEqual({ kind: 'works', page: '', text: '' })
+    expect(noticeOf({ path: '/api/feedback/tested', body: { works: false, note: 'Still hidden' } })).toEqual({ kind: 'rejected', page: '', text: 'Still hidden' })
+    expect(noticeOf({ path: '/api/feedback/remove', body: {} })).toBeNull()
+    expect(noticeOf({ path: '/api/feedback/meeting', body: {} })).toBeNull()
+  })
+
+  it('posts only to a Slack webhook', () => {
+    expect(() => slackNotify('https://evil.example/hook', send)).toThrow(/hooks\.slack\.com/)
+    expect(() => slackNotify('http://hooks.slack.com/services/x', send)).toThrow(/hooks\.slack\.com/)
+  })
+
+  it('posts each new comment once, with the name the store knows, never on a retry, a refusal or a teammate\'s write', async () => {
+    sent.length = 0
+    const { fetcher, url } = setup({ notify: slackNotify(hook, send), limits: { filesPerHour: 2 } })
+    const put = (path: string, token: string, body: string) => fetcher(new URL(`v1/files/${path}`, url), { method: 'PUT', body, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'If-None-Match': '*' } })
+    const comment = JSON.stringify({ text: 'The weight field is too small <!channel>', screen: '/visits/3', from: 'Someone else' })
+    expect((await put('inbox/uid_phone001/c_00000001.json', 'idtoken-uid_phone001', comment)).status).toBe(201)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].url).toBe(hook)
+    expect(sent[0].body.text).toBe('*Clinic*: Front desk iPad left a comment on /visits/3 · <https://europe-west1-vet-clinic.cloudfunctions.net/store/clinic/|Open the map>\n>The weight field is too small &lt;!channel&gt;')
+    expect(sent[0].body.unfurl_links).toBe(false)
+    // The same file again (a retry) is no new comment.
+    expect((await put('inbox/uid_phone001/c_00000001.json', 'idtoken-uid_phone001', comment)).status).toBe(412)
+    // A tested fix, from the phone.
+    expect((await put('inbox/uid_phone001/r_00000002.json', 'idtoken-uid_phone001', JSON.stringify({ path: '/api/feedback/tested', body: { works: false, note: 'Still small' }, at: 1 }))).status).toBe(201)
+    expect(sent[1].body.text).toMatch(/Front desk iPad tested a fix: still not right.*\n>Still small$/)
+    // Over the limit: refused, and nothing said.
+    expect((await put('inbox/uid_phone001/c_00000003.json', 'idtoken-uid_phone001', comment)).status).toBe(429)
+    // A teammate writing in the inbox is no commenter.
+    expect((await put('inbox/uid_phone001/c_00000004.json', 'idtoken-uid_writer01', comment)).status).toBe(201)
+    expect(sent).toHaveLength(2)
+  })
+
+  it('keeps the comment when Slack fails or does not answer', async () => {
+    const failing = (async () => new Response('no', { status: 500 })) as unknown as typeof fetch
+    const { fetcher, url, as } = setup({ notify: slackNotify(hook, failing) })
+    const res = await fetcher(new URL('v1/files/inbox/uid_phone001/c_00000001.json', url), { method: 'PUT', body: '{"text":"Hi"}', headers: { Authorization: 'Bearer idtoken-uid_phone001', 'Content-Type': 'application/json', 'If-None-Match': '*' } })
+    expect(res.status).toBe(201)
+    expect(await as('idtoken-uid_writer01').read('inbox/uid_phone001/c_00000001.json')).not.toBeNull()
   })
 })

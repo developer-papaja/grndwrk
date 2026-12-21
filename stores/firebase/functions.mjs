@@ -31,6 +31,9 @@ import { bytesProblem, COMMENTER, CursorGone, INBOX, INBOX_LIMITS, MAP_ID, MAX_I
  * @typedef {import('./adapter.mjs').InboxLimits} InboxLimits
  * @typedef {{ uid: string, role?: 'comment', name?: string }} Verified
  * @typedef {(token: string, map?: string) => Promise<Verified | null>} Verify
+ * @typedef {{ map: string, project: string, kind: 'comment' | 'works' | 'rejected', from: string, page: string, text: string, link: string }} Notice
+ * @typedef {(notice: Notice) => Promise<void>} Notify
+ *   Told when a commenter leaves something new (n_05kty7): a comment, or a fix tested on a device.
  *   Who a token belongs to (a Firebase ID token: firebase-admin's verifyIdToken), or null.
  *   With `role: 'comment'`, a commenter of the product's own login on `map`, never more.
  */
@@ -131,12 +134,12 @@ export function baseUrlOf(value) {
 }
 
 /**
- * @param {{ backend: Backend, verify: Verify, page?: PageRead, baseUrl?: string, limits?: Partial<InboxLimits>, now?: () => number }} options
+ * @param {{ backend: Backend, verify: Verify, page?: PageRead, baseUrl?: string, limits?: Partial<InboxLimits>, now?: () => number, notify?: Notify }} options
  *   baseUrl: the store's address (GRNDWRK_STORE_URL in index.mjs), for store.js and GET /v1/projects.
  *   limits: what one comment token may leave (adapter.mjs, INBOX_LIMITS).
  * @returns {(request: Request) => Promise<Response>}
  */
-export function storeFunction({ backend, verify, page, baseUrl: base, limits: own, now = Date.now }) {
+export function storeFunction({ backend, verify, page, baseUrl: base, limits: own, now = Date.now, notify }) {
   const baseUrl = baseUrlOf(base)
   /** @type {InboxLimits} */
   const limits = { ...INBOX_LIMITS, ...own }
@@ -286,6 +289,15 @@ export function storeFunction({ backend, verify, page, baseUrl: base, limits: ow
         if (problem) return withSite(json(413, { error: problem }), site)
         const w = await store.write(path, bytes, { type: 'application/json', create: true, limits, now: now() })
         if ('limited' in w && w.limited) return withSite(json(429, { error: w.limited }), site)
+        // A new one (not a retry of one already there) is said to the team, when the store has somewhere to say it.
+        if (w.ok && notify) {
+          const notice = noticeOf(comment)
+          if (notice) {
+            const doc = await backend.get(`projects/${map}`).catch(() => null)
+            const project = typeof doc?.name === 'string' && doc.name ? doc.name : map
+            await notify({ ...notice, map, project, from: typeof comment.from === 'string' && comment.from ? comment.from : 'Someone', link: baseUrl ? `${baseUrl}${map}/` : '' }).catch((err) => console.error(`Telling the team failed: ${err?.message ?? err}`))
+          }
+        }
         return withSite(w.ok ? json(201, { version: w.version }) : json(412, { version: w.version }), site)
       }
 
@@ -474,6 +486,65 @@ export const isHttpsOrigin = (s) => {
     return u.protocol === 'https:' && u.origin === s
   } catch {
     return false
+  }
+}
+
+/**
+ * What a new inbox file is worth telling the team (n_05kty7): a comment, or a fix tested on a device;
+ * nothing for anything else a device sends (a removal, Show on my Mac, a meeting).
+ * @param {Record<string, unknown>} c
+ * @returns {{ kind: Notice['kind'], page: string, text: string } | null}
+ */
+export function noticeOf(c) {
+  const str = (/** @type {unknown} */ v) => (typeof v === 'string' ? v : '')
+  const pathOf = (/** @type {unknown} */ u) => {
+    try {
+      return typeof u === 'string' ? new URL(u).pathname : ''
+    } catch {
+      return ''
+    }
+  }
+  if (!('path' in c)) return { kind: 'comment', page: str(c.screen) || pathOf(c.url), text: str(c.text) }
+  if (c.path !== '/api/feedback/tested' || !c.body || typeof c.body !== 'object') return null
+  const b = /** @type {Record<string, unknown>} */ (c.body)
+  return { kind: b.works === true ? 'works' : 'rejected', page: '', text: b.works === true ? '' : str(b.note) }
+}
+
+/**
+ * Untrusted words made safe for a Slack message: no control or direction characters, `&`, `<` and `>`
+ * escaped as Slack asks (so no `<!channel>`, no `<link|words>`), `@` kept from mentioning, one line, capped.
+ * @param {string} s
+ * @param {number} max
+ */
+export function slackSafe(s, max) {
+  const one = s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim()
+  const cut = one.length > max ? `${one.slice(0, max - 1)}…` : one
+  return cut.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/@/g, '@\u200b')
+}
+
+/**
+ * A Notify that posts to a Slack incoming webhook (`https://hooks.slack.com/services/...`): one plain
+ * line and the comment's words quoted, never a picture. Gives up after five seconds.
+ * @param {string} webhook
+ * @param {typeof fetch} [send]
+ * @returns {Notify}
+ */
+export function slackNotify(webhook, send = fetch) {
+  const u = new URL(webhook)
+  if (u.protocol !== 'https:' || u.hostname !== 'hooks.slack.com') throw new Error('The Slack webhook is an https://hooks.slack.com/ address')
+  return async (n) => {
+    const who = slackSafe(n.from, 80)
+    const where = n.page ? ` on ${slackSafe(n.page, 120)}` : ''
+    const what = n.kind === 'comment' ? `${who} left a comment${where}` : n.kind === 'works' ? `${who} tested a fix: it works` : `${who} tested a fix: still not right`
+    const words = n.text ? `\n>${slackSafe(n.text, 400)}` : ''
+    const link = n.link && /^https:\/\//.test(n.link) ? ` · <${n.link.replace(/[<>|]/g, '')}|Open the map>` : ''
+    const res = await send(webhook, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: `*${slackSafe(n.project, 80)}*: ${what}${link}${words}`, unfurl_links: false, unfurl_media: false }),
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!res.ok) throw new Error(`Slack answered ${res.status}`)
   }
 }
 

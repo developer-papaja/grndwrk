@@ -5,7 +5,7 @@
  * Storage (files over 900 KB are refused), and only on 127.0.0.1. With
  * GRNDWRK_LOGIN_SECRET set, `gl1.` tokens of a product's own login too, as
  * index.mjs takes them; with GRNDWRK_STORE_URL and a `page/` folder, the page
- * and the Comment button.
+ * and the Comment button; with GRNDWRK_SLACK_WEBHOOK, Slack is told of new comments.
  *
  *   java -jar ~/.cache/firebase/emulators/cloud-firestore-emulator-*.jar --host=127.0.0.1 --port=8080
  *   FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 GCLOUD_PROJECT=demo-grndwrk node local.mjs 8090
@@ -18,7 +18,7 @@ import { createServer } from 'node:http'
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
 import { firebaseBackend } from './adapter.mjs'
-import { signedLogin, storeFunction } from './functions.mjs'
+import { signedLogin, slackNotify, storeFunction } from './functions.mjs'
 
 if (!process.env.FIRESTORE_EMULATOR_HOST) {
   console.error('Set FIRESTORE_EMULATOR_HOST (and GCLOUD_PROJECT): this runs only against the emulator.')
@@ -37,6 +37,7 @@ const handle = storeFunction({
   verify: async (token, map) => (login && token.startsWith('gl1.') ? login(token, map) : null),
   page: (name) => readFile(new URL(`./page/${name}`, import.meta.url)).catch(() => null),
   baseUrl: process.env.GRNDWRK_STORE_URL,
+  notify: process.env.GRNDWRK_SLACK_WEBHOOK ? slackNotify(process.env.GRNDWRK_SLACK_WEBHOOK) : undefined,
 })
 
 createServer(async (req, res) => {

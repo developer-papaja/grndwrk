@@ -11,7 +11,7 @@ import { getStorage } from 'firebase-admin/storage'
 import { onRequest } from 'firebase-functions/https'
 import { readFile } from 'node:fs/promises'
 import { firebaseBackend } from './adapter.mjs'
-import { signedLogin, storeFunction } from './functions.mjs'
+import { signedLogin, slackNotify, storeFunction } from './functions.mjs'
 
 initializeApp()
 
@@ -21,6 +21,12 @@ initializeApp()
 // Keep the secret in Secret Manager (`firebase functions:secrets:set GRNDWRK_LOGIN_SECRET`, then add
 // `secrets: ['GRNDWRK_LOGIN_SECRET']` to onRequest below), never in a file in git.
 const login = process.env.GRNDWRK_LOGIN_SECRET ? signedLogin(process.env.GRNDWRK_LOGIN_SECRET) : null
+
+// Slack (n_05kty7): with GRNDWRK_SLACK_WEBHOOK set (a Slack incoming webhook, https://hooks.slack.com/...),
+// the team hears of each new comment and each fix tested on a device, never a picture. Keep it in
+// Secret Manager (`firebase functions:secrets:set GRNDWRK_SLACK_WEBHOOK`, then add it to `secrets` in
+// onRequest below), never in a file in git.
+const notify = process.env.GRNDWRK_SLACK_WEBHOOK ? slackNotify(process.env.GRNDWRK_SLACK_WEBHOOK) : undefined
 
 const handle = storeFunction({
   backend: firebaseBackend(getFirestore(), () => getStorage().bucket()),
@@ -40,6 +46,7 @@ const handle = storeFunction({
   baseUrl: process.env.GRNDWRK_STORE_URL,
   // Optional: what one comment token may leave (adapter.mjs, INBOX_LIMITS).
   limits: limitsFromEnv(process.env),
+  notify,
 })
 
 /**
