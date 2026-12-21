@@ -1,7 +1,7 @@
 import { connect } from 'node:net'
 import { markSuspiciousComments } from './feedback.js'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import sirv from 'sirv'
 import { PACKAGE_ROOT } from '../root.js'
 import { NodeStore } from '../store/nodes.js'
@@ -12,14 +12,13 @@ import { Tailnet, tailnetSelf } from './tailnet.js'
 import { rememberApp } from '../store/local.js'
 import { advertise, createLanServer, lanAddresses, pairingCode } from './lan.js'
 import { Devices } from './devices.js'
-import { readProject } from '../store/project.js'
 import { broadcast, NodeSync } from './events.js'
 import { Pairings } from './pairing.js'
 import { handleComments, type CommentsCtx } from './comments.js'
 import { watchgrndwrk } from './watcher.js'
 import { projectRelay } from '../relay/config.js'
 import type { RelaySync } from '../relay/sync.js'
-import { readStoreConfig } from '../shared-store/config.js'
+import { projectName, readStoreConfig } from '../shared-store/config.js'
 import type { StoreSync } from '../shared-store/sync.js'
 
 type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void
@@ -49,7 +48,8 @@ export async function startServer({ gwDir, port, dev, app, appPort, lan, lanPort
     await nodes.sync()
   }
 
-  const project = String((await readProject(gwDir)).data.name ?? 'project')
+  // The name the store is given too: the same as grndwrk store sync's (projectName).
+  const project = await projectName(dirname(gwDir), gwDir)
   // Comments from the iOS package: in the Simulator on this port, from a phone on the LAN port.
   const comments: CommentsCtx = { gwDir, store, nodes, project, uiUrl: `http://localhost:${port}` }
 

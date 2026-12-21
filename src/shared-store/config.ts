@@ -14,7 +14,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { lstat, mkdir, readdir as readdirPlain, readFile as readPlain, realpath, rename, rm as rmPlain, symlink, writeFile as writePlain } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readFile } from '../store/fs.js'
 import { stateDir } from '../root.js'
@@ -335,6 +335,28 @@ export async function loadAdapter(projectRoot: string, adapter: string, project:
       }
     },
   })
+}
+
+/**
+ * Which store a sync state belongs to. An address is the store's (its hello
+ * names the project). An adapter whose settings name the map is that map,
+ * `whole`: never the name grndwrk hands the adapter, which changed with the
+ * command (`store sync` gave the folder's name, `start` project.md's) and with
+ * a rename in the map, and each change started the sync afresh, where the
+ * store's older files win (found 2026-12-21).
+ */
+export function storeIdentity(config: StoreConfig | null): { identity: string; whole?: boolean } {
+  if (!config) return { identity: '' }
+  if ('url' in config) return { identity: config.url }
+  const map = config.settings?.map
+  return map ? { identity: `adapter:${config.adapter}|map:${map}`, whole: true } : { identity: `adapter:${config.adapter}` }
+}
+
+/** The project's name as every command gives it to the store: project.md's `name`, else the folder's. */
+export async function projectName(projectRoot: string, gwDir: string): Promise<string> {
+  const { readProject } = await import('../store/project.js')
+  const name = (await readProject(gwDir)).data.name
+  return typeof name === 'string' && name.trim() ? name.trim() : basename(projectRoot)
 }
 
 /** The project's store, ready to call, or null when the map is only the folder. */

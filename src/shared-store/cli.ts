@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline/promises'
 import { basename, join } from 'node:path'
 import { type CheckResult, checkStore } from './check.js'
-import { adapterSettings, adapterState, allowAdapter, knownHost, loadAdapter, openStore, readStoreConfig, saveToken, type StoreConfig, tokenFor, writeStoreConfig } from './config.js'
+import { adapterSettings, adapterState, allowAdapter, knownHost, loadAdapter, openStore, projectName, readStoreConfig, saveToken, type StoreConfig, storeIdentity, tokenFor, writeStoreConfig } from './config.js'
 import { FIREBASE_ADAPTER } from './firebase-setup.js'
 import { HttpStore } from './http.js'
 import { writePageAssets } from './page.js'
@@ -58,7 +58,7 @@ export async function storeCommand(args: string[], root: string | null, token?: 
         if ((await ask('Allow and run it? [y/N] ')).toLowerCase() !== 'y') return void console.log('Not run.')
         await allowAdapter(root, target)
       }
-      results = await checkStore(await loadAdapter(root, target, basename(root)))
+      results = await checkStore(await loadAdapter(root, target, gwDir ? await projectName(root, gwDir) : basename(root)))
     } else {
       const t = token ?? (await tokenFor(target).catch(() => null)) ?? (await ask('Token for this store (it may write): '))
       if (!t) return void console.error('A token is needed: --token <t>')
@@ -95,7 +95,7 @@ export async function storeCommand(args: string[], root: string | null, token?: 
     // The same as init's "Set one up on Firebase", for a project set up before (n_htewko).
     const { setupFirebase } = await import('./firebase-setup.js')
     if (!process.stdin.isTTY) return void console.error('grndwrk store firebase asks a few questions: run it in a terminal.')
-    const chosen = await setupFirebase(root, ask)
+    const chosen = await setupFirebase(root, ask, { existing: config && 'adapter' in config && config.adapter === FIREBASE_ADAPTER ? config.settings : undefined })
     if (!chosen) return
     console.log('')
     const used = await useStore(root, chosen)
@@ -198,7 +198,8 @@ export async function useStore(root: string, target: string | StoreConfig, token
 
 /** One full pass, said in a line; for `grndwrk store sync` and init. */
 export async function syncOnce(root: string, gwDir: string, options: { allowDeletes?: boolean } = {}) {
-  const project = basename(root)
+  // The same name grndwrk start gives, so switching between them never looks like another store.
+  const project = await projectName(root, gwDir)
   let client: Awaited<ReturnType<typeof openStore>>
   try {
     client = await openStore(root, gwDir, project)
@@ -213,7 +214,7 @@ export async function syncOnce(root: string, gwDir: string, options: { allowDele
   const store = new NodeStore(gwDir)
   const ctx = { gwDir, store, nodes: new NodeSync(() => store.list()), project, uiUrl: '' }
   const config = await readStoreConfig(gwDir)
-  const sync = new StoreSync(gwDir, client, ctx, { identity: config && 'url' in config ? config.url : config ? `adapter:${config.adapter}` : '', allowManyDeletes: options.allowDeletes })
+  const sync = new StoreSync(gwDir, client, ctx, { ...storeIdentity(config), allowManyDeletes: options.allowDeletes })
   const { adviceFor, offerFix } = await import('./firebase-setup.js')
   for (let attempt = 0; ; attempt++) {
     try {

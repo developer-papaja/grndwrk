@@ -9,7 +9,7 @@ import { storeHandler } from '../src/shared-store/http.js'
 import { MemoryStore } from '../src/shared-store/memory.js'
 import type { StoreClient } from '../src/shared-store/protocol.js'
 import { connectStore, StoreSync } from '../src/shared-store/sync.js'
-import { allowAdapter } from '../src/shared-store/config.js'
+import { allowAdapter, storeIdentity } from '../src/shared-store/config.js'
 import { NodeStore } from '../src/store/nodes.js'
 
 let tmp: string
@@ -630,6 +630,25 @@ describe('what the security review found', () => {
     expect(lines.some((l) => /synced with another store before/.test(l))).toBe(true)
     // What only this folder has went to the new store, not away.
     expect((await other.changes({})).changes.map((x) => x.path).sort()).toEqual(['nodes/n_aaaaaa.md', 'nodes/n_bbbbbb.md'])
+  })
+
+  it('an adapter whose settings name the map is that map, whatever name the project has (found 2026-12-21)', async () => {
+    const lines0 = lines.length
+    // An older grndwrk kept the name it gave the adapter: the folder's from store sync, project.md's from start.
+    const a = await machine('a', shared, { identity: 'adapter:tools/grndwrk-firebase/adapter.mjs' })
+    await a.put('nodes/n_aaaaaa.md', card('n_aaaaaa', 'Reminders'))
+    await a.sync.fullPass()
+    expect(JSON.parse((await a.get('store-sync.json'))!).store).toBe('adapter:tools/grndwrk-firebase/adapter.mjs|Clinic')
+    // This grndwrk: the map from store.json. The older state is taken over, not started afresh.
+    const ctx = { gwDir: a.gw, store: a.nodes, nodes: new NodeSync(() => a.nodes.list()), project: 'Vet Clinic, renamed', uiUrl: '' }
+    const now = { log: (l: string) => lines.push(l), ...storeIdentity({ adapter: 'tools/grndwrk-firebase/adapter.mjs', settings: { map: 'clinic-team' } }) }
+    await new StoreSync(a.gw, shared, ctx, now).fullPass()
+    expect(lines.slice(lines0).some((l) => /another store/.test(l))).toBe(false)
+    expect(JSON.parse((await a.get('store-sync.json'))!).store).toBe('adapter:tools/grndwrk-firebase/adapter.mjs|map:clinic-team')
+    // Another map in store.json is another store.
+    const other = { log: (l: string) => lines.push(l), ...storeIdentity({ adapter: 'tools/grndwrk-firebase/adapter.mjs', settings: { map: 'clinic-other' } }) }
+    await new StoreSync(a.gw, new MemoryStore('Other'), ctx, other).fullPass()
+    expect(lines.slice(lines0).some((l) => /synced with another store before/.test(l))).toBe(true)
   })
 
   it('a store that suddenly lacks much of the map is stopped before it empties the folder', async () => {

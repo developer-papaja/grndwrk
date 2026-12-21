@@ -79,6 +79,20 @@ describe('setting up Firebase from init or grndwrk store firebase', () => {
     expect(calls).toContain('gcloud firestore databases create --location=europe-west1 --project=vet-clinic-4f2a')
   })
 
+  it('keeps the map store.json already names, and proposes its project id (grndwrk store firebase in a set-up project)', async () => {
+    const asked: string[] = []
+    const existing = { projectId: 'vet-clinic-4f2a', bucket: 'vet-files', map: 'clinic-team', region: 'europe-west1' }
+    const config = await setupFirebase(root, async (q) => (asked.push(q), ''), { run: run('another-project'), home, source, existing })
+    expect(asked[0]).toBe("Your Firebase project's id [vet-clinic-4f2a]: ")
+    // Never the folder's name (vet-clinic): that would be a new, empty map beside the team's.
+    expect(config?.settings).toEqual(existing)
+  })
+
+  it('takes a map from the folder name only for another Firebase project than store.json names', async () => {
+    const config = await setupFirebase(root, async () => 'vet-other-4f2a', { run: run(), home, source, existing: { projectId: 'vet-clinic-4f2a', map: 'clinic-team' } })
+    expect(config?.settings).toEqual({ projectId: 'vet-other-4f2a', bucket: 'vet-other-4f2a.firebasestorage.app', map: 'vet-clinic' })
+  })
+
   it('asks again for an id that is no project id, and gives up without one', async () => {
     const answers = ['Vet Clinic', 'vc', '']
     expect(await setupFirebase(root, async () => answers.shift() ?? '', { run: run(), home, source })).toBeNull()

@@ -46,11 +46,18 @@ function hasGoogleLogin(home: string): boolean {
   return existsSync(join(config, 'application_default_credentials.json'))
 }
 
-export async function setupFirebase(projectRoot: string, prompt: (q: string) => Promise<string>, o: { run?: Run; home?: string; source?: string } = {}): Promise<StoreConfig | null> {
+/**
+ * `existing`: the settings store.json already gives this adapter. Its map is
+ * kept, never replaced by the folder's name: a team whose map has another id
+ * would otherwise get a new, empty map of its own (found 2026-12-21). Its
+ * project id is the one proposed.
+ */
+export async function setupFirebase(projectRoot: string, prompt: (q: string) => Promise<string>, o: { run?: Run; home?: string; source?: string; existing?: Record<string, string> } = {}): Promise<StoreConfig | null> {
   const exec = o.run ?? run
   const home = o.home ?? homedir()
+  const before = o.existing ?? {}
   const gcloud = await exec('gcloud', ['config', 'get-value', 'project'], { quiet: true })
-  const known = gcloud.code === 0 ? gcloud.out.trim() : ''
+  const known = PROJECT_ID.test(before.projectId ?? '') ? before.projectId! : gcloud.code === 0 ? gcloud.out.trim() : ''
   const proposed = PROJECT_ID.test(known) ? known : ''
 
   console.log("  You need a Firebase project with Firestore turned on (console.firebase.google.com: add a project,\n  then Firestore Database, Create database). Its id is under Project settings.\n")
@@ -86,7 +93,11 @@ export async function setupFirebase(projectRoot: string, prompt: (q: string) => 
   }
   // Firestore's API and its database: the two things a new Firebase project often lacks. Checked, and made when the person says yes.
   if (gcloudThere) await readyFirestore(id, prompt, exec)
-  return { adapter: FIREBASE_ADAPTER, settings: { projectId: id, bucket: `${id}.firebasestorage.app`, map: mapName(projectRoot) } }
+  // What store.json said stays, for the same Firebase project: its map above all, and any other setting.
+  const same = before.projectId === id
+  const map = (same || !before.projectId) && before.map ? before.map : mapName(projectRoot)
+  if (before.map && map === before.map) console.log(`  Keeping the map store.json names: ${map}.`)
+  return { adapter: FIREBASE_ADAPTER, settings: { ...(same ? before : {}), projectId: id, bucket: same && before.bucket ? before.bucket : `${id}.firebasestorage.app`, map } }
 }
 
 const LOGIN_HELP = [

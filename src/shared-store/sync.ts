@@ -24,7 +24,7 @@ import { screensForPhone } from '../shared/screen-context.js'
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from '../store/fs.js'
 import { keepOutOfGit } from '../store/gitignore.js'
 import { BadInput } from '../store/nodes.js'
-import { adapterState, openStore, readStoreConfig, storeStateDir } from './config.js'
+import { adapterState, openStore, readStoreConfig, storeIdentity, storeStateDir } from './config.js'
 import { bytesProblem, type Change, checkChanges, COMMENTER, CursorGone, INBOX, isMapPath, STATUS, StoreBroke, type StoreClient, SYNCED_FILES, SYNCED_FOLDERS, typeOf } from './protocol.js'
 
 export const SYNC_STATE = 'store-sync.json'
@@ -76,6 +76,8 @@ export interface SyncOptions {
   scanEvery?: number
   /** Which store this is (its address, or `adapter:` and its path): versions from another store are never used. */
   identity?: string
+  /** The identity is the whole of it, with the map in it (`storeIdentity`): the project the store's hello names is not added. */
+  whole?: boolean
   /** Let a round delete many files here, once the person said that is right (`grndwrk store sync --allow-deletes`). */
   allowManyDeletes?: boolean
 }
@@ -144,8 +146,12 @@ export class StoreSync {
       if (hello.role === 'comment') throw new NotForSync('This token may only leave comments. Ask for one that may read the map, then run: grndwrk store login')
       // Versions from another store say nothing about this one: what it lacks was never deleted there.
       // Without this, pointing store.json at another store (a pull request can) would delete the folder.
-      const identity = `${this.options.identity ?? ''}|${hello.project}`
-      if (this.state.store !== undefined && this.state.store !== identity) {
+      const base = this.options.identity ?? ''
+      const identity = this.options.whole ? base : `${base}|${hello.project}`
+      // A state an older grndwrk wrote for the same adapter (`adapter:<path>|<a name>`) is this map's: taken over, not started afresh.
+      const adapter = this.options.whole ? base.slice(0, base.indexOf('|map:')) : ''
+      const older = adapter !== '' && this.state.store?.startsWith(`${adapter}|`) === true && !this.state.store.startsWith(`${adapter}|map:`)
+      if (this.state.store !== undefined && this.state.store !== identity && !older) {
         this.log('This map was synced with another store before. Starting afresh with this one: nothing here is deleted, and what only this folder has goes to this store.')
         this.state = { files: {} }
       }
@@ -736,7 +742,7 @@ export async function connectStore(gwDir: string, ctx: CommentsCtx, project: str
   const adapter = 'adapter' in config ? config.adapter : ''
   const sync = new StoreSync(gwDir, client, ctx, {
     log,
-    identity: 'url' in config ? config.url : `adapter:${config.adapter}`,
+    ...storeIdentity(config),
     // A pull may change the adapter: it is not run again until allowed again.
     // Checked before each round and each push: a leave, or store.json naming another store, ends this sync (security audit run-5).
     stillAllowed: async () => {
