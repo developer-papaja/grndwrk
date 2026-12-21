@@ -1,6 +1,7 @@
 import type { SavedView, ViewSettings } from '../../src/shared/views'
 import type { Release } from '../../src/shared/releases'
 import type { ProjectOverview } from '../../src/shared/overview'
+import type { Waiting, WaitingInput } from '../../src/shared/waiting'
 import type { GNode, NodeInput, PairRequest, Persona, PersonaInSegment, PersonaList, PersonaSection, Readiness, Screen, Feature, Segment, ServerEvent, Shared, Story, TailnetDevice } from '../../src/shared/types'
 
 export const OFFLINE_MESSAGE = "Can't reach grndwrk. Is `grndwrk` still running in your terminal?"
@@ -206,9 +207,9 @@ export function subscribe(handlers: {
 }
 
 // Questions waiting for someone's answer (src/store/waiting.ts).
-export interface WaitingState { personal_info: 'yes' | 'no' | null; people: string[]; items: { key: string; on: string; question: string; since: string; for?: string; reask?: boolean }[]; by?: Record<string, string> }
+export interface WaitingState { personal_info: 'yes' | 'no' | null; people: string[]; items: Waiting[]; by?: Record<string, string> }
 export const fetchWaiting = () => request<WaitingState>('GET', '/api/waiting')
-export const saveWaiting = (input: { on: string; question: string; for?: string | null; clear?: boolean }) => request<WaitingState>('POST', '/api/waiting', input)
+export const saveWaiting = (input: WaitingInput) => request<WaitingState>('POST', '/api/waiting', input)
 export interface Discuss { key: string; on: string; question: string; since: string }
 export const saveAnswerBy = (owner: string, run: string, by: string | null) => request<WaitingState>('POST', `/api/threads/${owner}/${run}/by`, { by })
 export const fetchDiscuss = () => request<Discuss[]>('GET', '/api/discuss')

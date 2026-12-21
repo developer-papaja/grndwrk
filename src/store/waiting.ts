@@ -5,7 +5,7 @@ import { readProject, writeFields } from './project.js'
 import { today } from './frontmatter.js'
 import { stateDir } from '../root.js'
 import { byName, entriesWithBy, setEntryBy } from './threads.js'
-import { cleanName, personalInfo, questionLine, WAITING_OWNER, waitingKey, type PersonalInfo, type Waiting } from '../shared/waiting.js'
+import { cleanName, personalInfo, questionLine, WAITING_OWNER, waitingKey, waitingNames, type PersonalInfo, type Waiting, type WaitingInput } from '../shared/waiting.js'
 
 /**
  * Questions waiting for someone (see src/shared/waiting.ts). In the map: one
@@ -27,11 +27,33 @@ export function waitingFile(): string {
 
 interface Local {
   people: string[]
-  for: Record<string, string>
+  for: Record<string, NonNullable<Waiting['for']>>
   /** Who typed an answer, by `<owner>/<run>`, when the map may not hold names (n_j9etd3). */
   by?: Record<string, string>
 }
 type LocalFile = Record<string, Local>
+
+// Waiting marks and answer authors share the same local file.
+let writes: Promise<unknown> = Promise.resolve()
+function writeWaiting<T>(write: () => Promise<T>): Promise<T> {
+  const run = writes.then(write)
+  writes = run.catch(() => {})
+  return run
+}
+
+function storedNames(names: string[]): Waiting['for'] {
+  return names.length > 1 ? names : names[0]
+}
+
+function readNames(value: unknown): Waiting['for'] {
+  const values = Array.isArray(value) ? value : [value]
+  let names: string[] = []
+  for (const raw of values) {
+    const name = typeof raw === 'string' ? cleanName(raw) : ''
+    if (name) names = addName(names, name)
+  }
+  return storedNames(names)
+}
 
 async function readLocalFile(file: string): Promise<LocalFile> {
   try {
@@ -45,7 +67,10 @@ async function readLocalFile(file: string): Promise<LocalFile> {
       out[key] = {
         ...(typed.length ? { by: Object.fromEntries(typed) } : {}),
         people: Array.isArray(people) ? people.filter((p): p is string => typeof p === 'string').map(cleanName).filter(Boolean) : [],
-        for: Object.fromEntries(Object.entries(names && typeof names === 'object' ? names : {}).filter(([, n]) => typeof n === 'string' && cleanName(n)).map(([k, n]) => [k, cleanName(n as string)])),
+        for: Object.fromEntries(Object.entries(names && typeof names === 'object' ? names : {}).flatMap(([key, value]) => {
+          const names = readNames(value)
+          return names ? [[key, names]] : []
+        })),
       }
     }
     return out
@@ -84,8 +109,8 @@ async function readMarks(gwDir: string): Promise<Waiting[]> {
       if (!data || typeof data !== 'object') continue
       const on = FILE.exec(f)![1]
       const w: Waiting = { key: f.slice(0, -'.json'.length), on, question: String(data.question ?? ''), since: String(data.since ?? '') }
-      const name = typeof data.for === 'string' ? cleanName(data.for) : ''
-      if (name) w.for = name
+      const names = readNames(data.for)
+      if (names) w.for = names
       if (data.reask === true) w.reask = true
       out.push(w)
     } catch {
@@ -127,7 +152,7 @@ export async function readWaiting(gwDir: string, file = waitingFile()): Promise<
   const items = (await readMarks(gwDir)).map((w) => (w.for || !local.for[w.key] ? w : { ...w, for: local.for[w.key] }))
   let people = projectPeople(data)
   for (const p of local.people) people = addName(people, p)
-  for (const w of items) if (w.for) people = addName(people, w.for)
+  for (const w of items) for (const name of waitingNames(w.for)) people = addName(people, name)
   return { personal_info: personalInfo(data), people, items, by: local.by ?? {} }
 }
 
@@ -135,37 +160,48 @@ export async function readWaiting(gwDir: string, file = waitingFile()): Promise<
  * Mark a question as waiting for someone (`for` a name), for an answer from
  * anyone (`for` empty or null), or no longer waiting (`clear`).
  */
-export async function setWaiting(
+export function setWaiting(gwDir: string, input: WaitingInput, file = waitingFile()): Promise<WaitingState> {
+  return writeWaiting(() => updateWaiting(gwDir, input, file))
+}
+
+async function updateWaiting(
   gwDir: string,
-  input: { on: string; question: string; for?: string | null; clear?: boolean },
-  file = waitingFile(),
+  input: WaitingInput,
+  file: string,
 ): Promise<WaitingState> {
   // The owner names the file: never anything that could leave the folder.
   if (!WAITING_OWNER.test(input.on)) throw new Error('A question waits on a thought, a screen, a persona or a gap')
   const key = waitingKey(input.on, input.question)
   const local = await readLocal(gwDir, file)
-  const hadLocal = key in local.for
+  const localNames = local.for[key]
   delete local.for[key]
   if (input.clear) {
     await rm(join(folder(gwDir), `${key}.json`), { force: true })
-    if (hadLocal) await writeLocal(gwDir, file, local)
+    if (localNames) await writeLocal(gwDir, file, local)
     return readWaiting(gwDir, file)
   }
   const { data } = await readProject(gwDir)
   const inMap = personalInfo(data) === 'yes'
-  const name = cleanName(input.for ?? '')
   const before = (await readMarks(gwDir)).find((w) => w.key === key)
-  await writeMark(gwDir, { key, on: input.on, question: questionLine(input.question).slice(0, 500), since: before?.since || today(), ...(name && inMap ? { for: name } : {}) })
-  if (name && inMap) {
-    const people = projectPeople(data)
-    const next = addName(people, name)
-    if (next.length !== people.length) await writeFields(gwDir, { people: next })
-  } else if (name) {
-    local.for[key] = name
-    local.people = addName(local.people, name)
+  const name = cleanName(input.person?.name ?? input.for ?? '')
+  let names = name ? [name] : []
+  if (input.person) {
+    if (!name) throw new Error('Enter a name')
+    if (!before && !input.person.selected) return readWaiting(gwDir, file)
+    const current = waitingNames(before?.for ?? localNames)
+    names = input.person.selected ? addName(current, name) : current.filter((p) => p.toLowerCase() !== name.toLowerCase())
   }
-  if (name && !inMap) await writeLocal(gwDir, file, local)
-  else if (hadLocal) await writeLocal(gwDir, file, local)
+  const assigned = storedNames(names)
+  await writeMark(gwDir, { key, on: input.on, question: questionLine(input.question).slice(0, 500), since: before?.since || today(), ...(assigned && inMap ? { for: assigned } : {}) })
+  if (assigned && inMap) {
+    const people = projectPeople(data)
+    const next = names.reduce(addName, people)
+    if (next.length !== people.length) await writeFields(gwDir, { people: next })
+  } else if (assigned) {
+    local.for[key] = assigned
+    local.people = names.reduce(addName, local.people)
+  }
+  if ((assigned && !inMap) || localNames) await writeLocal(gwDir, file, local)
   return readWaiting(gwDir, file)
 }
 
@@ -174,7 +210,11 @@ export async function setWaiting(
  * on no, out of the map's files and project.md onto this Mac; on yes, from
  * this Mac into the map.
  */
-export async function setPersonalInfo(gwDir: string, value: 'yes' | 'no', file = waitingFile()): Promise<WaitingState> {
+export function setPersonalInfo(gwDir: string, value: 'yes' | 'no', file = waitingFile()): Promise<WaitingState> {
+  return writeWaiting(() => movePersonalInfo(gwDir, value, file))
+}
+
+async function movePersonalInfo(gwDir: string, value: 'yes' | 'no', file: string): Promise<WaitingState> {
   const { data } = await readProject(gwDir)
   const local = await readLocal(gwDir, file)
   const marks = await readMarks(gwDir)
@@ -182,7 +222,7 @@ export async function setPersonalInfo(gwDir: string, value: 'yes' | 'no', file =
     for (const w of marks) {
       if (!w.for) continue
       local.for[w.key] = w.for
-      local.people = addName(local.people, w.for)
+      local.people = waitingNames(w.for).reduce(addName, local.people)
       const { for: _, ...rest } = w
       await writeMark(gwDir, rest)
     }
@@ -197,9 +237,9 @@ export async function setPersonalInfo(gwDir: string, value: 'yes' | 'no', file =
   } else {
     let people = projectPeople(data)
     for (const w of marks) {
-      const name = w.for ?? local.for[w.key]
-      if (name) people = addName(people, name)
-      if (!w.for && name) await writeMark(gwDir, { ...w, for: name })
+      const assigned = w.for ?? local.for[w.key]
+      people = waitingNames(assigned).reduce(addName, people)
+      if (!w.for && assigned) await writeMark(gwDir, { ...w, for: assigned })
     }
     for (const p of local.people) people = addName(people, p)
     // Who typed answers: from this Mac into the entry files.
@@ -261,7 +301,11 @@ export async function setDiscuss(gwDir: string, input: { on: string; question: s
  * Say who typed an answer (n_j9etd3), or that no one is named (null): on the
  * entry's own file when the map may hold names, otherwise on this Mac only.
  */
-export async function setAnswerBy(gwDir: string, owner: string, run: string, by: string | null, file = waitingFile()): Promise<WaitingState> {
+export function setAnswerBy(gwDir: string, owner: string, run: string, by: string | null, file = waitingFile()): Promise<WaitingState> {
+  return writeWaiting(() => updateAnswerBy(gwDir, owner, run, by, file))
+}
+
+async function updateAnswerBy(gwDir: string, owner: string, run: string, by: string | null, file: string): Promise<WaitingState> {
   const { data } = await readProject(gwDir)
   const name = by === null ? '' : (byName(cleanName(by)) ?? '')
   const local = await readLocal(gwDir, file)
@@ -294,7 +338,9 @@ export async function setAnswerBy(gwDir: string, owner: string, run: string, by:
  * the waiting marks; a question asked again in other words no longer matches it.
  */
 export async function setReask(gwDir: string, on: string, question: string): Promise<void> {
-  const key = waitingKey(on, question)
-  const before = (await readMarks(gwDir)).find((w) => w.key === key)
-  await writeMark(gwDir, { key, on, question: questionLine(question).slice(0, 500), since: before?.since || today(), ...(before?.for ? { for: before.for } : {}), reask: true })
+  return writeWaiting(async () => {
+    const key = waitingKey(on, question)
+    const before = (await readMarks(gwDir)).find((w) => w.key === key)
+    await writeMark(gwDir, { key, on, question: questionLine(question).slice(0, 500), since: before?.since || today(), ...(before?.for ? { for: before.for } : {}), reask: true })
+  })
 }

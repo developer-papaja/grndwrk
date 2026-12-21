@@ -44,7 +44,7 @@ import { searchThoughts } from '../../src/shared/overview'
 import { releaseLabel, releasesOf, type Release } from '../../src/shared/releases'
 import { sameSettings, type SavedView, type ViewSettings } from '../../src/shared/views'
 import { splitQuestions } from '../../src/shared/thread'
-import { cleanName, questionLine, WAITING_OWNER, waitingKey } from '../../src/shared/waiting'
+import { cleanName, questionLine, WAITING_OWNER, waitingKey, waitingNames, type Waiting, type WaitingInput } from '../../src/shared/waiting'
 import { answerWords, endLine, passMark, recordedFor, setWords, withoutName, type SetWords, type TogetherMark, type TogetherSet } from './together'
 import { addLabel, addsLine, around, countLine, doneLines, FEATURE_HELP, groupSections, isAboutQuestion, KIND_ICON, KIND_TAG, lookReason, needsLook, OUTCOME_HELP, outcomeOf, runClock, seconds, type Outcome, type Section } from './meeting-inbox'
 import { marked } from 'marked'
@@ -5230,35 +5230,63 @@ ${x.text}` : x.text
     if (gap) this.showGapInMap(gap.id)
     else this.setView('map')
   },
-  /** Answer a question in the Inbox: a **You** entry in its thread. It leaves the Inbox once answered. */
+  /** Answer a question in the Inbox. It leaves the Inbox once answered. */
   async answerInbox(item: InboxItem, given?: string) {
+    await this.writeInboxReply(item, 'answer', given)
+  },
+  async saveInboxNote(item: InboxItem) {
+    if (!this.waitingOf(item)) return
+    await this.writeInboxReply(item, 'note')
+  },
+  inboxNoteHeading(item: InboxItem): string {
+    return `Note on “${this.rawQuestion(item).split('\n')[0].trim()}”`
+  },
+  inboxNotes(item: InboxItem): string[] {
+    const heading = this.inboxNoteHeading(item) + '\n\n'
+    return splitBody(this.inboxBody(item)).entries
+      .filter((e) => e.who === 'you' && !e.superseded && e.text.startsWith(heading))
+      .map((e) => e.text.slice(heading.length).replace(/^> ?/gm, ''))
+  },
+  inboxNoteHtml(note: string): string {
+    return md(note)
+  },
+  async writeInboxReply(item: InboxItem, kind: 'answer' | 'note', given?: string) {
     const text = (given ?? this.inboxDrafts[item.key] ?? '').trim()
     if (!text || this.inboxSending) return
     this.inboxSending = item.key
     try {
-      // The answer to this question only, quoting it when others wait on the same thought.
       let before = ''
-      const answer = (body: string) => {
+      const reply = (body: string) => {
         before = body
+        if (kind === 'note') {
+          // Keep the entry a remark and preserve any Markdown inside the note.
+          const quoted = text.split('\n').map((line) => `> ${line}`).join('\n')
+          return appendEntry(body, 'you', `${this.inboxNoteHeading(item)}\n\n${quoted}`, today())
+        }
         const q = questions(body).find((x) => x.entry === item.entry && x.index === item.index && x.open)
         return q ? appendAnswer(body, q, text, today()) : appendEntry(body, 'you', text, today())
       }
       if (item.kind === 'screen') {
         const screen = this.screens.find((s) => s.id === item.id)
         if (!screen) return
-        this.putScreen(await updateScreen(screen.id, { body: answer(screen.body) }))
+        this.putScreen(await updateScreen(screen.id, { body: reply(screen.body) }))
       } else if (item.kind === 'persona') {
         const p = this.personas.find((x) => x.id === item.id)
         if (!p) return
-        this.putPersona(await updatePersona(p.id, { body: answer(p.body) }))
+        this.putPersona(await updatePersona(p.id, { body: reply(p.body) }))
       } else if (item.kind === 'feature') {
         const f = this.features.find((x) => x.id === item.id)
         if (!f) return
-        this.putFeature(await updateFeature(f.id, { body: answer(f.body) }))
+        this.putFeature(await updateFeature(f.id, { body: reply(f.body) }))
       } else {
         const n = this.nodes[item.id]
         if (!n) return
-        this.upsert(await updateNode(n.id, { body: answer(n.body) }))
+        this.upsert(await updateNode(n.id, { body: reply(n.body) }))
+      }
+      if (kind === 'note') {
+        if (this.inboxDrafts[item.key]?.trim() === text) delete this.inboxDrafts[item.key]
+        this.flash('Note saved. The question stays open.')
+        return
       }
       delete this.inboxDrafts[item.key]
       // Answered: it waits for no one any more.
@@ -5284,6 +5312,7 @@ ${x.text}` : x.text
   /** The Inbox item whose Waiting for menu is open, and a new name being typed in it. */
   waitingMenu: '',
   waitingName: '',
+  waitingSaving: false,
   /** A name picked before the project said whether the map may hold names: asked first. */
   waitingAsk: null as { item: InboxItem; name: string } | null,
   async loadWaiting() {
@@ -5826,12 +5855,17 @@ ${x.text}` : x.text
   },
   waitingLabel(item: InboxItem): string {
     const w = this.waitingOf(item)
-    return !w ? '' : w.reask ? 'Waiting for your agent to ask it again' : w.for ? `Waiting for ${w.for}` : 'Waiting for an answer'
+    if (!w) return ''
+    if (w.reask) return 'Waiting for your agent to ask it again'
+    const names = waitingNames(w.for)
+    return names.length ? `Waiting for ${names.join(', ')}` : 'Waiting for an answer'
   },
   /** Beside the Waiting for… icon: the name, since a name is content; nothing when it waits for anyone. */
   waitingShort(item: InboxItem): string {
     const w = this.waitingOf(item)
-    return !w ? '' : w.reask ? 'Ask again' : (w.for ?? '')
+    if (w?.reask) return 'Ask again'
+    const names = waitingNames(w?.for)
+    return names.length > 1 ? `${names.length} people` : names[0] ?? ''
   },
   /** How many of the Inbox's questions wait for this person, for the microphone in Waiting for…. */
   personCount(p: string): number {
@@ -5839,11 +5873,13 @@ ${x.text}` : x.text
   },
   /** The Inbox scrolled: a hairline under its sticky header. */
   inboxScrolled: false,
-  matchesWaiting(w: { for?: string } | undefined, filter?: string): boolean {
+  matchesWaiting(w: Waiting | undefined, filter?: string): boolean {
     const f = filter ?? this.waitingFilter
     if (!f || f === 'discuss') return true
     if (!w) return false
-    return f === 'general' ? !w.for && !(w as { reask?: boolean }).reask : w.for?.toLowerCase() === f.slice(1).toLowerCase()
+    if (f === 'general') return !w.for && !w.reask
+    const name = f.slice(1).toLowerCase()
+    return waitingNames(w.for).some((p) => p.toLowerCase() === name)
   },
   /** The Inbox as shown: the filter's questions only; without one, new questions first (the newest first), then the rest, waiting ones last. */
   get inboxShown(): InboxItem[] {
@@ -5886,7 +5922,7 @@ ${x.text}` : x.text
       const g = `${gaps} ${gaps === 1 ? 'gap' : 'gaps'}`
       return !gaps ? String(count) : !count ? g : `${count} ${count === 1 ? 'question' : 'questions'} · ${g}`
     }
-    const entry = (key: string, label: string, match: (w: { for?: string; reask?: boolean }) => boolean) => {
+    const entry = (key: string, label: string, match: (w: Waiting) => boolean) => {
       const count = asked.filter(match).length
       const g = gaps.filter(match).length
       return { key, label, count, gaps: g, shown: shown(count, g) }
@@ -5928,19 +5964,35 @@ ${x.text}` : x.text
     if (f && this.selected && !this.waitingNodeIds.has(this.selected.id)) this.select(null)
     if (f && this.selectedGapId && !this.waitingGapIds.has(this.selectedGapId)) this.select(null)
   },
-  /** Mark a question: waiting for a name, for an answer from anyone (null), or not waiting (clear). */
-  async setWaitingFor(item: InboxItem, name: string | null, clear = false) {
+  /** Mark the question as waiting for anyone, or clear the whole waiting mark. */
+  async setWaitingFor(item: InboxItem, clear = false) {
     this.waitingMenu = ''
     this.waitingName = ''
-    if (name && !this.waiting.personal_info) {
+    await this.updateWaiting(item, { clear })
+  },
+  async selectWaitingPerson(item: InboxItem, name: string, selected = true) {
+    if (this.waitingSaving) return
+    if (selected && !this.waiting.personal_info) {
+      this.waitingMenu = ''
       this.waitingAsk = { item, name }
       return
     }
+    if (await this.updateWaiting(item, { person: { name, selected } })) {
+      if (this.waitingName.trim() === name) this.waitingName = ''
+      if (selected && this.waiting.personal_info !== 'yes') this.flash('Names stay on this Mac.')
+    }
+  },
+  async updateWaiting(item: InboxItem, update: Pick<WaitingInput, 'clear' | 'person'>): Promise<boolean> {
+    if (this.waitingSaving) return false
+    this.waitingSaving = true
     try {
-      this.waiting = await saveWaiting({ on: item.id, question: this.rawQuestion(item), for: name, clear })
-      if (name && this.waiting.personal_info !== 'yes') this.flash(`Waiting for ${name}. The name stays on this Mac; the map says only that it waits for an answer.`)
+      this.waiting = await saveWaiting({ on: item.id, question: this.rawQuestion(item), ...update })
+      return true
     } catch (err) {
       this.flash(errorText(err))
+      return false
+    } finally {
+      this.waitingSaving = false
     }
   },
   /** Whether the map may hold people's names: answered once for the project, then the waiting name is saved. */
@@ -5950,7 +6002,7 @@ ${x.text}` : x.text
     try {
       this.waiting = await savePersonalInfo(value)
       this.project = await fetchProject()
-      if (ask) await this.setWaitingFor(ask.item, ask.name)
+      if (ask) await this.selectWaitingPerson(ask.item, ask.name)
     } catch (err) {
       this.flash(errorText(err))
     }
@@ -6474,9 +6526,8 @@ ${x.text}` : x.text
     const edit = this.entryEdit
     if (edit) edit.picked = edit.picked.includes(option) ? edit.picked.filter((x) => x !== option) : [...edit.picked, option]
   },
-  /** Who a question waits for, or undefined. */
-  waitingFor(item: InboxItem): string | undefined {
-    return this.waitingOf(item)?.for
+  isWaitingFor(item: InboxItem, name: string): boolean {
+    return this.matchesWaiting(this.waitingOf(item), `@${name}`)
   },
   /** Whether a thread has a question still open. */
   threadHasOpen(thread: { open?: boolean }[]): boolean {
