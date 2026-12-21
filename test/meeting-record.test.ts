@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { addAudio, addLog, currentMeeting, startMeeting, transcriptText } from '../src/server/meeting.js'
+import { addAudio, addLog, currentMeeting, startMeeting, transcribe, transcriptText } from '../src/server/meeting.js'
 
 let gw: string
 beforeEach(async () => {
@@ -45,5 +45,13 @@ describe('recording a meeting on this Mac (n_izim2g)', () => {
   it('refuses sound for a meeting that is not recording', async () => {
     await expect(addAudio(gw, 'nope', Buffer.from([1]))).rejects.toThrow(/Not recording/)
     await writeFile(join(gw, 'x'), '')
+  })
+})
+
+describe('transcribing in the background', () => {
+  it('lets a meeting go that was deleted while it was transcribed, and never throws', async () => {
+    const m = await startMeeting(gw, 'Weekly check-in')
+    await rm(join(gw, 'meetings', m.id), { recursive: true, force: true })
+    await expect(transcribe(gw, { ...m, state: 'transcribing' })).resolves.toMatchObject({ id: m.id })
   })
 })

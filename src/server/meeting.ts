@@ -233,6 +233,18 @@ export async function stopMeeting(gwDir: string, id: string, onDone?: () => void
 
 /** Turn the sound into text, cut by the log, keep transcript.md and delete the sound. */
 export async function transcribe(gwDir: string, info: MeetingInfo): Promise<MeetingInfo> {
+  // Runs in the background after Stop: it must never end grndwrk. A meeting deleted while it was
+  // transcribed has no folder to write to any more, and is let go.
+  try {
+    return await transcribeOnce(gwDir, info)
+  } catch (err) {
+    if (!existsSync(dir(gwDir, info.id))) return info
+    console.error(`Transcribing ${info.id} failed: ${(err as Error).message}`)
+    return info
+  }
+}
+
+async function transcribeOnce(gwDir: string, info: MeetingInfo): Promise<MeetingInfo> {
   const d = dir(gwDir, info.id)
   const fail = async (problem: string) => {
     Object.assign(info, { state: 'failed', problem })
