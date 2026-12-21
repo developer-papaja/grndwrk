@@ -16,8 +16,8 @@ import { signedLogin, storeFunction } from './functions.mjs'
 initializeApp()
 
 // A product's own login (n_14ess3): with GRNDWRK_LOGIN_SECRET set (32 characters or more), the
-// product's server signs a `gl1.` token for each signed-in tester (functions.mjs, signedLogin and
-// signLogin), and the staging page hands the Comment button its link. Those testers may only comment.
+// product's server signs a `gl1.` token for each signed-in tester with its map's key (functions.mjs,
+// loginKey, signedLogin and signLogin; `members.mjs <map> login-key`), and the staging page hands the Comment button its link. Those testers may only comment.
 // Keep the secret in Secret Manager (`firebase functions:secrets:set GRNDWRK_LOGIN_SECRET`, then add
 // `secrets: ['GRNDWRK_LOGIN_SECRET']` to onRequest below), never in a file in git.
 const login = process.env.GRNDWRK_LOGIN_SECRET ? signedLogin(process.env.GRNDWRK_LOGIN_SECRET) : null

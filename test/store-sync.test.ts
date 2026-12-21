@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NodeSync } from '../src/server/events.js'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -570,6 +570,35 @@ describe('the Comment button on a staging site, straight to the store (overlay/s
     clock += 31_000
     expect(await browser.hasLink()).toBe(false)
     expect([...kept.keys()]).toEqual([])
+  })
+
+  it('carries on when the page never answers, and never lets the page undo a link pasted meanwhile (security review before 0.7.4)', async () => {
+    await import('../overlay/store.js')
+    const factory = (globalThis as unknown as { __grndwrkStoreFactory: (c: object, k: object, f: typeof fetch, given: () => unknown, now: () => number) => BrowserStore & { hasLink(): Promise<boolean>; join(l: string): Promise<string> } }).__grndwrkStoreFactory
+    const kept = new Map<string, string>()
+    const keep = { get: (k: string) => kept.get(k) ?? null, put: (k: string, v: string) => void kept.set(k, v), remove: (k: string) => void kept.delete(k) }
+    const where = url.replace(/^http:\/\//, '')
+    let clock = 0
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      // A page whose function never settles: the button gives up after five seconds and still answers.
+      const stuck = factory({ url, site: 'https://staging.clinic.example' }, keep, fetch, () => () => new Promise(() => {}), () => clock)
+      const asked = stuck.hasLink()
+      await vi.advanceTimersByTimeAsync(5001)
+      expect(await asked).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // The page answers slowly; the person pastes a link meanwhile; the page then says signed out.
+    let answer: (v: unknown) => void = () => {}
+    const browser = factory({ url, site: 'https://staging.clinic.example' }, keep, fetch, () => () => new Promise((done) => (answer = done)), () => (clock += 60_000))
+    const asking = browser.hasLink()
+    await browser.join(`grndwrk:store/${where}#ct_frontdesk_000001`)
+    answer(null)
+    await asking
+    expect(await browser.joined()).toBe(true)
+    expect(kept.size).toBe(1)
   })
 
   it('keeps a link the person pasted, whatever the page says', async () => {

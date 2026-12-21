@@ -45,17 +45,31 @@ import { bytesProblem, COMMENTER, CursorGone, INBOX, INBOX_LIMITS, MAP_ID, MAX_I
 export function loginCommenter(user) {
   if (user?.role !== 'comment' || typeof user.uid !== 'string' || !user.uid || user.uid.length > 256) return null
   const name = typeof user.name === 'string' ? user.name.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) : ''
-  return { role: 'comment', commenter: `login_${createHash('sha256').update(user.uid).digest('hex').slice(0, 32)}`, ...(name ? { name } : {}) }
+  // The name is the product's word, not the store's: marked, so it never reads as a teammate's.
+  return { role: 'comment', commenter: `login_${createHash('sha256').update(user.uid).digest('hex').slice(0, 32)}`, ...(name ? { name: `${name} (staging login)` } : {}) }
+}
+
+/**
+ * The key a product signs its testers' tokens with for one map: derived from
+ * the store's secret and the map, so a product holds only its own map's key
+ * and can never sign for another map on the same store. A map whose key was
+ * never handed out takes no login at all. `node members.mjs <map> login-key`.
+ * @param {string} secret the store's, at least 32 characters
+ * @param {string} map
+ */
+export function loginKey(secret, map) {
+  if (typeof secret !== 'string' || secret.length < 32) throw new Error('The login secret must be at least 32 characters')
+  return createHmac('sha256', secret).update(`grndwrk-login:${map}`).digest('base64url')
 }
 
 /**
  * A verify for one token format a product's server can sign for its signed-in
  * testers: `gl1.<payload>.<signature>`, both base64url, the payload JSON
  * `{ map, sub, name?, exp }` (exp in seconds), the signature HMAC-SHA256 of
- * `gl1.<payload>` with a secret only the product's server and the function
- * know. Refused unless the map is the one asked for and exp is in the future,
- * at most 31 days on. Any other token gets null, so the next check runs.
- * @param {string} secret at least 32 characters
+ * `gl1.<payload>` with that map's key (`loginKey`). Refused unless the map is
+ * the one asked for and exp is in the future, at most 31 days on. Any other
+ * token gets null, so the next check runs.
+ * @param {string} secret the store's, at least 32 characters
  * @param {() => number} [now]
  * @returns {Verify}
  */
@@ -64,7 +78,7 @@ export function signedLogin(secret, now = Date.now) {
   return async (token, map) => {
     const m = /^gl1\.([A-Za-z0-9_-]{1,4000})\.([A-Za-z0-9_-]{43})$/.exec(token)
     if (!m || !map) return null
-    const want = createHmac('sha256', secret).update(`gl1.${m[1]}`).digest()
+    const want = createHmac('sha256', loginKey(secret, map)).update(`gl1.${m[1]}`).digest()
     const got = Buffer.from(m[2], 'base64url')
     if (got.length !== want.length || !timingSafeEqual(got, want)) return null
     /** @type {any} */
@@ -83,12 +97,12 @@ export function signedLogin(secret, now = Date.now) {
 /**
  * Makes a `gl1.` token, as the product's server would: for tests, and as the
  * reference for a product written in another language.
- * @param {string} secret
+ * @param {string} key the map's key (`loginKey`), never the store's secret
  * @param {{ map: string, sub: string, name?: string, exp: number }} payload
  */
-export function signLogin(secret, payload) {
+export function signLogin(key, payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  return `gl1.${body}.${createHmac('sha256', secret).update(`gl1.${body}`).digest('base64url')}`
+  return `gl1.${body}.${createHmac('sha256', key).update(`gl1.${body}`).digest('base64url')}`
 }
 
 /** @param {string} key */

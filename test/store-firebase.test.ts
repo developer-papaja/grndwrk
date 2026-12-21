@@ -3,7 +3,7 @@ import { checkStore } from '../src/shared-store/check.js'
 import { HttpStore } from '../src/shared-store/http.js'
 import { CursorGone, pathProblem as grndwrkPathProblem, bytesProblem as grndwrkBytesProblem, INBOX, MAX_INBOX, MAX_PICTURE, MAX_TEXT, type StoreClient } from '../src/shared-store/protocol.js'
 import { bytesProblem, INLINE, pathProblem, storeOver, MAX_INBOX as FB_MAX_INBOX, MAX_PICTURE as FB_MAX_PICTURE, MAX_TEXT as FB_MAX_TEXT, INBOX as FB_INBOX } from '../stores/firebase/adapter.mjs'
-import { keyHash, loginCommenter, signedLogin, signLogin, storeFunction } from '../stores/firebase/functions.mjs'
+import { keyHash, loginCommenter, loginKey, signedLogin, signLogin, storeFunction } from '../stores/firebase/functions.mjs'
 import { expectServesPage, PAGE_FILES } from './page-fixture.js'
 
 type Doc = Record<string, unknown>
@@ -467,6 +467,7 @@ describe("a product's own login as a commenter (n_14ess3)", () => {
   const secret = 'a-secret-the-product-and-function-share-0001'
   const now = 1_800_000_000_000
   const exp = now / 1000 + 3600
+  const key = loginKey(secret, 'clinic')
   /** The function as index.mjs wires it: gl1. tokens through signedLogin, the rest as ID tokens. */
   const withLogin = () => {
     const login = signedLogin(secret, () => now)
@@ -477,14 +478,18 @@ describe("a product's own login as a commenter (n_14ess3)", () => {
 
   it('checks the signature, the map and the time', async () => {
     const login = signedLogin(secret, () => now)
-    const good = signLogin(secret, { map: 'clinic', sub: 'tester-42', name: 'Ada at the front desk', exp })
+    const good = signLogin(key, { map: 'clinic', sub: 'tester-42', name: 'Ada at the front desk', exp })
     expect(await login(good, 'clinic')).toEqual({ uid: 'clinic:tester-42', role: 'comment', name: 'Ada at the front desk' })
     expect(await login(good, 'other')).toBeNull()
     expect(await login(good, undefined)).toBeNull()
-    expect(await login(signLogin('another-secret-of-at-least-32-chars-000', { map: 'clinic', sub: 'x', exp }), 'clinic')).toBeNull()
-    expect(await login(signLogin(secret, { map: 'clinic', sub: 'x', exp: now / 1000 - 1 }), 'clinic')).toBeNull()
-    expect(await login(signLogin(secret, { map: 'clinic', sub: 'x', exp: now / 1000 + 40 * 86400 }), 'clinic')).toBeNull()
-    expect(await login(signLogin(secret, { map: 'clinic', sub: '', exp }), 'clinic')).toBeNull()
+    expect(await login(signLogin(loginKey('another-secret-of-at-least-32-chars-000', 'clinic'), { map: 'clinic', sub: 'x', exp }), 'clinic')).toBeNull()
+    // The store's secret itself is no key, and one map's key never signs for another map on the same store.
+    expect(await login(signLogin(secret, { map: 'clinic', sub: 'x', exp }), 'clinic')).toBeNull()
+    expect(await login(signLogin(key, { map: 'team', sub: 'x', exp }), 'team')).toBeNull()
+    expect(await login(signLogin(loginKey(secret, 'team'), { map: 'team', sub: 'x', exp }), 'team')).toMatchObject({ uid: 'team:x' })
+    expect(await login(signLogin(key, { map: 'clinic', sub: 'x', exp: now / 1000 - 1 }), 'clinic')).toBeNull()
+    expect(await login(signLogin(key, { map: 'clinic', sub: 'x', exp: now / 1000 + 40 * 86400 }), 'clinic')).toBeNull()
+    expect(await login(signLogin(key, { map: 'clinic', sub: '', exp }), 'clinic')).toBeNull()
     // The payload changed after signing.
     const [, , sig] = good.split('.')
     const forged = `gl1.${Buffer.from(JSON.stringify({ map: 'clinic', sub: 'uid_writer01', exp })).toString('base64url')}.${sig}`
@@ -494,22 +499,22 @@ describe("a product's own login as a commenter (n_14ess3)", () => {
 
   it('makes a commenter id from the uid and cleans the name', () => {
     const a = loginCommenter({ uid: 'clinic:42', role: 'comment', name: ' Ada\u202e\u0007  Lovelace ' })
-    expect(a).toEqual({ role: 'comment', commenter: expect.stringMatching(/^login_[0-9a-f]{32}$/), name: 'Ada Lovelace' })
+    expect(a).toEqual({ role: 'comment', commenter: expect.stringMatching(/^login_[0-9a-f]{32}$/), name: 'Ada Lovelace (staging login)' })
     expect(loginCommenter({ uid: 'clinic:42' })).toBeNull()
     expect(loginCommenter({ uid: 'clinic:43', role: 'comment' })?.commenter).not.toBe(a?.commenter)
   })
 
   it('lets a signed-in tester comment and read their status, and nothing more', async () => {
     const { fetcher, url, as } = withLogin()
-    const token = signLogin(secret, { map: 'clinic', sub: 'tester-42', name: 'Ada', exp })
+    const token = signLogin(key, { map: 'clinic', sub: 'tester-42', name: 'Ada', exp })
     const hello = await as(token).hello()
     expect(hello).toMatchObject({ role: 'comment', commenter: expect.stringMatching(/^login_/) })
     const me = hello.commenter as string
     const put = (path: string, t = token) => call(fetcher, url, `v1/files/${path}`, t, { method: 'PUT', body: '{"text":"The weight field is too small","from":"The vet"}', headers: { 'Content-Type': 'application/json', 'If-None-Match': '*' } })
     expect((await put(`inbox/${me}/c_00000001.json`)).status).toBe(201)
-    // `from` is the name the login gave, never the device's own.
+    // `from` is the name the login gave, marked as a login's, never the device's own.
     const kept = JSON.parse(new TextDecoder().decode((await as('idtoken-uid_writer01').read(`inbox/${me}/c_00000001.json`))?.bytes))
-    expect(kept).toEqual({ text: 'The weight field is too small', from: 'Ada' })
+    expect(kept).toEqual({ text: 'The weight field is too small', from: 'Ada (staging login)' })
     expect((await put('inbox/uid_phone001/c_00000002.json')).status).toBe(403)
     expect((await call(fetcher, url, 'v1/changes', token)).status).toBe(403)
     expect((await call(fetcher, url, 'v1/files/project.md', token)).status).toBe(403)
@@ -522,7 +527,7 @@ describe("a product's own login as a commenter (n_14ess3)", () => {
   it("never takes a teammate's role, even when its sub is that teammate's uid", async () => {
     const { fb, fetcher, url } = withLogin()
     fb.docs.set('projects/clinic/members/clinic:uid_writer01', { role: 'write' })
-    const token = signLogin(secret, { map: 'clinic', sub: 'uid_writer01', exp })
+    const token = signLogin(key, { map: 'clinic', sub: 'uid_writer01', exp })
     const hello = await (await call(fetcher, url, 'v1/hello', token)).json()
     expect(hello).toMatchObject({ role: 'comment', writable: false })
     expect((await call(fetcher, url, 'v1/files/nodes/n_x00001.md', token, { method: 'PUT', body: 'x', headers: { 'If-None-Match': '*' } })).status).toBe(403)
@@ -534,7 +539,7 @@ describe("a product's own login as a commenter (n_14ess3)", () => {
 
   it('is held to the comment limits like any commenter', async () => {
     const { fetcher, url } = setup({ verify: async (t, map) => signedLogin(secret, () => now)(t, map), now: () => now, limits: { filesPerHour: 2 } })
-    const token = signLogin(secret, { map: 'clinic', sub: 'tester-42', exp })
+    const token = signLogin(key, { map: 'clinic', sub: 'tester-42', exp })
     const me = ((await (await call(fetcher, url, 'v1/hello', token)).json()) as { commenter: string }).commenter
     const put = (n: number) => call(fetcher, url, `v1/files/inbox/${me}/c_0000000${n}.json`, token, { method: 'PUT', body: '{"text":"Hi"}', headers: { 'Content-Type': 'application/json', 'If-None-Match': '*' } })
     expect([(await put(1)).status, (await put(2)).status, (await put(3)).status]).toEqual([201, 201, 429])

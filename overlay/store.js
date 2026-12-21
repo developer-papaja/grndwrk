@@ -82,13 +82,20 @@
       pageAsking = (async () => {
         let link
         try {
-          link = typeof give === 'function' ? await give() : give
+          // A page that never answers must not stop the button: five seconds, then it is asked again later.
+          const late = {}
+          link = typeof give === 'function' ? await Promise.race([give(), new Promise((done) => setTimeout(() => done(late), 5000))]) : give
+          // No answer in time says nothing about signing out: nothing changes.
+          if (link === late) return
         } catch {
           return
         }
+        // The person may have pasted a link meanwhile: that one stays.
+        const current = load()
+        if (current && current !== j && !current.byPage) return
         if (!link) {
           // Signed out on the page: the link it gave goes with it.
-          if (j?.byPage) {
+          if (current?.byPage) {
             joined = null
             refused = false
             keep.remove(name)
@@ -97,15 +104,18 @@
         }
         if (typeof link !== 'string') return
         const l = parseLink(link)
-        if (j && !refused && l && l.token === j.token) return
+        if (current && !refused && l && l.token === current.token) return
         try {
-          await join(link, true)
+          await join(link, true, () => {
+            const last = load()
+            return !last || last === current || last.byPage
+          })
         } catch {}
       })().finally(() => (pageAsking = null))
       return pageAsking
     }
 
-    async function join(link, byPage = false) {
+    async function join(link, byPage = false, still = () => true) {
       const l = parseLink(link)
       if (!l) throw new Error('That is not a store link. It looks like grndwrk:store/… : log in to your team\'s store for one.')
       if (l.where !== base.replace(/^https?:\/\//, '')) throw new Error('This link is for another project or store.')
@@ -115,6 +125,8 @@
       } catch (err) {
         throw err instanceof TypeError ? new Error('The store could not be reached from this page. Try again, or ask whether it allows this site.') : err
       }
+      // A link the page gave never replaces one the person pasted while it was checked.
+      if (!still()) return ''
       joined = { token: l.token, commenter, joined: new Date().toISOString(), ...(byPage ? { byPage: true } : {}) }
       refused = false
       keep.put(name, JSON.stringify(joined))
