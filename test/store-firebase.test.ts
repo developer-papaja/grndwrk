@@ -501,6 +501,10 @@ describe("a product's own login as a commenter (n_14ess3)", () => {
     const a = loginCommenter({ uid: 'clinic:42', role: 'comment', name: ' Ada\u202e\u0007  Lovelace ' })
     expect(a).toEqual({ role: 'comment', commenter: expect.stringMatching(/^login_[0-9a-f]{32}$/), name: 'Ada Lovelace (staging login)' })
     expect(loginCommenter({ uid: 'clinic:42' })).toBeNull()
+    // A long name, padded with fillers, never pushes the mark out: cut before it is added, and Slack keeps it whole.
+    const long = loginCommenter({ uid: 'clinic:44', role: 'comment', name: `Ada Lovelace${'\u3164'.repeat(68)}${'x'.repeat(80)}` })
+    expect(long?.name).toMatch(/^Ada Lovelacex{48} \(staging login\)$/)
+    expect(slackSafe(long?.name ?? '', 100)).toMatch(/\(staging login\)$/)
     expect(loginCommenter({ uid: 'clinic:43', role: 'comment' })?.commenter).not.toBe(a?.commenter)
   })
 
@@ -601,16 +605,29 @@ describe('telling the team in Slack (n_05kty7)', () => {
   }) as unknown as typeof fetch
 
   it('makes untrusted words safe: no mentions, links, control characters or long text', () => {
-    expect(slackSafe('<!channel> look <https://evil.example|here> & @here', 200)).toBe('&lt;!channel&gt; look &lt;https://evil.example|here&gt; &amp; @\u200bhere')
+    expect(slackSafe('<!channel> look <https://evil.example|here> & @here', 200)).toBe('&lt;!channel&gt; look &lt;https:/\u2060/evil.\u2060example|here&gt; &amp; @\u200bhere')
     expect(slackSafe('one\nline\u202e', 200)).toBe('one line')
     expect(slackSafe('x'.repeat(500), 10)).toBe(`${'x'.repeat(9)}…`)
+    // Bare addresses, domains and emails stay plain text: Slack makes no link of them.
+    expect(slackSafe('log in at https://evil.example/login or evil.example', 200)).toBe('log in at https:/\u2060/evil.\u2060example/login or evil.\u2060example')
+    expect(slackSafe('mail ada@clinic.example', 200)).toBe('mail ada@\u200bclinic.\u2060example')
+    // Direction and invisible characters the first list missed.
+    expect(slackSafe('a\u061cb\u2060c\u3164d\u180ee', 200)).toBe('a b c d e')
   })
 
   it('says what is new: a comment, a fix that works or not, and nothing else', () => {
     expect(noticeOf({ text: 'Save is hidden', screen: '/visits/3' })).toEqual({ kind: 'comment', page: '/visits/3', text: 'Save is hidden' })
     expect(noticeOf({ text: 'Hi', url: 'https://staging.vetclinic.example/visits/3?x=1' })).toMatchObject({ page: '/visits/3' })
-    expect(noticeOf({ path: '/api/feedback/tested', body: { works: true } })).toEqual({ kind: 'works', page: '', text: '' })
-    expect(noticeOf({ path: '/api/feedback/tested', body: { works: false, note: 'Still hidden' } })).toEqual({ kind: 'rejected', page: '', text: 'Still hidden' })
+    const round = { comments: [{ id: 'n_abc123', key: 'k-0000000001', round: '0123456789abcdef' }] }
+    expect(noticeOf({ path: '/api/feedback/tested', body: { ...round, works: true } })).toEqual({ kind: 'works', page: '', text: '' })
+    expect(noticeOf({ path: '/api/feedback/tested', body: { ...round, works: false, note: 'Still hidden' } })).toEqual({ kind: 'rejected', page: '', text: 'Still hidden' })
+    // A result grndwrk would refuse (no round, no key) is never announced.
+    expect(noticeOf({ path: '/api/feedback/tested', body: { works: true } })).toBeNull()
+    expect(noticeOf({ path: '/api/feedback/tested', body: { comments: [{ key: 'k-1', round: 'nope' }], works: true } })).toBeNull()
+    // The page only when it reads as one.
+    expect(noticeOf({ text: 'Hi', screen: 'Billing · Open the map: https://grndwrk-login.example' })).toMatchObject({ page: '' })
+    expect(noticeOf({ text: 'Hi', screen: '//evil.example/x' })).toMatchObject({ page: '' })
+    expect(noticeOf({ text: 'Hi', screen: 'Booking' })).toMatchObject({ page: 'Booking' })
     expect(noticeOf({ path: '/api/feedback/remove', body: {} })).toBeNull()
     expect(noticeOf({ path: '/api/feedback/meeting', body: {} })).toBeNull()
   })
@@ -633,7 +650,7 @@ describe('telling the team in Slack (n_05kty7)', () => {
     // The same file again (a retry) is no new comment.
     expect((await put('inbox/uid_phone001/c_00000001.json', 'idtoken-uid_phone001', comment)).status).toBe(412)
     // A tested fix, from the phone.
-    expect((await put('inbox/uid_phone001/r_00000002.json', 'idtoken-uid_phone001', JSON.stringify({ path: '/api/feedback/tested', body: { works: false, note: 'Still small' }, at: 1 }))).status).toBe(201)
+    expect((await put('inbox/uid_phone001/r_00000002.json', 'idtoken-uid_phone001', JSON.stringify({ path: '/api/feedback/tested', body: { comments: [{ id: 'n_abc123', key: 'k-0000000001', round: '0123456789abcdef' }], works: false, note: 'Still small' }, at: 1 }))).status).toBe(201)
     expect(sent[1].body.text).toMatch(/Front desk iPad tested a fix: still not right.*\n>Still small$/)
     // Over the limit: refused, and nothing said.
     expect((await put('inbox/uid_phone001/c_00000003.json', 'idtoken-uid_phone001', comment)).status).toBe(429)

@@ -47,7 +47,7 @@ import { bytesProblem, COMMENTER, CursorGone, INBOX, INBOX_LIMITS, MAP_ID, MAX_I
  */
 export function loginCommenter(user) {
   if (user?.role !== 'comment' || typeof user.uid !== 'string' || !user.uid || user.uid.length > 256) return null
-  const name = typeof user.name === 'string' ? user.name.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+  const name = typeof user.name === 'string' ? user.name.replace(INVISIBLE, '').replace(/\s+/g, ' ').trim().slice(0, 60) : ''
   // The name is the product's word, not the store's: marked, so it never reads as a teammate's.
   return { role: 'comment', commenter: `login_${createHash('sha256').update(user.uid).digest('hex').slice(0, 32)}`, ...(name ? { name: `${name} (staging login)` } : {}) }
 }
@@ -107,6 +107,9 @@ export function signLogin(key, payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
   return `gl1.${body}.${createHmac('sha256', key).update(`gl1.${body}`).digest('base64url')}`
 }
+
+/** Control, direction and invisible characters, taken out of untrusted names and words before anyone reads them. */
+const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0]/g
 
 /** @param {string} key */
 export const keyHash = (key) => createHash('sha256').update(key).digest('hex')
@@ -504,9 +507,14 @@ export function noticeOf(c) {
       return ''
     }
   }
-  if (!('path' in c)) return { kind: 'comment', page: str(c.screen) || pathOf(c.url), text: str(c.text) }
+  // The page only when it reads as one: a path, or a screen's plain name; never something that could carry a link.
+  const pageOf = (/** @type {string} */ p) => (/^(?:\/[\w\-./{}%]*|[\p{L}\p{N} _-]{1,60})$/u.test(p) && !p.includes('//') ? p : '')
+  if (!('path' in c)) return { kind: 'comment', page: pageOf(str(c.screen) || pathOf(c.url)), text: str(c.text) }
   if (c.path !== '/api/feedback/tested' || !c.body || typeof c.body !== 'object') return null
   const b = /** @type {Record<string, unknown>} */ (c.body)
+  // Only a result grndwrk may take: for a round of a fix ready to test, of a comment of its own (StoreSync checks the rest).
+  const one = Array.isArray(b.comments) ? /** @type {Record<string, unknown>} */ (b.comments[0] ?? {}) : b
+  if (!/^[0-9a-f]{16}$/.test(str(one.round)) || !str(one.key)) return null
   return { kind: b.works === true ? 'works' : 'rejected', page: '', text: b.works === true ? '' : str(b.note) }
 }
 
@@ -517,9 +525,17 @@ export function noticeOf(c) {
  * @param {number} max
  */
 export function slackSafe(s, max) {
-  const one = s.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim()
+  const one = s.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim()
   const cut = one.length > max ? `${one.slice(0, max - 1)}…` : one
-  return cut.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/@/g, '@\u200b')
+  // Slack makes links of bare addresses and domains: a word joiner after each "://" and each dot between
+  // letters keeps them plain text, so a comment can never put a link in the team's channel.
+  return cut
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/@/g, '@\u200b')
+    .replace(/:\/\//g, ':/\u2060/')
+    .replace(/([\p{L}\p{N}])\.(?=[\p{L}\p{N}])/gu, '$1.\u2060')
 }
 
 /**
@@ -533,7 +549,7 @@ export function slackNotify(webhook, send = fetch) {
   const u = new URL(webhook)
   if (u.protocol !== 'https:' || u.hostname !== 'hooks.slack.com') throw new Error('The Slack webhook is an https://hooks.slack.com/ address')
   return async (n) => {
-    const who = slackSafe(n.from, 80)
+    const who = slackSafe(n.from, 100)
     const where = n.page ? ` on ${slackSafe(n.page, 120)}` : ''
     const what = n.kind === 'comment' ? `${who} left a comment${where}` : n.kind === 'works' ? `${who} tested a fix: it works` : `${who} tested a fix: still not right`
     const words = n.text ? `\n>${slackSafe(n.text, 400)}` : ''
