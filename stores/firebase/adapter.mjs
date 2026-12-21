@@ -154,7 +154,9 @@ export const MAP_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/
  * The store's calls (the StoreClient of docs/store-protocol.md) over one map in Firestore.
  * @param {Backend} backend
  * @param {string} map The id of the map's document under projects/.
- * @param {{ name?: string }} [options]
+ * @param {{ name?: string, vouches?: boolean }} [options] `vouches`: hello says the store vouches for
+ *   `from` on comments and names the staging site, as the function's hello does for teammates. Only for
+ *   the adapter: every comment in the inbox came through the function, which sets or takes away `from`.
  */
 export function storeOver(backend, map, options = {}) {
   if (!MAP_ID.test(map)) throw new Error(`Not a map id: ${map}`)
@@ -168,7 +170,14 @@ export function storeOver(backend, map, options = {}) {
       const p = await backend.get(root)
       // The team map this map reads (`node members.mjs <map> shared <team map>`): its id beside this one.
       const shared = typeof p?.shared === 'string' && MAP_ID.test(p.shared) && p.shared !== map ? { shared: p.shared } : {}
-      return { protocol: PROTOCOL, project: typeof p?.name === 'string' ? p.name : (options.name ?? map), writable: true, role: /** @type {const} */ ('write'), ...shared }
+      // The adapter reads the inbox the function filled (n_14ess3): the function vouched for each `from`.
+      let site = ''
+      try {
+        const u = typeof p?.site === 'string' ? new URL(p.site) : null
+        site = u && u.protocol === 'https:' && !u.username && !u.password && u.origin === p?.site ? u.origin : ''
+      } catch {}
+      const vouched = options.vouches ? { names: true, ...(site ? { site } : {}) } : {}
+      return { protocol: PROTOCOL, project: typeof p?.name === 'string' ? p.name : (options.name ?? map), writable: true, role: /** @type {const} */ ('write'), ...shared, ...vouched }
     },
 
     /** @param {{ since?: string, wait?: number }} [o] `wait` is ignored: answering at once is always allowed. */
@@ -356,6 +365,6 @@ export default async function store({ project, shared, settings = {} }) {
   return storeOver(
     firebaseBackend(getFirestore(app), () => getStorage(app).bucket()),
     shared ? project : settings.map || process.env.GRNDWRK_FIREBASE_MAP || mapId(project),
-    { name: project },
+    { name: project, vouches: true },
   )
 }

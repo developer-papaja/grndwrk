@@ -555,3 +555,39 @@ describe('members.mjs', () => {
     expect(allowed).toEqual(named)
   })
 })
+
+describe('the adapter vouches as the function does (n_14ess3)', () => {
+  it("says names and the staging site in hello, so a login's name and page reach the card", async () => {
+    const { mkdtemp, mkdir } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { StoreSync } = await import('../src/shared-store/sync.js')
+    const { NodeStore } = await import('../src/store/nodes.js')
+    const { NodeSync } = await import('../src/server/events.js')
+    const secret = 'a-secret-the-product-and-function-share-0001'
+    const login = signedLogin(secret)
+    const { fb, fetcher, url } = setup({ verify: async (t, map) => (t.startsWith('gl1.') ? login(t, map) : t.startsWith('idtoken-') ? { uid: t.slice(8) } : null) })
+    // A tester signed in on staging leaves a comment through the function.
+    const token = signLogin(loginKey(secret, 'clinic'), { map: 'clinic', sub: 'tester-42', name: 'Ada', exp: Math.floor(Date.now() / 1000) + 3600 })
+    const me = ((await (await fetcher(new URL('v1/hello', url), { headers: { Authorization: `Bearer ${token}` } })).json()) as { commenter: string }).commenter
+    const body = JSON.stringify({ text: 'Save visit is hidden', screen: '/visits/3', key: 'k-login-000000001', url: 'https://staging.vetclinic.example/visits/3', from: 'Someone else' })
+    expect((await fetcher(new URL(`v1/files/inbox/${me}/c_0000000001.json`, url), { method: 'PUT', body, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'If-None-Match': '*' } })).status).toBe(201)
+
+    // Without vouching, the adapter's hello says neither; with it (as the adapter's default export does), both.
+    expect(await storeOver(fb, 'clinic').hello()).not.toHaveProperty('names')
+    expect(await storeOver(fb, 'clinic', { vouches: true }).hello()).toMatchObject({ names: true, site: 'https://staging.vetclinic.example' })
+    // A site that is no https origin is never said.
+    fb.docs.set('projects/clinic', { ...fb.docs.get('projects/clinic'), site: 'http://staging.vetclinic.example' })
+    expect(await storeOver(fb, 'clinic', { vouches: true }).hello()).not.toHaveProperty('site')
+    fb.docs.set('projects/clinic', { ...fb.docs.get('projects/clinic'), site: 'https://staging.vetclinic.example' })
+
+    // A teammate's grndwrk syncing through the adapter files it with the login's name and its page.
+    const gw = join(await mkdtemp(join(tmpdir(), 'gw-adapter-')), '.grndwrk')
+    await mkdir(gw, { recursive: true })
+    const nodes = new NodeStore(gw)
+    const sync = new StoreSync(gw, asGrndwrk(storeOver(fb, 'clinic', { vouches: true })), { gwDir: gw, store: nodes, nodes: new NodeSync(() => nodes.list()), project: 'Clinic', uiUrl: '' }, { log: () => {} })
+    expect(await sync.fullPass()).toMatchObject({ comments: 1 })
+    const [n] = (await nodes.list()).filter((x) => x.extra?.source === 'app')
+    expect(n.extra).toMatchObject({ from: 'Ada (staging login)', store_commenter: me, url: 'https://staging.vetclinic.example/visits/3' })
+  })
+})

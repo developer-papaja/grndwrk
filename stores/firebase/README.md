@@ -174,7 +174,7 @@ For people who have access to the Firebase project itself. grndwrk loads `adapte
 4. Read the file, then allow it on your machine: `grndwrk store allow`. After a pull that changes it, grndwrk stops and asks again.
 5. `grndwrk store check tools/grndwrk-firebase/adapter.mjs`
 
-The adapter reaches every map in the project with your credentials; the members and keys apply only to the function.
+The adapter reaches every map in the project with your credentials; the members and keys apply only to the function. Its hello vouches for the names on comments and names the staging site, as the function's does for teammates: every comment in the inbox came through the function, which sets or takes away `from`. So a map synced through the adapter shows who commented (a login's name marked "(staging login)") and the page they were on.
 
 ## Tests
 
