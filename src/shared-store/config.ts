@@ -348,8 +348,12 @@ export async function loadAdapter(projectRoot: string, adapter: string, project:
 export function storeIdentity(config: StoreConfig | null): { identity: string; whole?: boolean } {
   if (!config) return { identity: '' }
   if ('url' in config) return { identity: config.url }
-  const map = config.settings?.map
-  return map ? { identity: `adapter:${config.adapter}|map:${map}`, whole: true } : { identity: `adapter:${config.adapter}` }
+  const settings = config.settings ?? {}
+  // Every setting that picks the store, the Firebase project as much as the map (security review before 0.7.7):
+  // the same map id in another project is another store. Without both, the store may come from the shell's environment.
+  if (!settings.map || !settings.projectId) return { identity: `adapter:${config.adapter}` }
+  const sorted = JSON.stringify(Object.keys(settings).sort().map((k) => [k, settings[k]]))
+  return { identity: `adapter:${config.adapter}|settings:${createHash('sha256').update(sorted).digest('hex').slice(0, 32)}`, whole: true }
 }
 
 /** The project's name as every command gives it to the store: project.md's `name`, else the folder's. */

@@ -9,7 +9,7 @@ status: open
 created: 2026-12-21
 by: Måns Brengesjö
 built: 2026-12-21
-summary: "Built: store firebase keeps the map in store.json, and start and store sync agree on the store. Yours to test."
+summary: "Built, and changed after the security review: start and store sync agree on the store, and its map is kept. Yours to test."
 ---
 Found by a team on 0.7.5 and 0.7.6, while it set up the Firebase store in an existing project:
 

@@ -148,9 +148,11 @@ export class StoreSync {
       // Without this, pointing store.json at another store (a pull request can) would delete the folder.
       const base = this.options.identity ?? ''
       const identity = this.options.whole ? base : `${base}|${hello.project}`
-      // A state an older grndwrk wrote for the same adapter (`adapter:<path>|<a name>`) is this map's: taken over, not started afresh.
-      const adapter = this.options.whole ? base.slice(0, base.indexOf('|map:')) : ''
-      const older = adapter !== '' && this.state.store?.startsWith(`${adapter}|`) === true && !this.state.store.startsWith(`${adapter}|map:`)
+      // A state an older grndwrk wrote for the same adapter is this map's, taken over rather than started afresh, only under a name
+      // it would have written for this store: the name its hello gives now, or the folder's (what store sync gave). Never any name:
+      // that could carry another map's versions over (security review before 0.7.7).
+      const adapter = this.options.whole ? base.slice(0, base.indexOf('|settings:')) : ''
+      const older = adapter !== '' && [`${adapter}|${hello.project}`, `${adapter}|${basename(dirname(this.gwDir))}`].includes(this.state.store ?? '')
       if (this.state.store !== undefined && this.state.store !== identity && !older) {
         this.log('This map was synced with another store before. Starting afresh with this one: nothing here is deleted, and what only this folder has goes to this store.')
         this.state = { files: {} }

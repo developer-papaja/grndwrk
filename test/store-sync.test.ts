@@ -634,21 +634,40 @@ describe('what the security review found', () => {
 
   it('an adapter whose settings name the map is that map, whatever name the project has (found 2026-12-21)', async () => {
     const lines0 = lines.length
-    // An older grndwrk kept the name it gave the adapter: the folder's from store sync, project.md's from start.
-    const a = await machine('a', shared, { identity: 'adapter:tools/grndwrk-firebase/adapter.mjs' })
+    const adapter = 'tools/grndwrk-firebase/adapter.mjs'
+    const settings = { projectId: 'vet-clinic-4f2a', map: 'clinic-team' }
+    // An older grndwrk kept the name it gave the adapter: here the store's hello names the project Clinic.
+    const a = await machine('a', shared, { identity: `adapter:${adapter}` })
     await a.put('nodes/n_aaaaaa.md', card('n_aaaaaa', 'Reminders'))
     await a.sync.fullPass()
-    expect(JSON.parse((await a.get('store-sync.json'))!).store).toBe('adapter:tools/grndwrk-firebase/adapter.mjs|Clinic')
-    // This grndwrk: the map from store.json. The older state is taken over, not started afresh.
+    const state = async () => JSON.parse((await a.get('store-sync.json'))!).store
+    expect(await state()).toBe(`adapter:${adapter}|Clinic`)
+    // This grndwrk: the store from store.json's settings. The older state is taken over, not started afresh.
     const ctx = { gwDir: a.gw, store: a.nodes, nodes: new NodeSync(() => a.nodes.list()), project: 'Vet Clinic, renamed', uiUrl: '' }
-    const now = { log: (l: string) => lines.push(l), ...storeIdentity({ adapter: 'tools/grndwrk-firebase/adapter.mjs', settings: { map: 'clinic-team' } }) }
-    await new StoreSync(a.gw, shared, ctx, now).fullPass()
+    const syncWith = (store: StoreClient, s: Record<string, string>) => new StoreSync(a.gw, store, ctx, { log: (l) => lines.push(l), ...storeIdentity({ adapter, settings: s }) }).fullPass()
+    await syncWith(shared, settings)
     expect(lines.slice(lines0).some((l) => /another store/.test(l))).toBe(false)
-    expect(JSON.parse((await a.get('store-sync.json'))!).store).toBe('adapter:tools/grndwrk-firebase/adapter.mjs|map:clinic-team')
-    // Another map in store.json is another store.
-    const other = { log: (l: string) => lines.push(l), ...storeIdentity({ adapter: 'tools/grndwrk-firebase/adapter.mjs', settings: { map: 'clinic-other' } }) }
-    await new StoreSync(a.gw, new MemoryStore('Other'), ctx, other).fullPass()
+    expect(await state()).toMatch(new RegExp(`^adapter:${adapter}\\|settings:[0-9a-f]{32}$`))
+    // The same map id in another Firebase project is another store (security review before 0.7.7).
+    await syncWith(new MemoryStore('Clinic'), { ...settings, projectId: 'vet-staging-4f2a' })
+    expect(lines.slice(lines0).filter((l) => /synced with another store before/.test(l))).toHaveLength(1)
+    expect(await a.get('nodes/n_aaaaaa.md')).toContain('Reminders')
+  })
+
+  it('takes over an older state only under a name it would have written for this store, never another map\'s', async () => {
+    const lines0 = lines.length
+    const adapter = 'tools/grndwrk-firebase/adapter.mjs'
+    const a = await machine('a', shared)
+    await a.sync.fullPass()
+    await writeFile(join(a.gw, 'store-sync.json'), JSON.stringify({ store: `adapter:${adapter}|Another map`, files: {} }))
+    const ctx = { gwDir: a.gw, store: a.nodes, nodes: new NodeSync(() => a.nodes.list()), project: 'Clinic', uiUrl: '' }
+    await new StoreSync(a.gw, shared, ctx, { log: (l) => lines.push(l), ...storeIdentity({ adapter, settings: { projectId: 'vet-clinic-4f2a', map: 'clinic-team' } }) }).fullPass()
     expect(lines.slice(lines0).some((l) => /synced with another store before/.test(l))).toBe(true)
+  })
+
+  it('an adapter without a project id in its settings keeps the store hello\'s name in its identity', () => {
+    expect(storeIdentity({ adapter: 'a.mjs', settings: { map: 'clinic-team' } })).toEqual({ identity: 'adapter:a.mjs' })
+    expect(storeIdentity({ url: 'https://maps.example.com/clinic/' })).toEqual({ identity: 'https://maps.example.com/clinic/' })
   })
 
   it('a store that suddenly lacks much of the map is stopped before it empties the folder', async () => {
