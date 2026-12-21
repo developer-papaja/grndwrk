@@ -545,3 +545,13 @@ describe("a product's own login as a commenter (n_14ess3)", () => {
     expect([(await put(1)).status, (await put(2)).status, (await put(3)).status]).toEqual([201, 201, 429])
   })
 })
+
+describe('members.mjs', () => {
+  it('runs every action its usage line names', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const text = await readFile(new URL('../stores/firebase/members.mjs', import.meta.url), 'utf8')
+    const allowed = /!\[([^\]]+)\]\.includes\(action/.exec(text)?.[1].split(',').map((x) => x.trim().replace(/'/g, '')).sort()
+    const named = /members\.mjs <map> ([a-z|-]+) /.exec(text)?.[1].split('|').sort()
+    expect(allowed).toEqual(named)
+  })
+})

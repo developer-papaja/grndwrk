@@ -27,9 +27,21 @@ const flag = (/** @type {string} */ name) => {
   const i = process.argv.indexOf(`--${name}`)
   return i > 0 ? process.argv[i + 1] : undefined
 }
-if (!map || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(map) || !['add', 'key', 'remove', 'list', 'site', 'shared'].includes(action ?? '')) {
+if (!map || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/.test(map) || !['add', 'key', 'remove', 'list', 'site', 'shared', 'login-key'].includes(action ?? '')) {
   console.error('Usage: node members.mjs <map> add|key|remove|list|site|shared|login-key [email, id, site or team map] [write|read|comment] [--name "..."] [--commenter id]')
   process.exit(1)
+}
+
+if (action === 'login-key') {
+  // The key this map's product signs its testers' gl1. tokens with (n_14ess3): from the store's secret, for this map only.
+  // Worked out here, without Firebase: it needs no project and no login.
+  const secret = process.env.GRNDWRK_LOGIN_SECRET
+  if (!secret) {
+    console.error('Set GRNDWRK_LOGIN_SECRET to the function\'s secret first')
+    process.exit(1)
+  }
+  console.log(`The key ${map}'s product signs its testers' tokens with. Keep it on the product's server only; it signs for ${map} and no other map.\n\n${loginKey(secret, map)}\n`)
+  process.exit(0)
 }
 
 initializeApp({ credential: applicationDefault() })
@@ -61,11 +73,6 @@ if (action === 'shared') {
   if (who !== 'off' && !isHttpsOrigin(who ?? '')) throw new Error('The site is an https origin, like https://staging.vetclinic.example, or off')
   await db.doc(`projects/${map}`).set({ site: who === 'off' ? null : who }, { merge: true })
   console.log(who === 'off' ? 'No staging site may comment from the browser' : `${who} may send comments from the browser`)
-} else if (action === 'login-key') {
-  // The key this map's product signs its testers' gl1. tokens with (n_14ess3): from the store's secret, for this map only.
-  const secret = process.env.GRNDWRK_LOGIN_SECRET
-  if (!secret) throw new Error('Set GRNDWRK_LOGIN_SECRET to the function\'s secret first')
-  console.log(`The key ${map}'s product signs its testers' tokens with. Keep it on the product's server only; it signs for ${map} and no other map.\n\n${loginKey(secret, map)}\n`)
 } else if (action === 'list') {
   for (const d of (await db.collection(`projects/${map}/members`).get()).docs) console.log(d.id, JSON.stringify(d.data()))
 } else if (!who) {
